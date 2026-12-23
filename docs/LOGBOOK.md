@@ -26,8 +26,14 @@ Done means, on both targets:
 ## YouTube facts (measured 2026-12-23 from acobox)
 - Search: `POST music.youtube.com/youtubei/v1/search`, client `WEB_REMIX`.
 - Audio link: `POST www.youtube.com/youtubei/v1/player`, client `VISIONOS` 1.02, itag 140 (AAC m4a, about 3 MB a song).
-- `visitorData` from `/visitor_id` is required: 8/8 OK with it, 8/8 "Sign in to confirm you're not a bot" without.
+- `visitorData` from `/visitor_id` is required: without it, 8/8 "Sign in to confirm you're not a bot".
+- **Not every visitor id is good.** 16 of 48 fresh ids gave links that 403 after ~1 MB, on every song, and the same 16 failed again later. They share experiment group 52227522. My first "8/8 OK" came from one lucky id. So `stream` asks for the last byte, swaps a bad id for a new one, and the good one is saved.
 - Clients `ANDROID_VR` and `IOS` look fine but return 403 past the first ~1 MB. `ANDROID` gives no URLs. A test that only fetches the first bytes would miss this.
 - Links carry the caller's `ip=`, so they must be used from the device that asked.
 
+3. **The core keeps nothing in memory.** Each call reads and writes small files, so killing the app loses nothing and the queue comes back after a restart. A call takes 0.1 to 0.2 ms.
+4. **One big reply buffer, never a retry.** Retrying a too-small reply would apply the change twice (two albums made).
+
 ## Log
+- Core first (queue, albums, history): type-checked on the first try, 345 KB as a shared library.
+- YouTube in pure Blood, including TLS: search ~0.4 s, audio link ~0.2 s, lyrics ~0.2 s, four songs in parallel in 1.2 s. The library grows to 2.3 MB on Linux x86-64 with HTTP and TLS in it.

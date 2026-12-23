@@ -1,0 +1,60 @@
+namespace pulse
+
+const HISTORY_MAX: u64 = 5000
+
+/// The library file. Albums and the queue live together so one write saves both.
+@derive(std.Json, Eq, Show)
+pub struct State {
+    pub queue: Queue = Queue {}
+    pub albums: Vec<Album> = []
+    pub next_id: u64 = 1
+}
+
+@derive(Eq, Show)
+pub enum StoreError {
+    Io
+    /// A saved file can't be read. It is left alone so nothing is lost.
+    Damaged { file: str }
+}
+
+fn load<T: std.Json>(path: str, move empty: T) -> T needs { std.sys.Fs } fails { StoreError } {
+    if !(std.sys.Fs.exists(path) ?? false) { return move empty }
+    let text = try { std.sys.Fs.read_text(path)? } catch {
+        std.sys.IoError { .. } => fail .Io
+        std.Malformed { .. } => fail .Damaged { file: path.clone() }
+    }
+    try { std.json.decode<T>(text)? } catch {
+        std.json.Bad { .. } => fail .Damaged { file: path.clone() }
+    }
+}
+
+fn save<T: std.Json>(path: str, value: T) needs { std.sys.Fs } fails { StoreError } {
+    let text = std.json.encode(value)
+    try { std.sys.Fs.write_atomic(path, std.bytes.of_str(text))? } catch { std.sys.IoError { .. } => fail .Io }
+}
+
+pub fn load_state(dir: str) -> State needs { std.sys.Fs } fails { StoreError } {
+    load(std.path.join(dir, "library.json"), State {})?
+}
+
+pub fn save_state(dir: str, s: State) needs { std.sys.Fs } fails { StoreError } {
+    save(std.path.join(dir, "library.json"), s)?
+}
+
+/// Newest first.
+pub fn load_history(dir: str) -> Vec<Play> needs { std.sys.Fs } fails { StoreError } {
+    let empty: Vec<Play> = []
+    load(std.path.join(dir, "history.json"), move empty)?
+}
+
+/// Playing the same song again right away moves its time forward instead of adding a row.
+pub fn remember(dir: str, song: Song, at_ms: u64) needs { std.sys.Fs } fails { StoreError } {
+    let old = load_history(dir)?
+    let plays: Vec<Play> = [Play { song: song.clone(), at_ms }]
+    for i in 0..old.len() {
+        if i == 0 && old[i].song.id == song.id { continue }
+        if plays.len() >= HISTORY_MAX { break }
+        plays.push(old[i].clone())
+    }
+    save(std.path.join(dir, "history.json"), plays)?
+}
