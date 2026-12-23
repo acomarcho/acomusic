@@ -50,6 +50,12 @@ Done means, on both targets:
 - Songs now enter the history after 5 seconds of listening, so skipping through a list doesn't fill it. This also took the biggest file write out of the tap that starts a song.
 - Repeat one and "back to the start" now jump inside the loaded song. Before, each round asked YouTube for a new link and left a gap.
 - A song whose link dies gets a fresh link once and carries on where it was. Links last about 6 hours and only work from the network that asked.
+- Mac: every song ran twice as long. YouTube's m4a states its length up front and again piece by piece, and Apple's player adds the two up, then plays silence. We halve it and end the song on time.
+- Mac size: 18.15 MB with all of Rune, 14.25 MB shipped, 8.94 MB zipped. Without `layer-effects` covers vanish and fades turn into hard cuts. Without the menu features Cmd+W stops working. So both stay. Dropping `svg` changed no pixel.
+- Panic messages carried the full source paths, user name included. `--remap-path-prefix` cut 0.1 MB and the name.
+- Mac in use: first window 0.2 s after launch, sound usually 1 to 1.5 s after a click (2.8 s once). Playing takes 78 MB and 2 to 4% of one core, idle 44 MB and 0.1%. Paused and hidden takes 0.02%.
+- Mac tests run the real app at volume 0 without taking focus: `--features drive` plus `scripts/mac-drive.sh`. Rune stops drawing a covered window, so for pictures it floats past the screen edge with a strip showing.
+- Rune's media keys only work while its window is in front. The Now Playing panel and keys that always work took 75 lines of our own (`nowplaying.rs`).
 
 ## Where Blood helped
 - `check` plus 22 tests runs in about 3 s, and `needs`/`fails` in a signature show exactly which functions touch the network or disk.
@@ -63,6 +69,7 @@ Done means, on both targets:
 - DNS on Android is broken in 0.0.19: it reads the system's address record in the wrong field order. Worked around with 20 lines of C.
 - No decompression in the HTTP client. Asking YouTube for only the fields we use took a lyrics reply from 634 KB to 5 KB.
 - TLS is Blood's own, 1.3 only and not audited. IPv4 only.
+- `--lto` doesn't build on a Mac in 0.0.19: "use of undefined value '@llvm.fshr.i64'". The Mac core uses `--opt z` alone.
 
 ## Where Rune helped
 - Media playback, media keys, back gestures, virtual lists, fades and headless screenshots are built in.

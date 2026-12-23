@@ -46,9 +46,9 @@ def run(scene, *steps, size="1080x760"):
         json.dump(events, open(f"{d}/script.json", "w"))
         p = subprocess.run(
             [APP, "--tree", f"{d}/tree.json", "--scene", scene, "--size", size, "--script", f"{d}/script.json", "--at", str(t)],
-            env=os.environ | {"XDG_DATA_HOME": d, "PULSE_OFFLINE": "1"}, capture_output=True, text=True, timeout=50)
+            env=os.environ | {"RUNE_DIRS_ROOT": d, "PULSE_OFFLINE": "1"}, capture_output=True, text=True, timeout=50)
         assert p.returncode == 0, p.stderr[-600:]
-        return Run(d, open(f"{d}/tree.json").read())
+        return Run(f"{d}/data", open(f"{d}/tree.json").read())
 
 
 def play_from_search():
