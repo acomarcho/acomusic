@@ -94,7 +94,7 @@ impl App {
         core::set_data_dir(dirs.map(|d| d.data().to_path_buf()).unwrap_or_else(|| ".".into()));
         let wake = handle.clone();
         let mut app = App {
-            covers: ImageCache::new(std::sync::Arc::new(move || wake.wake())),
+            covers: ImageCache::new(std::sync::Arc::new(move || wake.update_if(|_, _| true))),
             handle,
             library: Library::default(),
             page: Page::default(),

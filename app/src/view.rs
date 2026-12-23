@@ -407,7 +407,7 @@ fn add_to(s: &App, f: &Frame, song: &Song) -> El {
         let (id, has) = (a.id, a.songs.iter().any(|x| x.id == song.id));
         let (song, art) = (song.clone(), a.songs.first().and_then(|x| s.art(x, COVER, f.scale)));
         row().key(format!("pick-{id}")).role("button").label(a.title.clone()).focusable(true)
-            .w_full().h(ROW).px(S).gap(M).center_y().radius(RADIUS).hover_fill(f.t.hover)
+            .w_full().h(ROW).px(S).gap(M).center_y().radius(RADIUS).hover_fill(f.t.raised)
             .child(cover(f.t, art.as_ref(), COVER)).child(names(f.t, &a.title, ""))
             .child(el().size(HIT, HIT).center().child(if has { icon(&icons::CHECK, ICON).color(f.t.text) } else { el() }))
             .on_press(move |s: &mut App| s.change(
@@ -417,7 +417,7 @@ fn add_to(s: &App, f: &Frame, song: &Song) -> El {
     let queue = {
         let song = song.clone();
         row().key("pick-queue").role("button").label("Add to queue").focusable(true)
-            .w_full().h(ROW).px(S).gap(M).center_y().radius(RADIUS).hover_fill(f.t.hover)
+            .w_full().h(ROW).px(S).gap(M).center_y().radius(RADIUS).hover_fill(f.t.raised)
             .child(el().size(COVER, COVER).radius(RADIUS).border(1.0, f.t.line).center().child(icon(&icons::QUEUE, ICON).color(f.t.dim)))
             .child(names(f.t, "Queue", ""))
             .on_press(move |s: &mut App| {
@@ -428,7 +428,7 @@ fn add_to(s: &App, f: &Frame, song: &Song) -> El {
     let new = {
         let song = song.clone();
         row().key("pick-new").role("button").label("New album").focusable(true)
-            .w_full().h(ROW).px(S).center_y().radius(RADIUS).hover_fill(f.t.hover)
+            .w_full().h(ROW).px(S).center_y().radius(RADIUS).hover_fill(f.t.raised)
             .child(el().size(COVER, COVER).radius(RADIUS).border(1.0, f.t.line).center().child(icon(&icons::PLUS, ICON).color(f.t.dim)))
             .on_press(move |s: &mut App| {
                 s.change(Change::CreateAlbum(if song.album.is_empty() { song.title.clone() } else { song.album.clone() }));
@@ -436,7 +436,7 @@ fn add_to(s: &App, f: &Frame, song: &Song) -> El {
             })
     };
     let card = col().key("sheet").w((f.width - M * 2.0).min(400.0)).max_h(f.height * 0.6).padding(S).radius(RADIUS)
-        .fill(f.t.raised).border(1.0, f.t.line).scroll(ScrollSpec::default())
+        .fill(f.t.bg).border(1.0, f.t.line).scroll(ScrollSpec::default())
         .child(queue).children(rows).child(new)
         .modal(true, |s: &mut App| s.sheet = Sheet::None);
     el().key("scrim").absolute(0.0, 0.0).w_full().h_full().fill(rune::Color::srgba(0x00000099)).center()

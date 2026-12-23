@@ -1,0 +1,179 @@
+namespace pulse.yt
+
+/// Every endpoint answers as it did for a song that works.
+fn all_well() needs { http.ClientStubCtrl } {
+    let api = "/youtubei/v1"
+    http.ClientStubCtrl.on_post("$api/visitor_id", 200, VISITOR)
+    http.ClientStubCtrl.on_post("$api/search", 200, SEARCH)
+    http.ClientStubCtrl.on_post("$api/player", 200, PLAYER)
+    http.ClientStubCtrl.on_get("/videoplayback", 206, "x")
+    http.ClientStubCtrl.on_post("$api/next", 200, NEXT)
+    http.ClientStubCtrl.on_post("$api/browse", 200, LYRICS)
+}
+
+fn song(title: str, artist: str) -> pulse.Song {
+    pulse.Song { id: "9RfVp-GhKfs", title: title.clone(), artist: artist.clone(), secs: 197 }
+}
+
+fn asked(path: str) -> u64 needs { http.ClientStubCtrl } {
+    http.ClientStubCtrl.requests().filter({ r => r.url.contains(path) }).len()
+}
+
+/// Links are cut short until a second visitor id is asked for.
+layer FirstIdIsBad: http.Client needs { http.Client, http.ClientStubCtrl } {
+    fn open(req: http.ClientRequest) -> http.OpenedResponse fails { http.ClientError } {
+        if req.url.contains("/videoplayback") && asked("/visitor_id") < 2 {
+            http.Client.open(http.ClientRequest.get("https://a.test/cut-short"))?
+        } else {
+            http.Client.open(req)?
+        }
+    }
+    fn read_body(mut handle: http.BodyHandle, max_bytes: u64) -> http.ClientBodyChunk fails { http.ClientError } {
+        http.Client.read_body(mut handle, max_bytes)?
+    }
+    fn close_body(move handle: http.BodyHandle) fails { http.ClientError } { http.Client.close_body(move handle)? }
+    fn execute_all(reqs: [http.ClientRequest], max_in_flight: u64) -> Vec<Result<http.ClientResponse, http.ClientError>> {
+        http.Client.execute_all(reqs, max_in_flight)
+    }
+}
+
+test "search reads title, artists, album, length and cover" {
+    provide { http.Client.Stub(.empty()) } {
+        all_well()
+        let songs = search("say \"feather\"")?
+        assert songs.len() == 3
+        assert songs[0] == pulse.Song {
+            id: "0_M2JX-Olv8", title: "Feather (feat. Cise Starr & Akin Yai)", artist: "Nujabes", album: "Modal Soul", secs: 176
+            art: "https://yt3.googleusercontent.com/b9CLrm_6_PYOxfV5B5xoVhOxkn_T7y6D7Ht47LeYthRX-VR2CqHHzDT-Mghh_bwo7tyk1rMsygkhlR6y=w544-h544-l90-rj"
+        }
+        assert songs[1].artist == "Nujabes & The Champloo" && songs[1].album == "Spiritual State"
+        let sent = http.ClientStubCtrl.requests()
+        assert sent[0].body == .Json { data: "{\"context\":{\"client\":{$WEB}},\"query\":\"say \\\"feather\\\"\",\"params\":\"EgWKAQIIAWoKEAkQBRAKEAMQBA==\"}" }
+    }
+}
+
+test "a search row with less detail still gives a playable song" {
+    provide { http.Client.Stub(.empty()) } {
+        all_well()
+        let s = search("idol")?[2].clone()
+        assert s.id == "m9SMT5ipbxk" && s.title == "アイドル" && s.artist == "YOASOBI" && s.album == "" && s.secs == 214
+        assert s.art.starts_with("https://i.ytimg.com/")
+    }
+}
+
+test "no match is an empty list" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_post("/youtubei/v1/search", 200, "{}")
+        assert search("zzz")?.is_empty()
+    }
+}
+
+test "stream picks the AAC file and keeps a visitor id that works" {
+    provide { http.Client.Stub(.empty()) } {
+        all_well()
+        let visitor = ""
+        let s = stream("9RfVp-GhKfs", mut visitor)?
+        assert s.url.contains("itag=140") && s.bytes == 3864998 && s.secs == 238
+        assert s.url.ends_with("&range=0-3864997")
+        let sent = http.ClientStubCtrl.requests()
+        let check = sent[sent.len() - 1].clone()
+        assert check.url == s.url && check.headers.get("range") == .Some("bytes=3864997-3864997")
+        assert visitor == "test-visitor"
+        let _ = stream("9RfVp-GhKfs", mut visitor)?
+        assert asked("/visitor_id") == 1
+    }
+}
+
+test "stream replaces a visitor id whose links stop early" {
+    provide { http.Client.Stub(.empty()), FirstIdIsBad } {
+        all_well()
+        http.ClientStubCtrl.on_get("/cut-short", 403, "")
+        let visitor = ""
+        assert stream("9RfVp-GhKfs", mut visitor)?.bytes == 3864998
+        assert asked("/visitor_id") == 2 && asked("/cut-short") == 1
+    }
+}
+
+test "stream gives up when no visitor id is accepted" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_post("/youtubei/v1/visitor_id", 200, VISITOR)
+        http.ClientStubCtrl.on_post("/youtubei/v1/player", 200, PLAYER_BOT)
+        let visitor = "old"
+        assert (try stream("9RfVp-GhKfs", mut visitor)).err() == .Some(.Changed { what: "audio links stop early" })
+        assert asked("/player") == VISITOR_TRIES
+    }
+}
+
+test "a song YouTube won't play says why and keeps the visitor id" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_post("/youtubei/v1/player", 200, PLAYER_GONE)
+        let visitor = "good"
+        assert (try stream("xxxxxxxxxxx", mut visitor)).err() == .Some(.Refused { why: "This video is unavailable" })
+        assert visitor == "good" && asked("/player") == 1
+    }
+}
+
+test "a server error and a reply that isn't JSON are told apart" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_post("/youtubei/v1/search", 403, "<html>Sorry...</html>")
+        http.ClientStubCtrl.on_post("/youtubei/v1/visitor_id", 200, "<html>")
+        assert (try search("a")).err() == .Some(.Network { why: "status 403" })
+        assert (try visitor()).err() == .Some(.Changed { what: "reply" })
+    }
+}
+
+test "YouTube's own lyrics are synced and LRCLIB isn't asked" {
+    provide { http.Client.Stub(.empty()) } {
+        all_well()
+        let l = lyrics(song("Creep", "Radiohead"))?
+        assert l.synced && l.source == "Musixmatch" && l.lines.len() == 3
+        assert l.lines[1] == Line { ms: 19990, text: "When you were here before" }
+        assert asked("lrclib") == 0
+    }
+}
+
+/// YouTube has no lyrics and LRCLIB answers with `reply`.
+fn only_lrclib(status: u16, reply: str) needs { http.ClientStubCtrl } {
+    http.ClientStubCtrl.on_post("/youtubei/v1/next", 200, NEXT)
+    http.ClientStubCtrl.on_post("/youtubei/v1/browse", 200, LYRICS_NONE)
+    http.ClientStubCtrl.on_get("/api/get", status, reply)
+}
+
+test "LRCLIB fills in what YouTube lacks" {
+    provide { http.Client.Stub(.empty()) } {
+        only_lrclib(200, LRCLIB)
+        let l = lyrics(song("Archie, Marry Me", "Alvvays"))?
+        assert l.synced && l.source == "LRCLIB" && l.lines.len() == 2
+        assert l.lines[0] == Line { ms: 24680, text: "You've expressed explicitly your contempt for matrimony" }
+        assert asked("duration=197&track_name=Archie%2C%20Marry%20Me&artist_name=Alvvays") == 1
+    }
+}
+
+test "lyrics without times are not synced" {
+    provide { http.Client.Stub(.empty()) } {
+        only_lrclib(200, LRCLIB.replace("syncedLyrics", "other"))
+        let l = lyrics(song("Archie, Marry Me", "Alvvays"))?
+        assert !l.synced && l.lines.len() == 2 && l.lines[1].ms == 0
+    }
+}
+
+test "no lyrics anywhere is an empty list" {
+    provide { http.Client.Stub(.empty()) } {
+        only_lrclib(404, LRCLIB_MISSING)
+        assert lyrics(song("zzqqx", "nobodyxx"))?.lines.is_empty()
+    }
+    provide { http.Client.Stub(.empty()) } {
+        only_lrclib(200, LRCLIB_INSTRUMENTAL)
+        assert lyrics(song("Avril 14th", "Aphex Twin"))?.lines.is_empty()
+    }
+}
+
+test "LRC times, breaks and header lines" {
+    let lines = from_lrc("[ar:Someone]\n[01:02.34] One\n[01:05.500]\nnot a lyric\n[10:00] Two")
+    assert lines == [Line { ms: 62340, text: "One" }, Line { ms: 65500, text: "♪" }, Line { ms: 600_000, text: "Two" }]
+}
+
+test "clock text" {
+    assert seconds("3:59") == .Some(239) && seconds("1:02:03") == .Some(3723)
+    assert seconds("Album: Part 2") == .None && seconds("2024") == .None
+}
