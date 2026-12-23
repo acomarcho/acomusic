@@ -166,7 +166,10 @@ impl App {
                 let title = self.album_title.text.trim();
                 let same = self.library.albums.iter().any(|a| a.id == id && a.title == title);
                 if same || title.is_empty() { return false }
-                self.change(Change::RenameAlbum(id, title.to_owned()));
+                let title = title.to_owned();
+                self.change(Change::RenameAlbum(id, title.clone()));
+                // It didn't save, so show the old name again instead of trying on every frame.
+                if !self.library.albums.iter().any(|a| a.id == id && a.title == title) { self.go(self.page) }
                 true
             }
             _ => false,
