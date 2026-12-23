@@ -36,7 +36,7 @@ Most of it is Rune's own runtime. The Blood half, with its own HTTPS client, is 
 
 Both apps share all of it. The two halves meet in two C functions, described in [docs/CONTRACT.md](docs/CONTRACT.md).
 
-There is no server and no yt-dlp. The app asks YouTube directly, and everything it saves stays in its own data folder as small JSON files.
+There is no server and no yt-dlp. The app asks YouTube directly, or [LRCLIB](https://lrclib.net) for lyrics YouTube doesn't have, and everything it saves stays in its own data folder as small JSON files.
 
 ## Build
 
