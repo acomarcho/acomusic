@@ -13,18 +13,21 @@ pub struct State {
 @derive(Eq, Show)
 pub enum StoreError {
     Io
-    /// A saved file can't be read. It is left alone so nothing is lost.
-    Damaged { file: str }
+    /// A saved file couldn't be read. It now ends in `.damaged`, and the next call starts a new one.
+    Damaged
 }
 
 fn load<T: std.Json>(path: str, move empty: T) -> T needs { std.sys.Fs } fails { StoreError } {
-    if !(std.sys.Fs.exists(path) ?? false) { return move empty }
-    let text = try { std.sys.Fs.read_text(path)? } catch {
+    try {
+        // Not being able to look isn't the same as no file: an empty library would be saved over it.
+        if !std.sys.Fs.exists(path)? { return move empty }
+        std.json.decode<T>(std.sys.Fs.read_text(path)?)?
+    } catch {
         std.sys.IoError { .. } => fail .Io
-        std.Malformed { .. } => fail .Damaged { file: path.clone() }
-    }
-    try { std.json.decode<T>(text)? } catch {
-        std.json.Bad { .. } => fail .Damaged { file: path.clone() }
+        _ => {
+            try { std.sys.Fs.rename(path, "$path.damaged")? } catch { std.sys.IoError { .. } => fail .Io }
+            fail .Damaged
+        }
     }
 }
 

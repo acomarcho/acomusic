@@ -83,8 +83,27 @@ test "bad input is an error reply, never a crash" {
         std.sys.Fs.make_dir_all("d")?
         assert call("d", "nope") == r#"{"err":"bad request"}"#
         assert call("d", r#"{"op":"delete_album","id":9}"#) == r#"{"err":"not found"}"#
+    }
+}
+
+test "a damaged library is set aside, says so once, and the app works again" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
+        std.sys.Fs.make_dir_all("d")?
         std.sys.write_text("d/library.json", "{broken")?
-        assert call("d", r#"{"op":"load"}"#) == r#"{"err":"library file is damaged"}"#
-        assert std.sys.Fs.read_text("d/library.json")? == "{broken"
+        assert call("d", r#"{"op":"load"}"#) == r#"{"err":"a saved file was damaged, starting a new one"}"#
+        assert std.sys.Fs.read_text("d/library.json.damaged")? == "{broken"
+        assert call("d", r#"{"op":"create_album","title":"Rain"}"#).contains("Rain")
+    }
+}
+
+test "a damaged history never stops the music" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
+        std.sys.Fs.make_dir_all("d")?
+        std.sys.write_text("d/history.json", "[{")?
+        assert call("d", "{\"op\":\"play\",\"songs\":[$NUJABES],\"at\":0}").contains("\"start\":true")
+        assert std.sys.Fs.read_text("d/history.json.damaged")? == "[{"
+        let _ = call("d", r#"{"op":"ended"}"#)
+        let _ = call("d", "{\"op\":\"play\",\"songs\":[$QUEEN],\"at\":0}")
+        assert load_history("d")?.len() == 1
     }
 }

@@ -46,7 +46,7 @@ pub fn call(dir: str, body: str) -> str needs { std.sys.Fs, std.sys.Clock, http.
         ApiError.NotFound => "{\"err\":\"not found\"}"
         ApiError.Store { why } => match why {
             .Io => "{\"err\":\"can't save on this device\"}"
-            .Damaged { .. } => "{\"err\":\"library file is damaged\"}"
+            .Damaged => "{\"err\":\"a saved file was damaged, starting a new one\"}"
         }
         ApiError.YouTube { why } => match why {
             .Network { why } => if why.starts_with("status 4") {
@@ -75,7 +75,8 @@ fn handle(dir: str, move req: Request) -> str needs { std.sys.Fs, std.sys.Clock,
     let start = apply(mut s, move req)?
     stored(try save_state(dir, s))?
     if start && s.queue.current() is .Some(song) {
-        stored(try remember(dir, song, (std.sys.Clock.wall().ns / 1_000_000).to_u64()))?
+        // The music matters more than the note about it.
+        let _ = try remember(dir, song, (std.sys.Clock.wall().ns / 1_000_000).to_u64())
     }
     std.json.encode(View { state: move s, start })
 }
