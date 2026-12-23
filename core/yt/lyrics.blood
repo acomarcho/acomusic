@@ -1,0 +1,94 @@
+/// Lyrics, synced to the music when possible.
+///
+/// YouTube Music's own come first. Of 159 songs it either had them synced or not at all. LRCLIB fills
+/// in vocal songs YouTube lacks, but limits how often you may ask, so it only hears about those.
+namespace pulse.yt
+
+/// `source` says who to credit. No lyrics is an empty list, not an error.
+@derive(std.Json, Eq, Show)
+pub struct Lyrics { pub synced: bool, pub source: str, pub lines: Vec<Line> }
+
+/// `ms` is when the line starts, or 0 if the lyrics aren't synced. A break without words is "♪".
+@derive(std.Json, Eq, Show)
+pub struct Line { pub ms: u64, pub text: str }
+
+/// Only the Android app is sent timed lyrics.
+const ANDROID: str = r#""clientName":"ANDROID_MUSIC","clientVersion":"7.21.50","androidSdkVersion":30,"hl":"en","gl":"US""#
+
+pub fn lyrics(song: pulse.Song) -> Lyrics needs { http.Client } fails { Error } {
+    let own = from_youtube(song.id)?
+    if own.lines.is_empty() { from_lrclib(song)? } else { own }
+}
+
+fn from_youtube(id: str) -> Lyrics needs { http.Client } fails { Error } {
+    let none = Lyrics { synced: false, source: "", lines: [] }
+    let next = post(
+        "$MUSIC/next",
+        "contents.singleColumnMusicWatchNextResultsRenderer.tabbedRenderer.watchNextTabbedResultsRenderer.tabs.tabRenderer.endpoint.browseEndpoint.browseId",
+        WEB,
+        "\"videoId\":${std.json.encode(id)},\"isAudioOnly\":true",
+    )?
+    let .Some(page) = lyrics_page(next) else { return none }
+    let reply = post(
+        "$MUSIC/browse",
+        "contents.elementRenderer.newElement.type.componentType.model.timedLyricsModel.lyricsData(timedLyricsData(lyricLine,cueRange.startTimeMilliseconds),sourceMessage)",
+        ANDROID,
+        "\"browseId\":${std.json.encode(page)}",
+    )?
+    let .Some(timed) = find(reply, "timedLyricsData") else { return none }
+    let lines: Vec<Line> = []
+    for i in 0..timed.len() {
+        let .Some(l) = timed.at_view(i) else { break }
+        lines.push(Line { ms: number(l, "startTimeMilliseconds") ?? 0, text: text(l, "lyricLine") ?? "" })
+    }
+    let source = (text(reply, "sourceMessage") ?? "").replace("Source: ", "")
+    Lyrics { synced: true, source, lines }
+}
+
+/// The lyrics tab beside a playing song. Its neighbour, "Related", has an id of its own.
+fn lyrics_page(reply: std.json.Value) -> Option<str> {
+    let tabs = find(reply, "tabs")?
+    for i in 0..tabs.len() {
+        let .Some(tab) = tabs.at_view(i) else { break }
+        if text(tab, "browseId") is .Some(id) && id.starts_with("MPLYt") { return .Some(id) }
+    }
+    .None
+}
+
+fn from_lrclib(song: pulse.Song) -> Lyrics needs { http.Client } fails { Error } {
+    let url = "https://lrclib.net/api/get?duration=${song.secs}&track_name="
+    std.url.encode_component(mut url, song.title)
+    url.push("&artist_name=")
+    std.url.encode_component(mut url, song.artist)
+    let r = send(http.ClientRequest.get(url), "")?
+    let none = Lyrics { synced: false, source: "", lines: [] }
+    if r.status == 404 { return none }
+    let reply = parse(r)?
+    if text(reply, "syncedLyrics") is .Some(lrc) {
+        return Lyrics { synced: true, source: "LRCLIB", lines: from_lrc(lrc) }
+    }
+    if text(reply, "plainLyrics") is .Some(plain) {
+        return Lyrics { synced: false, source: "LRCLIB", lines: [Line { ms: 0, text: l.clone() } for l in plain.lines()] }
+    }
+    none
+}
+
+/// Reads lines like `[01:02.34] Words`. Anything else in the file isn't lyrics.
+fn from_lrc(lrc: str) -> Vec<Line> {
+    let lines: Vec<Line> = []
+    for l in lrc.lines() {
+        if stamped(l) is .Some(line) { lines.push(move line) }
+    }
+    lines
+}
+
+fn stamped(l: str) -> Option<Line> {
+    if !l.starts_with("[") { return .None }
+    let end = l.find("]") ?? return .None
+    let dot = l.find(".") ?? return .None
+    if dot > end { return .None }
+    let whole = seconds(l[1..dot])?
+    let hundredths = std.num.parse_u64(l[dot + 1..end]) ?? return .None
+    let words = l[end + 1..l.len()].trim()
+    .Some(Line { ms: whole * 1000 + hundredths * 10, text: if words.is_empty() { "♪" } else { words } })
+}

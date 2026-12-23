@@ -17,6 +17,9 @@ pub enum Request {
     AddSong { album: u64, song: Song }
     RemoveSong { album: u64, song: str }
     History { query: str }
+    Search { query: str }
+    Stream { id: str }
+    Lyrics { song: Song }
 }
 
 /// `start` tells the player to begin the current song from the top.
@@ -28,10 +31,11 @@ pub enum ApiError {
     BadRequest
     NotFound
     Store { why: StoreError }
+    YouTube { why: pulse.yt.Error }
 }
 
 /// Answers `{"ok":..}` or `{"err":".."}`. Never traps on bad input.
-pub fn call(dir: str, body: str) -> str needs { std.sys.Fs, std.sys.Clock } {
+pub fn call(dir: str, body: str) -> str needs { std.sys.Fs, std.sys.Clock, http.Client } {
     try {
         let req = try { std.json.decode<Request>(body)? } catch { std.json.Bad { .. } => fail ApiError.BadRequest }
         "{\"ok\":${handle(dir, move req)?}}"
@@ -42,13 +46,24 @@ pub fn call(dir: str, body: str) -> str needs { std.sys.Fs, std.sys.Clock } {
             .Io => "{\"err\":\"can't save on this device\"}"
             .Damaged { .. } => "{\"err\":\"library file is damaged\"}"
         }
+        ApiError.YouTube { why } => match why {
+            .Network { .. } => "{\"err\":\"can't reach YouTube\"}"
+            .Refused { why } => "{\"err\":${std.json.encode(why)}}"
+            .Changed { .. } => "{\"err\":\"YouTube changed something\"}"
+        }
     }
 }
 
-fn handle(dir: str, move req: Request) -> str needs { std.sys.Fs, std.sys.Clock } fails { ApiError } {
-    if req is .History { query } {
-        let plays = stored(try load_history(dir))?
-        return std.json.encode([p.clone() for p in plays if p.song.matches(query)])
+fn handle(dir: str, move req: Request) -> str needs { std.sys.Fs, std.sys.Clock, http.Client } fails { ApiError } {
+    match req {
+        .History { query } => {
+            let plays = stored(try load_history(dir))?
+            return std.json.encode([p.clone() for p in plays if p.song.matches(query)])
+        }
+        .Search { query } => return std.json.encode(online(try pulse.yt.search(query))?)
+        .Stream { id } => return std.json.encode(stream(dir, id)?)
+        .Lyrics { song } => return std.json.encode(online(try pulse.yt.lyrics(song))?)
+        _ => {}
     }
     let s = stored(try load_state(dir))?
     let start = apply(mut s, move req)?
@@ -57,6 +72,23 @@ fn handle(dir: str, move req: Request) -> str needs { std.sys.Fs, std.sys.Clock 
         stored(try remember(dir, song, (std.sys.Clock.wall().ns / 1_000_000).to_u64()))?
     }
     std.json.encode(View { state: move s, start })
+}
+
+/// Only some visitor ids give links that play to the end, so a good one is kept for next time.
+fn stream(dir: str, id: str) -> pulse.yt.Stream needs { std.sys.Fs, http.Client } fails { ApiError } {
+    let path = std.path.join(dir, "visitor")
+    let known = std.sys.Fs.read_text(path) ?? ""
+    let visitor = known.clone()
+    let found = online(try pulse.yt.stream(id, mut visitor))?
+    if visitor != known { std.sys.write_text(path, visitor) ?? () }
+    found
+}
+
+fn online<T>(move r: Result<T, pulse.yt.Error>) -> T fails { ApiError } {
+    match move r {
+        .Ok(v) => v
+        .Err(why) => fail .YouTube { why }
+    }
 }
 
 fn stored<T>(move r: Result<T, StoreError>) -> T fails { ApiError } {
@@ -69,7 +101,7 @@ fn stored<T>(move r: Result<T, StoreError>) -> T fails { ApiError } {
 /// Changes the state and says whether the current song should start from the top.
 fn apply(mut s: State, move req: Request) -> bool fails { ApiError } {
     match move req {
-        .Load | .History { .. } => false
+        .Load | .History { .. } | .Search { .. } | .Stream { .. } | .Lyrics { .. } => false
         .Play { songs, at } => s.queue.play(move songs, at)
         .Next => s.queue.next()
         .Prev { position_ms } => s.queue.prev(position_ms)

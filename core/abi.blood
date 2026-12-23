@@ -1,21 +1,27 @@
 namespace pulse
 
-/// The library's only entry point. Returns the bytes written to `out`, or minus the size needed
-/// when `out` is too small. Zero means the call trapped. Blocks, so call it off the UI thread.
+/// Sends one request and writes the reply to `out`. Returns the bytes written, or minus the size
+/// needed when `out` is too small. Zero means the call trapped. Blocks for as long as the network
+/// takes, so searches, streams and lyrics belong off the UI thread.
 @export("pulse_call")
 pub fn pulse_call(dir: [u8], req: [u8], mut out: [u8]) -> i64 {
-    provide { std.sys.Host } {
+    provide { http.Client.Host } {
         let reply = call(std.text.from_utf8_slice(dir) ?? "", std.text.from_utf8_slice(req) ?? "")
-        let n = reply.len()
-        if n > out.len() { return -(n.to_i64()) }
-        for i in 0..n { out[i] = reply.byte(i) }
-        n.to_i64()
+        put(std.bytes.of_str(reply), mut out)
     }
 }
 
-/// Fetches an https URL into `out`. Same return values as `pulse_call`. Used for cover art.
+/// Fetches an https URL into `out`, for cover art. Same return values as [[pulse_call]].
 @export("pulse_fetch")
 pub fn pulse_fetch(url: [u8], mut out: [u8]) -> i64 {
-    let _ = url.len() + out.len()
-    0
+    provide { http.Client.Host } {
+        let r = pulse.yt.send(http.ClientRequest.get(std.text.from_utf8_slice(url) ?? ""), "") ?? return 0
+        if r.is_ok() { put(r.body, mut out) } else { 0 }
+    }
+}
+
+fn put(bytes: [u8], mut out: [u8]) -> i64 {
+    let n = bytes.len()
+    if n > out.len() { return -(n.to_i64()) }
+    std.slice.copy_bytes(mut out, bytes).to_i64()
 }

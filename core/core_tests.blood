@@ -53,7 +53,7 @@ const NUJABES: str = r#"{"id":"a","title":"Feather","artist":"Nujabes","album":"
 const QUEEN: str = r#"{"id":"b","title":"Bohemian Rhapsody","artist":"Queen"}"#
 
 test "albums, playback and history survive between calls" {
-    provide { std.sys.MemFs, std.sys.Clock.Test } {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
         std.sys.Fs.make_dir_all("d")?
         assert call("d", r#"{"op":"create_album","title":"Rain"}"#).contains("\"title\":\"Rain\"")
         let _ = call("d", "{\"op\":\"add_song\",\"album\":1,\"song\":$NUJABES}")
@@ -72,7 +72,7 @@ test "albums, playback and history survive between calls" {
 }
 
 test "bad input is an error reply, never a crash" {
-    provide { std.sys.MemFs, std.sys.Clock.Test } {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
         std.sys.Fs.make_dir_all("d")?
         assert call("d", "nope") == r#"{"err":"bad request"}"#
         assert call("d", r#"{"op":"delete_album","id":9}"#) == r#"{"err":"not found"}"#
