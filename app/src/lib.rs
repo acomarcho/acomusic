@@ -143,6 +143,7 @@ impl App {
 
     pub fn go(&mut self, page: Page) {
         self.page = page;
+        self.retry_covers();
         self.open = false;
         self.sure = false;
         match page {
@@ -203,6 +204,7 @@ impl App {
     /// Plays the current song from the top.
     fn start(&mut self) {
         self.lyrics = Load::Idle;
+        self.retry_covers();
         self.play_from(0.0);
         if self.side == Side::Lyrics { self.find_lyrics() }
     }
@@ -245,12 +247,18 @@ impl App {
         l.lines.partition_point(|(ms, _)| *ms <= now).checked_sub(1)
     }
 
+    /// Forgets covers that failed, so ones missed while offline are asked for again.
+    fn retry_covers(&mut self) {
+        self.held.get_mut().retain(|_, image| image.error().is_none());
+    }
+
     /// Cover art at `size` points, or `None` until it arrives. Kept while the app runs.
     pub fn art(&self, song: &Song, size: f32, scale: f32) -> Option<rune::Pixels> {
         if song.art.is_empty() { return None }
         // Google resizes covers on request, so a list row doesn't download the big one.
         let px = if size * scale <= 160.0 { 160 } else { 544 };
-        let key = (song.art.clone(), px);
+        // Pictures are kept at the size they were asked for, so each size needs its own.
+        let key = (song.art.clone(), (size * scale).ceil() as u32);
         let mut held = self.held.borrow_mut();
         if held.len() > COVERS_HELD { held.clear() }
         let image = held.entry(key).or_insert_with(|| {
