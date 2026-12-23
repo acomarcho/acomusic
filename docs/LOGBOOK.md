@@ -40,7 +40,7 @@ Done means, on both targets:
 - **We got this address blocked from YouTube Music search.** Stress tests sent several hundred searches in under an hour, and Google started answering 403 "automated queries". Playback, visitor ids and lyrics kept working. We stopped searching, did not try to get around it, and moved screenshots and tests to a saved reply (`app/fixtures/songs.json`). Search answered again about 40 minutes after we stopped. Lesson: recorded replies first, live checks one at a time.
 - Covers downloaded but never showed on the search screen. Waking the window isn't enough: Rune only rebuilds a screen when state says it changed. Fixed by reporting a change when a cover arrives.
 - Lists build only the rows in view, so a long history draws like a short one. With 5,000 plays saved (the cap), reading them takes 5 ms, a filtered search 2 to 4 ms and starting a song 6 ms on this PC.
-- `scripts/test_ui.py` taps the real buttons headlessly and checks the files Blood saved: 10 cases, a few seconds.
+- `scripts/test_ui.py` taps the real buttons headlessly and checks the files Blood saved: 12 cases, a few seconds.
 - Blood size: 2.30 MB with the full HTTP client, 1.97 MB with the single-request one, 1.47 MB after `--opt z --lto full`.
 - Rune size: about 13 of the 16 MB of code on Linux is Rune's own runtime. Turning features off helps a little, but the famous 400 KB hello world uses a different, much smaller core without scrolling lists or text fields.
 - YouTube adds " - Topic" to artist names on about 1 in 10 replies, at random. We strip it.
@@ -61,9 +61,21 @@ Done means, on both targets:
 - Leaving out Rune's full shader set saved 0.4 MB, passed every playback test and drew no covers. The Android test now counts colours in the cover.
 - The APK went from 10.3 to 9.0 MB: no unwind tables, identical functions folded, no layer effects. On the emulator a tap takes 0.4 to 0.5 s to sound, and the app uses 86 MB while playing.
 - `scripts/test_android.py` taps the real app in the emulator: 16 cases, plus a full first run with one live search when asked.
+- Screen reader support on the Mac costs 0.57 MB (0.34 zipped). It stays, because nearly every button is only an icon. Not tried with VoiceOver yet.
+- Dropping `svg` on Android too took the APK from 8.97 to 8.80 MB.
+- Final sizes: Mac binary 14,820,800 bytes, `.app` 14,851,024, zip 9,283,099. APK 8,803,021 (`libpulse.so` 13,925,560, `libpulse_core.so` 1,266,352, dex 315,216).
+
+## Not done or not known
+- Nobody has listened to it. Tests read the player's clock and Android's mixer, with the sound off.
+- No real phone. Android ran only in an arm64 emulator on the Mac.
+- VoiceOver, physical media keys and the edge swipe back were not tried.
+- After a network cut mid-song, the clock on Android's lock screen runs ahead by about the length of the cut.
+- Songs don't start when the disk is full, because the queue is saved first.
+- The Mac app has no Apple developer signature and the APK uses a debug key.
+- It all rests on YouTube's private API, which can change any day.
 
 ## Where Blood helped
-- `check` plus 22 tests runs in about 3 s, and `needs`/`fails` in a signature show exactly which functions touch the network or disk.
+- `check` plus 27 tests runs in about 3 s, and `needs`/`fails` in a signature show exactly which functions touch the network or disk.
 - Faking the network takes 15 lines, so "first visitor id is bad, second works" is a plain test.
 - Most errors name the fix. One library file works from Rust through a two-function C interface, on Linux, macOS and Android.
 
