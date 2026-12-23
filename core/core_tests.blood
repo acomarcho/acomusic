@@ -107,3 +107,11 @@ test "a damaged history never stops the music" {
         assert load_history("d")?.len() == 1
     }
 }
+
+test "opening the app only reads" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
+        std.sys.Fs.make_dir_all("d")?
+        assert call("d", r#"{"op":"load"}"#).contains("\"start\":false")
+        assert !std.sys.Fs.exists("d/library.json")?
+    }
+}
