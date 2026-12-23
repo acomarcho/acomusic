@@ -84,11 +84,11 @@ fn from_lrc(lrc: str) -> Vec<Line> {
 
 fn stamped(l: str) -> Option<Line> {
     if !l.starts_with("[") { return .None }
+    let colon = l.find(":") ?? return .None
     let end = l.find("]") ?? return .None
-    let dot = l.find(".") ?? return .None
-    if dot > end { return .None }
-    let whole = seconds(l[1..dot])?
-    let hundredths = std.num.parse_u64(l[dot + 1..end]) ?? return .None
+    if colon > end { return .None }
+    let minutes = std.num.parse_u64(l[1..colon]) ?? return .None
+    let secs = std.num.parse_f64(l[colon + 1..end]) ?? return .None
     let words = l[end + 1..l.len()].trim()
-    .Some(Line { ms: whole * 1000 + hundredths * 10, text: if words.is_empty() { "♪" } else { words } })
+    .Some(Line { ms: minutes * 60_000 + (secs * 1000.0 + 0.5).to_u64(), text: if words.is_empty() { "♪" } else { words } })
 }
