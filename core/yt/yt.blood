@@ -65,6 +65,8 @@ fn song_from(row: std.json.Value) -> Option<pulse.Song> {
         if (text(run, "browseId") ?? "").starts_with("MPREb") { s.album = piece.clone() }
         s.secs = seconds(piece) ?? s.secs
     }
+    // Now and then a row comes with less detail: "Artist - Topic" and no album.
+    s.artist = s.artist.replace(" - Topic", "")
     .Some(s)
 }
 

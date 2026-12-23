@@ -10,7 +10,7 @@ const SONGS: [str; 8] = [
 const TAIL: u64 = 50_000
 
 pub fn main() -> u8 fails { std.sys.IoError } {
-    provide { http.Client.Host } {
+    provide { std.sys.Host, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig.default()) } {
         let asked = std.os.args()
         let songs = if asked.is_empty() { SONGS.to_vec() } else { move asked }
         let visitor = ""
