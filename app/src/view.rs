@@ -121,7 +121,11 @@ fn songs(f: &Frame, key: &str, list: List, count: usize) -> El {
     let f = *f;
     scroll(key).child(col().key("rows").w_full().growth(GrowthSpec::default()).virtual_rows(
         count, ROW,
-        move |s: &App, i| at(s, list, i).map_or_else(String::new, |x| format!("{i}-{}", x.id)).into(),
+        // An album's rows go by place, so a double tap on "remove" is seen as one even though the songs move up.
+        move |s: &App, i| match (list, at(s, list, i)) {
+            (List::Album(_), _) => format!("row-{i}"),
+            (_, song) => song.map_or_else(String::new, |x| format!("{i}-{}", x.id)),
+        }.into(),
         move |s: &App, i| at(s, list, i).map_or_else(el, |x| song(s, &f, list, i, x)),
     ))
 }
@@ -143,7 +147,8 @@ fn song(s: &App, f: &Frame, list: List, i: usize, song: &Song) -> El {
         List::Album(album) => {
             let id = song.id.clone();
             end.child(length).child(button(f.t, &format!("remove-{i}"), "Remove", &icons::CLOSE, false)
-                .on_press(move |s: &mut App| s.change(Change::RemoveSong(album, id.clone()))))
+                // The next song slides under the finger, so the second half of a double tap would take it too.
+                .on_press(move |s: &mut App, tx: &mut Tx| if tx.press_clicks() < 2 { s.change(Change::RemoveSong(album, id.clone())) }))
         }
     };
     let row = song_row(f.t, song, art.as_ref(), playing, end);
@@ -236,15 +241,15 @@ fn album(s: &App, f: &Frame, id: u64) -> El {
     let mut head = row().w_full().center_y().gap(S)
         .child(button(f.t, "back", "Back", &icons::BACK, true).on_press(|s: &mut App| s.go(Page::Library)))
         .child(title)
-        // Deleting takes a second press on the tick, since it can't be undone.
-        .child(if s.sure {
-            button(f.t, "delete-sure", "Delete for good", &icons::CHECK, true).on_press(move |s: &mut App| {
-                s.change(Change::DeleteAlbum(id));
-                s.go(Page::Library);
-            })
-        } else {
-            button(f.t, "delete", "Delete album", &icons::TRASH, false).on_press(|s: &mut App| s.sure = true)
-        });
+        // Deleting takes a second press on the tick, since it can't be undone. A double tap is one press.
+        .child(button(f.t, "delete", if s.sure { "Delete for good" } else { "Delete album" }, if s.sure { &icons::CHECK } else { &icons::TRASH }, s.sure)
+            .on_press(move |s: &mut App, tx: &mut Tx| {
+                if !s.sure { s.sure = true }
+                else if tx.press_clicks() < 2 {
+                    s.change(Change::DeleteAlbum(id));
+                    s.go(Page::Library);
+                }
+            }));
     if !a.songs.is_empty() {
         head = head.child(primary(f.t, "play-album", "Play album", &icons::PLAY).on_press(move |s: &mut App| play_album(s, id, 0)));
     }
