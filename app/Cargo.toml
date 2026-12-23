@@ -25,7 +25,7 @@ rune-json = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b340
 rune-objc = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a", features = ["foundation"] }
 rune = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a", default-features = false, features = [
     # The last two give the Edit and Window menus, and with them Cmd+W and Cmd+M. They cost 0.3 MB.
-    "embedded-sans", "macos-media", "direct-metal", "desktop-shell", "macos-standard-menus",
+    "accessibility", "embedded-sans", "macos-media", "direct-metal", "desktop-shell", "macos-standard-menus",
 ] }
 
 # Android draws with the phone's own font.
