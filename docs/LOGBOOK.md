@@ -22,12 +22,76 @@ Done means, on both targets:
 ## Decisions
 1. **Rune is a Rust framework; Blood is its own language.** Blood also ships its own `ui` package, but the ask was Rune. So: Blood owns everything that is not pixels or sound output (YouTube calls, library, history, lyrics, queue) and is built as a C library. A thin Rust layer draws with Rune and plays audio with Rune's native media player.
 2. **YouTube backend is written in Blood, not wrapped yt-dlp.** Evidence (2026-12-23): 8 of 8 songs gave full audio with two plain JSON calls, no JavaScript and no token. See "YouTube facts".
+3. **The core keeps nothing in memory.** Each call reads and writes small files, so killing the app loses nothing and the queue comes back after a restart. A call takes 0.1 to 0.2 ms.
+4. **One big reply buffer, never a retry.** Retrying a too-small reply would apply the change twice (two albums made).
 
 ## YouTube facts (measured 2026-12-23 from acobox)
 - Search: `POST music.youtube.com/youtubei/v1/search`, client `WEB_REMIX`.
 - Audio link: `POST www.youtube.com/youtubei/v1/player`, client `VISIONOS` 1.02, itag 140 (AAC m4a, about 3 MB a song).
-- `visitorData` from `/visitor_id` is required: 8/8 OK with it, 8/8 "Sign in to confirm you're not a bot" without.
+- `visitorData` from `/visitor_id` is required: without it, 8/8 "Sign in to confirm you're not a bot".
+- **Not every visitor id is good.** 16 of 48 fresh ids gave links that 403 after ~1 MB, on every song, and the same 16 failed again later. They share experiment group 52227522. My first "8/8 OK" came from one lucky id. So `stream` asks for the last byte, swaps a bad id for a new one, and the good one is saved.
 - Clients `ANDROID_VR` and `IOS` look fine but return 403 past the first ~1 MB. `ANDROID` gives no URLs. A test that only fetches the first bytes would miss this.
 - Links carry the caller's `ip=`, so they must be used from the device that asked.
 
 ## Log
+- Core first (queue, albums, history): type-checked on the first try, 345 KB as a shared library.
+- YouTube in pure Blood, including TLS: search ~0.4 s, audio link ~0.2 s, lyrics ~0.2 s, four songs in parallel in 1.2 s. The library grows to 2.3 MB on Linux x86-64 with HTTP and TLS in it.
+- Screens first rendered headlessly on Linux with `--snap`, which made layout work fast: change, build in 9 s, look at ten screens at two sizes.
+- **We got this address blocked from YouTube Music search.** Stress tests sent several hundred searches in under an hour, and Google started answering 403 "automated queries". Playback, visitor ids and lyrics kept working. We stopped searching, did not try to get around it, and moved screenshots and tests to a saved reply (`app/fixtures/songs.json`). Search answered again about 40 minutes after we stopped. Lesson: recorded replies first, live checks one at a time.
+- Covers downloaded but never showed on the search screen. Waking the window isn't enough: Rune only rebuilds a screen when state says it changed. Fixed by reporting a change when a cover arrives.
+- Lists build only the rows in view, so a long history draws like a short one. With 5,000 plays saved (the cap), reading them takes 5 ms, a filtered search 2 to 4 ms and starting a song 6 ms on this PC.
+- `scripts/test_ui.py` taps the real buttons headlessly and checks the files Blood saved: 12 cases, a few seconds.
+- Blood size: 2.30 MB with the full HTTP client, 1.97 MB with the single-request one, 1.47 MB after `--opt z --lto full`.
+- Rune size: about 13 of the 16 MB of code on Linux is Rune's own runtime. Turning features off helps a little, but the famous 400 KB hello world uses a different, much smaller core without scrolling lists or text fields.
+- YouTube adds " - Topic" to artist names on about 1 in 10 replies, at random. We strip it.
+- One song took 17.9 s once. 360 later requests never did it again. Later a plain search failed because the connection itself hung for 10 s, which would explain it. A connection that isn't up in 3 s is now tried once more, and a request gives up after 20 s instead of 60.
+
+- A fresh reviewer found what we had missed: a damaged save file broke every button for good, a full disk looked like an empty library, and a double tap on the bin deleted an album. All fixed with a test that failed first.
+- Songs now enter the history after 5 seconds of listening, so skipping through a list doesn't fill it. This also took the biggest file write out of the tap that starts a song.
+- Repeat one and "back to the start" now jump inside the loaded song. Before, each round asked YouTube for a new link and left a gap.
+- A song whose link dies gets a fresh link once and carries on where it was. Links last about 6 hours and only work from the network that asked.
+- Mac: every song ran twice as long. YouTube's m4a states its length up front and again piece by piece, and Apple's player adds the two up, then plays silence. We halve it and end the song on time.
+- Mac size: 18.15 MB with all of Rune, 14.25 MB shipped, 8.94 MB zipped. Without `layer-effects` covers vanish and fades turn into hard cuts. Without the menu features Cmd+W stops working. So both stay. Dropping `svg` changed no pixel.
+- Panic messages carried the full source paths, user name included. `--remap-path-prefix` cut 0.1 MB and the name.
+- Mac in use: first window 0.2 s after launch, sound usually 1 to 1.5 s after a click (2.8 s once). Playing takes 78 MB and 2 to 4% of one core, idle 44 MB and 0.1%. Paused and hidden takes 0.02%.
+- Mac tests run the real app at volume 0 without taking focus: `--features drive` plus `scripts/mac-drive.sh`. Rune stops drawing a covered window, so for pictures it floats past the screen edge with a strip showing.
+- Rune's media keys only work while its window is in front. The Now Playing panel and keys that always work took 75 lines of our own (`nowplaying.rs`).
+- Android plays on with the screen off. Rune pauses every player when the app leaves the screen, drops its own message about it, and then ignores a plain "play". So `Sound.kt` nudges the app after each stop, and we send pause, then play.
+- Rune's player goes quiet when a call takes the sound but keeps saying it plays. `Sound.kt` now asks Android for the sound itself: it pauses for calls and other players, and carries on after a call.
+- Leaving out Rune's full shader set saved 0.4 MB, passed every playback test and drew no covers. The Android test now counts colours in the cover.
+- The APK went from 10.3 to 9.0 MB: no unwind tables, identical functions folded, no layer effects. On the emulator a tap takes 0.4 to 0.5 s to sound, and the app uses 86 MB while playing.
+- `scripts/test_android.py` taps the real app in the emulator: 16 cases, plus a full first run with one live search when asked.
+- Screen reader support on the Mac costs 0.57 MB (0.34 zipped). It stays, because nearly every button is only an icon. Not tried with VoiceOver yet.
+- Dropping `svg` on Android too took the APK from 8.97 to 8.80 MB.
+- Final sizes: Mac binary 14,820,800 bytes, `.app` 14,851,024, zip 9,283,099. APK 8,803,021 (`libpulse.so` 13,925,560, `libpulse_core.so` 1,266,352, dex 315,216).
+
+## Not done or not known
+- Nobody has listened to it. Tests read the player's clock and Android's mixer, with the sound off.
+- No real phone. Android ran only in an arm64 emulator on the Mac.
+- VoiceOver, physical media keys and the edge swipe back were not tried.
+- After a network cut mid-song, the clock on Android's lock screen runs ahead by about the length of the cut.
+- Songs don't start when the disk is full, because the queue is saved first.
+- The Mac app has no Apple developer signature and the APK uses a debug key.
+- It all rests on YouTube's private API, which can change any day.
+
+## Where Blood helped
+- `check` plus 27 tests runs in about 3 s, and `needs`/`fails` in a signature show exactly which functions touch the network or disk.
+- Faking the network takes 15 lines, so "first visitor id is bad, second works" is a plain test.
+- Most errors name the fix. One library file works from Rust through a two-function C interface, on Linux, macOS and Android.
+
+## Where Blood fought us
+- Returning something found inside a borrowed JSON document is refused; the owned `Value` type works.
+- `let x = list.get_view(i) ?? return` followed by using `x` fails with an internal "UseUninit" error. Looks like a compiler bug.
+- No Android static library and no x86-64 Android, so Android ships two `.so` files and needs an arm64 emulator.
+- DNS on Android is broken in 0.0.19: it reads the system's address record in the wrong field order. Worked around with 20 lines of C.
+- No decompression in the HTTP client. Asking YouTube for only the fields we use took a lyrics reply from 634 KB to 5 KB.
+- TLS is Blood's own, 1.3 only and not audited. IPv4 only.
+- `--lto` doesn't build on a Mac in 0.0.19: "use of undefined value '@llvm.fshr.i64'". The Mac core uses `--opt z` alone.
+
+## Where Rune helped
+- Media playback, media keys, back gestures, virtual lists, fades and headless screenshots are built in.
+- Same screens on Linux, macOS and Android from one file.
+
+## Where Rune fought us
+- There is no text-changed event, so live filters compare the text before each frame.
+- A row inside a virtual list silently loses its own key to the list's key.

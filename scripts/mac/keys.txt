@@ -1,0 +1,16 @@
+# Media keys. The first one must land in Pulse, or the script stops before it can start another app.
+album 0
+until playing 0
+wait 2
+key pause
+until still
+wait 1
+key toggle
+until playing 0
+key next
+until playing 1
+close
+wait 1
+key next
+until playing 2
+quit

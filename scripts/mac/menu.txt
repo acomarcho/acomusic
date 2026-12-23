@@ -1,0 +1,12 @@
+# Menu shortcuts. Cmd+W closes the window and the music plays on, Cmd+Q quits.
+album 0
+until playing 0
+peek
+wait 1
+menu
+cmd w
+wait 1
+seek-end 2
+until playing 1
+cmd q
+wait 5

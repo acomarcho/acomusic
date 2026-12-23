@@ -1,0 +1,79 @@
+/// Asking a server and picking values out of its deeply nested replies.
+namespace pulse.yt
+
+/// Calls a YouTube endpoint as `client`. `ask` is the rest of the JSON body.
+fn post(url: str, fields: str, client: str, ask: str) -> std.json.Value needs { http.Client } fails { Error } {
+    let body = "{\"context\":{\"client\":{$client}},$ask}"
+    let r = send(http.ClientRequest.post("$url?prettyPrint=false&fields=$fields").with_json_body(body), "")?
+    if !r.is_ok() { fail .Network { why: "status ${r.status}" } }
+    parse(r)?
+}
+
+/// Someone is waiting, so give up long before the default minute. A good connection takes well under a second.
+const WAIT: http.ClientTimeout = http.ClientTimeout { connect_ms: 3000, headers_ms: 12_000, total_ms: 20_000 }
+
+/// Sends as a browser and follows redirects, which audio links sometimes need. `range` can be "".
+fn send(move req: http.ClientRequest, range: str) -> http.ClientResponse needs { http.Client } fails { Error } {
+    try {
+        let r = req.with_timeout(WAIT).with_header("user-agent", AGENT)?
+        if !range.is_empty() { r = r.with_header("range", range)? }
+        let first = try http.execute_with_redirects(r.clone(), http.RedirectConfig {})
+        match move first {
+            .Ok(reply) => reply
+            // Now and then a connection just hangs. Nothing was sent yet, and a second try gets through.
+            .Err(e) => if hung(e) { http.execute_with_redirects(r, http.RedirectConfig {})? } else { fail e }
+        }
+    } catch {
+        http.ClientError.Request { kind, .. } => fail .Network { why: "$kind" }
+        http.ClientError.Response { kind, .. } => fail .Network { why: "$kind" }
+        _ => fail .Network { why: "bad header" }
+    }
+}
+
+fn hung(e: http.ClientError) -> bool {
+    match e {
+        .Request { kind, .. } => kind == .Timeout { phase: .Connect }
+        _ => false
+    }
+}
+
+fn parse(r: http.ClientResponse) -> std.json.Value fails { Error } {
+    std.json.Value.parse_bytes(r.body) ?? fail .Changed { what: "reply" }
+}
+
+/// The first value named `key` at any depth, so a reply can gain or lose wrappers without breaking us.
+fn find(v: std.json.Value, key: str) -> Option<view std.json.Value> {
+    if v.get_view(key) is .Some(hit) { return .Some(hit) }
+    match v {
+        .Object { values, .. } => find_in(values, key)
+        .List { items } => find_in(items, key)
+        _ => .None
+    }
+}
+
+fn find_in(vs: buf<std.json.Value>, key: str) -> Option<view std.json.Value> {
+    for i in 0..vs.len() {
+        if find(vs.get(i), key) is .Some(hit) { return .Some(hit) }
+    }
+    .None
+}
+
+fn text(v: std.json.Value, key: str) -> Option<str> { find(v, key)?.as_str() }
+
+/// YouTube writes some numbers as text.
+fn number(v: std.json.Value, key: str) -> Option<u64> {
+    let n = find(v, key)?
+    if n.as_u64() is .Some(x) { return .Some(x) }
+    let s = n.as_str()?
+    .Some(std.num.parse_u64(s) ?? return .None)
+}
+
+/// "3:59" or "1:02:03" in seconds.
+fn seconds(clock: str) -> Option<u64> {
+    if !clock.contains(":") { return .None }
+    let total: u64 = 0
+    for part in clock.split(":") {
+        total = total * 60 + (std.num.parse_u64(part) ?? return .None)
+    }
+    .Some(total)
+}

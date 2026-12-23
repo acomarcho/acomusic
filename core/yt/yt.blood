@@ -1,0 +1,127 @@
+/// YouTube Music without an account. Every call blocks.
+///
+/// Requests name the reply fields they want (`fields=`), which cuts a lyrics reply from 634 KB to 5 KB.
+namespace pulse.yt
+
+@derive(Eq, Show)
+pub enum Error {
+    /// The request didn't get through, or the server answered with an error status.
+    Network { why: str }
+    /// YouTube won't play this song. `why` is its own message.
+    Refused { why: str }
+    /// The reply isn't in the shape we know, so YouTube probably changed it.
+    Changed { what: str }
+}
+
+/// `url` only works from the device that asked for it, and for about six hours.
+@derive(std.Json, Eq, Show)
+pub struct Stream { pub url: str, pub bytes: u64, pub secs: u64 }
+
+/// Enough that a run of bad ids is about 1 in 1000.
+const VISITOR_TRIES: u64 = 10
+
+const MUSIC: str = "https://music.youtube.com/youtubei/v1"
+const AGENT: str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15"
+const WEB: str = r#""clientName":"WEB_REMIX","clientVersion":"1.20261216.01.00","hl":"en","gl":"US""#
+/// Its links play to the end. Those of ANDROID_VR and IOS stop with a 403 after about 1 MB.
+const VISION: str = r#""clientName":"VISIONOS","clientVersion":"1.02","deviceMake":"Apple","deviceModel":"RealityDevice17,1","osName":"visionOS","osVersion":"26.5.23O471","hl":"en","gl":"US""#
+
+/// A new anonymous visitor id. [[stream]] gets one by itself when it needs to.
+pub fn visitor() -> str needs { http.Client } fails { Error } {
+    let reply = post("$MUSIC/visitor_id", "responseContext.visitorData", WEB, "\"contentCheckOk\":true")?
+    text(reply, "visitorData") ?? fail .Changed { what: "visitor id" }
+}
+
+/// Songs matching `query`, best first. No match is an empty list.
+pub fn search(query: str) -> Vec<pulse.Song> needs { http.Client } fails { Error } {
+    let fields = "contents.tabbedSearchResultsRenderer.tabs.tabRenderer.content.sectionListRenderer.contents.musicShelfRenderer.contents.musicResponsiveListItemRenderer(playlistItemData.videoId,thumbnail.musicThumbnailRenderer.thumbnail.thumbnails.url,flexColumns.musicResponsiveListItemFlexColumnRenderer.text.runs(text,navigationEndpoint.browseEndpoint.browseId))"
+    // `params` is YouTube's code for the "Songs" filter.
+    let ask = "\"query\":${std.json.encode(query)},\"params\":\"EgWKAQIIAWoKEAkQBRAKEAMQBA==\""
+    let reply = post("$MUSIC/search", fields, WEB, ask)?
+    let songs: Vec<pulse.Song> = []
+    let .Some(rows) = find(reply, "musicShelfRenderer") else { return songs }
+    let .Some(list) = rows.get_view("contents") else { return songs }
+    for i in 0..list.len() {
+        let .Some(row) = list.at_view(i) else { break }
+        if song_from(row) is .Some(s) { songs.push(move s) }
+    }
+    songs
+}
+
+/// Rows without an id can't be played, so they give `.None`.
+fn song_from(row: std.json.Value) -> Option<pulse.Song> {
+    let id = text(row, "videoId")?
+    let columns = find(row, "flexColumns")?
+    let title = text(find(columns.at_view(0)?, "runs")?, "text")?
+    let s = pulse.Song { id, title, art: cover(row) }
+    // The second column reads "Artist & Artist • Album • 3:59", split into pieces.
+    let runs = find(columns.at_view(1)?, "runs")?
+    let part: u64 = 0
+    for i in 0..runs.len() {
+        let .Some(run) = runs.at_view(i) else { break }
+        let piece = text(run, "text") ?? ""
+        if piece == " • " { part += 1; continue }
+        if part == 0 { s.artist.push(piece) }
+        if (text(run, "browseId") ?? "").starts_with("MPREb") { s.album = piece.clone() }
+        s.secs = seconds(piece) ?? s.secs
+    }
+    // Now and then a row comes with less detail: "Artist - Topic" and no album.
+    s.artist = s.artist.replace(" - Topic", "")
+    .Some(s)
+}
+
+/// The cover at 544 pixels. Google's image links end in the size to send, like `=w120-h120-l90-rj`.
+fn cover(row: std.json.Value) -> str {
+    let url = text(row, "url") ?? ""
+    let at = url.find("=w") ?? return url
+    "${url[0..at]}=w544-h544-l90-rj"
+}
+
+/// The whole song as one AAC file.
+///
+/// YouTube puts about half of all visitor ids in a group whose links stop with a 403 after 1 MB, on
+/// every song. An id never changes group, so `visitor` is replaced until one works. Start with "" and
+/// keep what's in it afterwards.
+pub fn stream(id: str, mut visitor: str) -> Stream needs { http.Client } fails { Error } {
+    for _ in 0..VISITOR_TRIES {
+        if visitor.is_empty() { visitor = pulse.yt.visitor()? }
+        if link(id, visitor)? is .Some(s) && reaches_end(s)? { return s }
+        visitor = ""
+    }
+    fail .Changed { what: "audio links stop early" }
+}
+
+/// `.None` when YouTube doesn't accept this visitor id.
+fn link(id: str, visitor: str) -> Option<Stream> needs { http.Client } fails { Error } {
+    let fields = "playabilityStatus(status,reason),streamingData.adaptiveFormats(itag,url,contentLength,approxDurationMs)"
+    let who = "$VISION,\"visitorData\":${std.json.encode(visitor)}"
+    let ask = "\"videoId\":${std.json.encode(id)},\"contentCheckOk\":true,\"racyCheckOk\":true"
+    let reply = post("https://www.youtube.com/youtubei/v1/player", fields, who, ask)?
+    if text(reply, "status") != .Some("OK") {
+        let why = text(reply, "reason") ?? "This song can't be played"
+        if why.contains("not a bot") { return .None }
+        fail .Refused { why }
+    }
+    .Some(audio(reply) ?? fail .Changed { what: "audio link" })
+}
+
+fn audio(reply: std.json.Value) -> Option<Stream> {
+    let formats = find(reply, "adaptiveFormats")?
+    for i in 0..formats.len() {
+        let f = formats.at_view(i)?
+        if number(f, "itag") == .Some(140) {
+            let url = text(f, "url")?
+            let bytes = number(f, "contentLength")?
+            // Players read to the end without saying how far that is. YouTube then slows down to about
+            // 30 KB/s, or refuses on Android, unless the link itself says it. Seeking still works.
+            return .Some(Stream { url: "$url&range=0-${bytes - 1}", bytes, secs: number(f, "approxDurationMs")? / 1000 })
+        }
+    }
+    .None
+}
+
+/// Asks for the last byte only.
+fn reaches_end(s: Stream) -> bool needs { http.Client } fails { Error } {
+    let last = s.bytes - 1
+    send(http.ClientRequest.get(s.url), "bytes=$last-$last")?.status == 206
+}

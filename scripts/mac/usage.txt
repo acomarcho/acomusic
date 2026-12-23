@@ -1,0 +1,13 @@
+# CPU and memory: playing in sight, playing hidden, paused hidden.
+peek
+album 0
+until playing 0
+wait 3
+usage 10
+hide
+wait 1
+usage 10
+toggle
+wait 2
+usage 10
+quit

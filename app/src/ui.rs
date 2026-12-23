@@ -1,0 +1,128 @@
+//! The design system. Every size, colour, radius and type style in pulse comes from here, and the
+//! screens only combine these pieces, so nothing can drift.
+
+use crate::{App, core::Song, icons};
+use rune::tok::TextStyle;
+use rune::{Color, Cx, El, Icon, Pixels, SurfaceFit, Tx, col, el, icon, row, text};
+
+pub const S: f32 = 8.0;
+pub const M: f32 = 16.0;
+pub const L: f32 = 24.0;
+pub const XL: f32 = 40.0;
+pub const RADIUS: f32 = 10.0;
+pub const HIT: f32 = 44.0;
+pub const ICON: f32 = 20.0;
+pub const COVER: f32 = 48.0;
+pub const ROW: f32 = 64.0;
+/// Text columns stop growing here so wide windows keep their white space.
+pub const COLUMN: f32 = 720.0;
+
+pub const TITLE: TextStyle = TextStyle::new(22.0, 600.0);
+pub const BODY: TextStyle = TextStyle::new(15.0, 500.0);
+pub const SMALL: TextStyle = TextStyle::new(13.0, 400.0);
+
+#[derive(Clone, Copy)]
+pub struct Theme {
+    pub bg: Color,
+    pub raised: Color,
+    pub hover: Color,
+    pub line: Color,
+    pub text: Color,
+    pub dim: Color,
+    pub faint: Color,
+}
+
+pub fn theme<S>(cx: &Cx<S>) -> Theme {
+    let c = Color::srgb;
+    if cx.system_dark() {
+        Theme { bg: c(0x0a0a0a), raised: c(0x161616), hover: c(0x1f1f1f), line: c(0x262626), text: c(0xededed), dim: c(0x8f8f8f), faint: c(0x454545) }
+    } else {
+        Theme { bg: c(0xffffff), raised: c(0xf6f6f6), hover: c(0xededed), line: c(0xe6e6e6), text: c(0x171717), dim: c(0x707070), faint: c(0xc4c4c4) }
+    }
+}
+
+/// A 44-point icon button. `label` is for screen readers and tooltips, never drawn.
+pub fn button(t: Theme, key: &str, label: &str, i: &'static Icon, on: bool) -> El {
+    el().key(key.to_owned()).role("button").label(label.to_owned()).focusable(true)
+        .size(HIT, HIT).center().radius(RADIUS).hover_fill(t.hover)
+        .child(icon(i, ICON).color(if on { t.text } else { t.dim }))
+}
+
+/// A button for something that stays on. A dot under the icon says so, since a brighter grey alone is
+/// easy to miss.
+pub fn toggle(t: Theme, key: &str, label: &str, i: &'static Icon, on: bool) -> El {
+    let button = button(t, key, label, i, on);
+    if !on { return button }
+    let dot = el().size(S / 2.0, S / 2.0).radius(S / 4.0).fill(t.text);
+    button.child(col().absolute(0.0, 0.0).size(HIT, HIT).justify_end().items_center().pb(S / 2.0).child(dot))
+}
+
+/// Space that lines the icon of an edge button up with the content below it.
+pub const EDGE: f32 = (HIT - ICON) / 2.0;
+
+/// The one filled button on a screen.
+pub fn primary(t: Theme, key: &str, label: &str, i: &'static Icon) -> El {
+    el().key(key.to_owned()).role("button").label(label.to_owned()).focusable(true)
+        .size(HIT, HIT).center().radius(RADIUS).fill(t.text).press_scale(0.96)
+        .child(icon(i, ICON).color(t.bg))
+}
+
+/// The thin edge keeps a white cover from melting into a white page.
+pub fn cover(t: Theme, art: Option<&Pixels>, size: f32) -> El {
+    let frame = el().size(size, size).radius(RADIUS).fill(t.hover).center().clip_rounded(RADIUS);
+    match art {
+        Some(p) => frame.child(el().size(size, size).radius(RADIUS).pixels_fit(p, SurfaceFit::Fill))
+            .child(el().absolute(0.0, 0.0).size(size, size).radius(RADIUS).border(1.0, t.line)),
+        None => frame.child(icon(&icons::DISC, (size * 0.4).min(XL)).color(t.faint)),
+    }
+}
+
+/// Title over a dimmer second line, both cut to one line.
+pub fn names(t: Theme, title: &str, under: &str) -> El {
+    let lines = col().grow(1.0).min_w(0.0).gap(2.0).child(text(title.to_owned()).font(BODY).color(t.text).truncate());
+    if under.is_empty() { lines } else { lines.child(text(under.to_owned()).font(SMALL).color(t.dim).truncate()) }
+}
+
+/// One song. `end` is whatever sits at the right edge.
+pub fn song_row(t: Theme, song: &Song, art: Option<&Pixels>, playing: bool, end: El) -> El {
+    let art = if playing {
+        el().size(COVER, COVER).radius(RADIUS).fill(t.hover).center().child(icon(&icons::PLAYING, ICON).color(t.text))
+    } else {
+        cover(t, art, COVER)
+    };
+    row().role("button").label(song.title.clone()).focusable(true)
+        .w_full().h(ROW).px(S).gap(M).center_y().radius(RADIUS).hover_fill(t.raised)
+        .child(art)
+        .child(names(t, &song.title, &song.artist))
+        .child(end)
+}
+
+pub fn time(secs: u64) -> String {
+    let (hours, mins, secs) = (secs / 3600, secs / 60 % 60, secs % 60);
+    if hours > 0 { format!("{hours}:{mins:02}:{secs:02}") } else { format!("{mins}:{secs:02}") }
+}
+
+/// What an empty screen shows: a single quiet icon.
+pub fn empty(t: Theme, i: &'static Icon) -> El {
+    el().w_full().grow(1.0).center().child(icon(i, XL).color(t.faint))
+}
+
+/// A one-line text box with a button to empty it.
+pub fn field(
+    t: Theme, key: &str, label: &str, i: &'static Icon, edit: &rune::TextEdit,
+    get: fn(&mut App) -> &mut rune::TextEdit, submit: fn(&mut App, &mut Tx),
+) -> El {
+    let row = row().w_full().h(HIT).pl(M).gap(M).center_y().radius(RADIUS).fill(t.raised)
+        .child(icon(i, ICON).color(t.dim))
+        .child(
+            rune::text_input(edit, BODY).key(key.to_owned()).label(label.to_owned()).single_line()
+                .color(t.text).grow(1.0).min_w(0.0)
+                .on_edit(get).on_submit(submit),
+        );
+    if edit.text.is_empty() { return row.pr(M) }
+    let name = key.to_owned();
+    row.child(button(t, &format!("{key}-clear"), "Clear", &icons::CLOSE, false).on_press(move |s: &mut App, tx: &mut Tx| {
+        *get(s) = rune::TextEdit::new("");
+        tx.focus(name.clone(), false);
+    }))
+}

@@ -1,0 +1,45 @@
+/// Live check against YouTube: `blood run pulse.yt.cli.main -- "song one" "song two"`.
+///
+/// It downloads the end of each song, because a bad link only fails after the first 1 MB or so.
+namespace pulse.yt.cli
+
+const SONGS: [str; 8] = [
+    "nujabes feather", "taylor swift cruel summer", "yoasobi idol", "bad bunny dtmf"
+    "queen bohemian rhapsody", "fishmans long season", "alvvays archie marry me", "aphex twin avril 14th"
+]
+const TAIL: u64 = 50_000
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.Host, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig.default()) } {
+        let asked = std.os.args()
+        let songs = if asked.is_empty() { SONGS.to_vec() } else { move asked }
+        let visitor = ""
+        let good: u64 = 0
+        for q in songs {
+            let start = std.sys.Clock.now()
+            let result = try check(q, mut visitor)
+            let line = match result {
+                .Ok(text) => { good += 1; text }
+                .Err(e) => "FAIL $e"
+            }
+            std.sys.Stdio.write_out("$q: $line (${(std.sys.Clock.now() - start) / 1_000_000} ms)\n")?
+        }
+        std.sys.Stdio.write_out("$good of ${songs.len()} play to the end\n")?
+        if good == songs.len() { 0 } else { 1 }
+    }
+}
+
+fn check(query: str, mut visitor: str) -> str needs { http.Client } fails { pulse.yt.Error } {
+    let found = pulse.yt.search(query)?
+    let .Some(song) = found.get_view(0) else { fail .Refused { why: "no results" } }
+    let s = pulse.yt.stream(song.id, mut visitor)?
+    let (status, got) = tail(s)?
+    if status != 206 || got != TAIL { fail .Network { why: "end of file: status $status, $got bytes" } }
+    let words = pulse.yt.lyrics(song)?
+    "$song\n  ${s.bytes} bytes, ${s.secs} s, end of file 206 with $got bytes\n  ${words.lines.len()} lyric lines, synced ${words.synced}, from \"${words.source}\"\n "
+}
+
+fn tail(s: pulse.yt.Stream) -> (u16, u64) needs { http.Client } fails { pulse.yt.Error } {
+    let r = pulse.yt.send(http.ClientRequest.get(s.url), "bytes=${s.bytes - TAIL}-${s.bytes - 1}")?
+    (r.status, r.body.len())
+}

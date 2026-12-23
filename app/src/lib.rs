@@ -1,0 +1,437 @@
+//! pulse: a small YouTube Music client. Blood does the thinking, Rune does the drawing.
+
+mod core;
+#[cfg(feature = "drive")]
+mod drive;
+mod icons;
+#[cfg(target_os = "macos")]
+mod nowplaying;
+#[cfg(target_os = "android")]
+mod phone;
+mod player;
+#[cfg(feature = "dev")]
+mod scenes;
+#[cfg(feature = "drive")]
+mod shot;
+mod ui;
+mod view;
+
+use crate::core::{Change, Library, Lyrics, Play, Song};
+use player::Playback;
+use rune::{AppHandle, AppSpec, Image, ImageCache, Key, KeyEvent, MediaKey, TextEdit, Titlebar, Tx};
+use std::{cell::RefCell, collections::HashMap, time::{Duration, Instant}};
+
+#[derive(Clone, Copy, PartialEq, Default)]
+pub enum Page {
+    #[default]
+    Search,
+    Library,
+    Album(u64),
+    History,
+}
+
+/// Something that comes from the network.
+#[derive(Default)]
+pub enum Load<T> {
+    #[default]
+    Idle,
+    Busy,
+    Ready(T),
+    /// Why, in a few words.
+    Failed(String),
+}
+
+/// What covers the page on top of everything else.
+#[derive(Default, Clone, PartialEq)]
+pub enum Sheet {
+    #[default]
+    None,
+    /// Pick the albums this song belongs to.
+    AddTo(Song),
+}
+
+#[derive(Clone, Copy, PartialEq, Default)]
+pub enum Side {
+    #[default]
+    Cover,
+    Lyrics,
+    Queue,
+}
+
+pub struct App {
+    pub handle: AppHandle<App>,
+    pub library: Library,
+    pub page: Page,
+    pub query: TextEdit,
+    pub results: Load<Vec<Song>>,
+    pub history_query: TextEdit,
+    pub history: Vec<Play>,
+    pub album_title: TextEdit,
+    pub sheet: Sheet,
+    /// The now-playing screen is open.
+    pub open: bool,
+    pub side: Side,
+    pub lyrics: Load<Lyrics>,
+    /// The song those lyrics belong to.
+    lyrics_for: String,
+    /// This play is in the history already.
+    noted: bool,
+    pub playback: Playback,
+    /// Where a finger is holding the position line, in seconds.
+    pub drag: Option<f64>,
+    /// A short message that goes away by itself.
+    pub notice: Option<(String, Instant)>,
+    /// The first press on an album's delete button, waiting for the second.
+    pub sure: bool,
+    /// Songs in a row that YouTube refused, so a queue of them can't loop forever.
+    pub refused: usize,
+    covers: ImageCache,
+    /// Covers by link and size, with when each was asked for.
+    held: RefCell<HashMap<(String, u32), (Image, Instant)>>,
+    search_id: u64,
+    tick: (u64, Option<usize>),
+    /// What macOS was last told: song, playing, length, position, and when.
+    #[cfg(target_os = "macos")]
+    told: Option<(String, bool, f64, f64, Instant)>,
+    /// The history search last run, so typing filters as you go.
+    history_seen: String,
+}
+
+impl App {
+    fn new(handle: AppHandle<App>) -> App {
+        let dirs = rune::dirs::AppDirs::new("dev.pulse.app");
+        core::set_data_dir(dirs.map(|d| d.data().to_path_buf()).unwrap_or_else(|| ".".into()));
+        let wake = handle.clone();
+        #[cfg(target_os = "android")]
+        phone::attach(handle.clone());
+        let mut app = App {
+            covers: ImageCache::new(std::sync::Arc::new(move || wake.update_if(|_, _| true))),
+            handle,
+            library: Library::default(),
+            page: Page::default(),
+            query: TextEdit::new(""),
+            results: Load::Idle,
+            history_query: TextEdit::new(""),
+            history: vec![],
+            album_title: TextEdit::new(""),
+            sheet: Sheet::None,
+            open: false,
+            side: Side::Cover,
+            lyrics: Load::Idle,
+            lyrics_for: String::new(),
+            noted: true,
+            playback: Playback::default(),
+            drag: None,
+            notice: None,
+            sure: false,
+            refused: 0,
+            held: RefCell::default(),
+            search_id: 0,
+            tick: (0, None),
+            #[cfg(target_os = "macos")]
+            told: None,
+            history_seen: String::new(),
+        };
+        app.change(Change::Load);
+        app
+    }
+
+    pub fn song(&self) -> Option<&Song> {
+        self.library.queue.get(self.library.at?)
+    }
+
+    /// Sends a change to the Blood core and follows what it decides.
+    pub fn change(&mut self, change: Change) {
+        // No frames run while the app is hidden, so a song may be skipped before it was noted.
+        self.note_play();
+        match core::apply(&change) {
+            Ok((library, start)) => {
+                self.library = library;
+                if start { self.start() }
+                else if self.playback.is_empty() { self.playback.secs = self.song().map_or(0.0, |x| x.secs as f64) }
+            }
+            Err(trouble) => self.say(trouble.why),
+        }
+    }
+
+    pub fn say(&mut self, what: String) {
+        self.notice = Some((what, Instant::now()));
+        self.handle.wake();
+    }
+
+    /// A song didn't start. One that YouTube refuses is passed over so the rest of an album plays on.
+    pub fn stuck(&mut self, trouble: core::Trouble) {
+        self.say(trouble.why);
+        if trouble.refused && self.refused < self.library.queue.len() {
+            self.refused += 1;
+            self.change(Change::Next);
+        }
+    }
+
+    pub fn go(&mut self, page: Page) {
+        self.page = page;
+        self.open = false;
+        self.sure = false;
+        match page {
+            Page::History => self.find_history(),
+            Page::Album(id) => {
+                let title = self.library.albums.iter().find(|a| a.id == id).map_or("", |a| &a.title);
+                self.album_title = TextEdit::new(title);
+            }
+            _ => {}
+        }
+    }
+
+    /// Fields only edit text, so changes that act while typing are picked up here.
+    fn follow_typing(&mut self) -> bool {
+        match self.page {
+            Page::History if self.history_query.text != self.history_seen => {
+                self.find_history();
+                true
+            }
+            Page::Album(id) => {
+                let title = self.album_title.text.trim();
+                let same = self.library.albums.iter().any(|a| a.id == id && a.title == title);
+                if same || title.is_empty() { return false }
+                let title = title.to_owned();
+                self.change(Change::RenameAlbum(id, title.clone()));
+                // It didn't save, so show the old name again instead of trying on every frame.
+                if !self.library.albums.iter().any(|a| a.id == id && a.title == title) { self.go(self.page) }
+                true
+            }
+            _ => false,
+        }
+    }
+
+    pub fn find_history(&mut self) {
+        self.history_seen = self.history_query.text.to_string();
+        match core::history(self.history_query.text.trim()) {
+            Ok(plays) => self.history = plays,
+            Err(trouble) => self.say(trouble.why),
+        }
+    }
+
+    pub fn search(&mut self) {
+        let query = self.query.text.trim().to_owned();
+        if query.is_empty() { return }
+        self.search_id += 1;
+        self.results = Load::Busy;
+        let (id, handle) = (self.search_id, self.handle.clone());
+        std::thread::spawn(move || {
+            let found = core::search(&query);
+            handle.update_if(move |s, _| {
+                if s.search_id != id { return false }
+                s.results = found.map_or_else(|t| Load::Failed(t.why), Load::Ready);
+                true
+            });
+        });
+    }
+
+    /// Plays the current song from the top.
+    fn start(&mut self) {
+        self.noted = false;
+        if self.song().is_some_and(|x| x.id != self.lyrics_for) { self.lyrics = Load::Idle }
+        self.play_from(0.0);
+    }
+
+    /// The current song has its audio. Lyrics wait for this, so songs skipped past don't ask for any.
+    pub fn started(&mut self) {
+        if self.open && self.side == Side::Lyrics && matches!(self.lyrics, Load::Idle) { self.find_lyrics() }
+    }
+
+    /// Puts the current song in the history once enough of it was heard.
+    fn note_play(&mut self) {
+        if self.noted || self.playback.time() < NOTED { return }
+        self.noted = true;
+        if let Err(trouble) = core::played() { return self.say(trouble.why) }
+        if self.page == Page::History { self.find_history() }
+    }
+
+    fn play_from(&mut self, at: f64) {
+        if let Some(song) = self.song().cloned() { self.playback.open(&song, at, &self.handle) }
+    }
+
+    /// Play or pause. After a restart nothing is loaded yet, so the first press loads the song. A song
+    /// that broke off, like when its link ran out, picks up where it was.
+    pub fn toggle(&mut self) {
+        if self.playback.has_failed() || self.playback.is_empty() { self.play_from(self.playback.time()) }
+        else { self.playback.toggle() }
+    }
+
+    /// Moves on when a song ends. The player calls this too, because no frames run while the app is
+    /// hidden or the screen is off. True when there is something new to draw.
+    pub fn follow_sound(&mut self) -> bool {
+        self.note_play();
+        if self.playback.ended() { self.change(Change::Ended) }
+        if self.playback.broke_off() { self.play_from(self.playback.time()) }
+        self.playback.keep_on();
+        let news = self.playback.changed();
+        #[cfg(target_os = "android")]
+        if news { phone::tell(self) }
+        news
+    }
+
+    pub fn show(&mut self, side: Side) {
+        self.side = if self.side == side { Side::Cover } else { side };
+        if self.side == Side::Lyrics && matches!(self.lyrics, Load::Idle) { self.find_lyrics() }
+    }
+
+    pub fn find_lyrics(&mut self) {
+        let Some(song) = self.song().cloned() else { return };
+        self.lyrics = Load::Busy;
+        self.lyrics_for = song.id.clone();
+        let handle = self.handle.clone();
+        std::thread::spawn(move || {
+            let found = core::lyrics(&song);
+            handle.update_if(move |s, _| {
+                if s.song().is_none_or(|now| now.id != song.id) { return false }
+                s.lyrics = found.map_or_else(|t| Load::Failed(t.why), Load::Ready);
+                true
+            });
+        });
+    }
+
+    /// The line being sung, when the lyrics are timed.
+    pub fn line(&self) -> Option<usize> {
+        let Load::Ready(l) = &self.lyrics else { return None };
+        if !l.synced { return None }
+        let now = (self.playback.time() * 1000.0) as u64;
+        l.lines.partition_point(|(ms, _)| *ms <= now).checked_sub(1)
+    }
+
+    /// Cover art at `size` points, or `None` until it arrives. Kept while the app runs.
+    pub fn art(&self, song: &Song, size: f32, scale: f32) -> Option<rune::Pixels> {
+        if song.art.is_empty() { return None }
+        // Google resizes covers on request, so a list row doesn't download the big one.
+        // Three sizes, so resizing the window doesn't download a new one at every step.
+        let px = match size * scale { 0.0..=160.0 => 160, 160.0..=384.0 => 384, _ => 544 };
+        let key = (song.art.clone(), px);
+        let mut held = self.held.borrow_mut();
+        if held.len() > COVERS_HELD {
+            let mut ages: Vec<Instant> = held.values().map(|(_, asked)| *asked).collect();
+            ages.sort_unstable();
+            held.retain(|_, (_, asked)| *asked > ages[COVERS_HELD / 2]);
+        }
+        // A cover that didn't download gets another chance, but not on every frame.
+        if let Some((image, asked)) = held.get(&key) && image.error().is_some() && asked.elapsed() > RETRY {
+            self.covers.evict(image.id());
+            held.remove(&key);
+        }
+        let (image, _) = held.entry(key).or_insert_with(|| {
+            let url = song.art.replace("=w544-h544", &format!("=w{px}-h{px}"));
+            let id = rune::image::cache_key(&url);
+            let image = self.covers.fetch_keyed_scaled(id, px as f32, 1.0, move |max| {
+                core::fetch(&url, max.min(4 << 20)).map(Into::into).map_err(rune::ImageError)
+            });
+            (image, Instant::now())
+        });
+        image.size().is_some().then(|| image.pixels().clone())
+    }
+}
+
+const NOTICE: Duration = Duration::from_secs(4);
+/// Enough for every cover in sight. Past this the older half goes, to be fetched again when needed.
+const COVERS_HELD: usize = 100;
+/// Seconds of listening before a song counts as played.
+const NOTED: f64 = 5.0;
+const RETRY: Duration = Duration::from_secs(5);
+
+/// Runs before each frame. Redraws once a second while playing.
+fn poll(s: &mut App, _: f64, tx: &mut Tx) -> bool {
+    let mut news = s.follow_sound();
+    news |= s.follow_typing();
+    if let Some((_, since)) = &s.notice {
+        match NOTICE.checked_sub(since.elapsed()) {
+            Some(left) => tx.wake_after(left),
+            None => {
+                s.notice = None;
+                news = true;
+            }
+        }
+    }
+    if s.playback.is_playing() {
+        tx.wake_after(Duration::from_millis(if s.open && s.side == Side::Lyrics { 100 } else { 250 }));
+    }
+    #[cfg(target_os = "macos")]
+    s.tell_system();
+    // Only while the lyrics show, so opening them counts as a new line and scrolls there.
+    let line = if s.open && s.side == Side::Lyrics { s.line() } else { None };
+    let tick = (s.playback.time() as u64, line);
+    let moved = tick != s.tick;
+    if tick.1 != s.tick.1 && let Some(i) = tick.1 {
+        tx.scroll_center(format!("line-{i}"));
+    }
+    s.tick = tick;
+    news || moved
+}
+
+fn on_key(s: &mut App, e: &KeyEvent, _: &mut Tx) -> bool {
+    match &e.key {
+        Key::Media(MediaKey::PlayPause) => s.toggle(),
+        Key::Media(MediaKey::Play) => if !s.playback.is_on() { s.toggle() },
+        Key::Media(MediaKey::Pause) => if s.playback.is_on() { s.toggle() },
+        Key::Media(MediaKey::Next) => s.change(Change::Next),
+        Key::Media(MediaKey::Previous) => s.previous(),
+        Key::Text(t) if t == " " => s.toggle(),
+        Key::Escape => return s.back(),
+        _ => return false,
+    }
+    true
+}
+
+impl App {
+    /// Closes the topmost thing. False when there is nothing left to close.
+    pub fn back(&mut self) -> bool {
+        if self.sheet != Sheet::None { self.sheet = Sheet::None }
+        else if self.open { self.open = false }
+        else if matches!(self.page, Page::Album(_)) { self.go(Page::Library) }
+        else { return false }
+        true
+    }
+
+    /// Updates the Now Playing panel after a new song, play, pause or a seek.
+    #[cfg(target_os = "macos")]
+    fn tell_system(&mut self) {
+        let Some(song) = self.song() else { return };
+        if self.playback.is_empty() { return }
+        let playing = self.playback.is_playing() && !self.playback.is_loading();
+        let (at, length) = (self.playback.time(), self.playback.duration());
+        let known = self.told.as_ref().is_some_and(|(id, was, len, then, when)| {
+            let expected = then + if playing { when.elapsed().as_secs_f64() } else { 0.0 };
+            *id == song.id && *was == playing && *len == length && (expected - at).abs() < 1.5
+        });
+        if known { return }
+        nowplaying::show(song, at, length, playing);
+        self.told = Some((song.id.clone(), playing, length, at, Instant::now()));
+    }
+
+    pub fn previous(&mut self) {
+        self.change(Change::Prev { position_ms: (self.playback.time() * 1000.0) as u64 });
+    }
+}
+
+pub fn start() {
+    let spec = AppSpec {
+        poll: Some(poll),
+        on_key: Some(on_key),
+        #[cfg(feature = "dev")]
+        scenes: scenes::ALL,
+        min_size: Some((360.0, 560.0)),
+        ..AppSpec::without_init("pulse", (1080.0, 760.0), view::root)
+    };
+    let app = rune::App::new(spec).titlebar(Titlebar::new(ui::HIT + ui::S));
+    let handle = app.handle();
+    // On macOS the system hands over media keys itself, so taking them here too would act twice.
+    #[cfg(target_os = "macos")]
+    nowplaying::listen(&handle);
+    // Closing the window leaves the music on. A Dock click brings it back, Cmd+Q quits.
+    #[cfg(target_os = "macos")]
+    let app = app.keep_running();
+    #[cfg(not(target_os = "macos"))]
+    let app = app.media_keys();
+    #[cfg(feature = "drive")]
+    let app = drive::attach(app, handle.clone());
+    app.init(move || App::new(handle)).run();
+}
+
+rune::android_main!(start);
