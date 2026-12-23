@@ -259,15 +259,15 @@ impl App {
     pub fn art(&self, song: &Song, size: f32, scale: f32) -> Option<rune::Pixels> {
         if song.art.is_empty() { return None }
         // Google resizes covers on request, so a list row doesn't download the big one.
-        let px = if size * scale <= 160.0 { 160 } else { 544 };
-        // Pictures are kept at the size they were asked for, so each size needs its own.
-        let key = (song.art.clone(), (size * scale).ceil() as u32);
+        // Three sizes, so resizing the window doesn't download a new one at every step.
+        let px = match size * scale { 0.0..=160.0 => 160, 160.0..=384.0 => 384, _ => 544 };
+        let key = (song.art.clone(), px);
         let mut held = self.held.borrow_mut();
         if held.len() > COVERS_HELD { held.clear() }
         let image = held.entry(key).or_insert_with(|| {
             let url = song.art.replace("=w544-h544", &format!("=w{px}-h{px}"));
             let id = rune::image::cache_key(&url);
-            self.covers.fetch_keyed_scaled(id, size, scale, move |max| {
+            self.covers.fetch_keyed_scaled(id, px as f32, 1.0, move |max| {
                 core::fetch(&url, max.min(4 << 20)).map(Into::into).map_err(rune::ImageError)
             })
         });
