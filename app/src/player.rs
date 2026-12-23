@@ -10,7 +10,12 @@ pub struct Playback {
     id: u64,
     loading: bool,
     failed: bool,
-    secs: f64,
+    /// Whether the user wants sound, which can change while the song is still loading.
+    on: bool,
+    /// Where to start once there is a player.
+    from: f64,
+    /// Length of the current song as YouTube lists it, until the player knows better.
+    pub secs: f64,
     seen: (bool, bool, bool),
 }
 
@@ -21,6 +26,8 @@ impl Playback {
         self.id += 1;
         self.loading = true;
         self.failed = false;
+        self.on = true;
+        self.from = at;
         self.secs = song.secs as f64;
         let (id, song, handle) = (self.id, song.id.clone(), handle.clone());
         std::thread::spawn(move || {
@@ -35,8 +42,8 @@ impl Playback {
                         s.refused = 0;
                         let player = Player::audio(MediaSource::from(url));
                         player.set_waker(std::sync::Arc::new(move || wake.wake()));
-                        if at > 0.0 { player.seek(at) }
-                        player.play();
+                        if p.from > 0.0 { player.seek(p.from) }
+                        if p.on { player.play() }
                         p.player = Some(player);
                     }
                     Err(trouble) => {
@@ -72,23 +79,31 @@ impl Playback {
     /// Drops the finished player so its end is acted on once.
     pub fn settle(&mut self) {
         self.player = None;
+        self.from = 0.0;
     }
 
-    pub fn toggle(&self) {
+    /// Playing, or will be once it has loaded.
+    pub fn is_on(&self) -> bool {
+        self.is_playing() || self.loading && self.on
+    }
+
+    pub fn toggle(&mut self) {
+        self.on = !self.is_on();
         if let Some(p) = &self.player {
-            if p.is_playing() { p.pause() } else { p.play() }
+            if self.on { p.play() } else { p.pause() }
         }
     }
 
     pub fn time(&self) -> f64 {
-        self.player.as_ref().map_or(0.0, |p| p.time())
+        self.player.as_ref().map_or(self.from, |p| p.time())
     }
 
     pub fn duration(&self) -> f64 {
         self.player.as_ref().and_then(|p| p.duration()).filter(|d| *d > 0.0).unwrap_or(self.secs)
     }
 
-    pub fn seek(&self, secs: f64) {
+    pub fn seek(&mut self, secs: f64) {
+        self.from = secs;
         if let Some(p) = &self.player { p.seek(secs) }
     }
 

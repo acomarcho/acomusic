@@ -121,6 +121,7 @@ impl App {
             Ok((library, start)) => {
                 self.library = library;
                 if start { self.start() }
+                else if self.playback.is_empty() { self.playback.secs = self.song().map_or(0.0, |x| x.secs as f64) }
             }
             Err(trouble) => self.say(trouble.why),
         }
@@ -210,8 +211,7 @@ impl App {
     /// Play or pause. After a restart nothing is loaded yet, so the first press loads the song. A song
     /// that broke off, like when its link ran out, picks up where it was.
     pub fn toggle(&mut self) {
-        if self.playback.has_failed() { self.play_from(self.playback.time()) }
-        else if self.playback.is_empty() { self.start() }
+        if self.playback.has_failed() || self.playback.is_empty() { self.play_from(self.playback.time()) }
         else { self.playback.toggle() }
     }
 
