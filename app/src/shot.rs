@@ -63,14 +63,29 @@ pub fn media_key(command: u32) {
     }
 }
 
-/// CPU seconds used so far, times woken from idle, and memory as Activity Monitor counts it.
-pub fn usage() -> (f64, u64, u64) {
-    unsafe extern "C" { fn proc_pid_rusage(pid: i32, flavor: i32, out: *mut u64) -> i32; }
+unsafe extern "C" {
+    fn proc_pid_rusage(pid: i32, flavor: i32, out: *mut u64) -> i32;
+    fn mach_absolute_time() -> u64;
+}
+
+fn rusage() -> [u64; 12] {
     // rusage_info_v0: a 16 byte id, then user, system, idle wakeups, interrupt wakeups, page-ins,
     // wired, resident, footprint, start, exit.
     let mut r = [0u64; 12];
     // SAFETY: the buffer is the size of version 0 of the struct.
     unsafe { proc_pid_rusage(std::process::id() as i32, 0, r.as_mut_ptr()) };
+    r
+}
+
+/// Seconds since this process started.
+pub fn age() -> f64 {
+    // SAFETY: takes nothing and can't fail.
+    (unsafe { mach_absolute_time() } - rusage()[10]) as f64 / 24e6
+}
+
+/// CPU seconds used so far, times woken from idle, and memory as Activity Monitor counts it.
+pub fn usage() -> (f64, u64, u64) {
+    let r = rusage();
     // Times are in ticks of the 24 MHz clock on Apple silicon.
     ((r[2] + r[3]) as f64 / 24e6, r[4] + r[5], r[9])
 }

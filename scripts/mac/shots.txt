@@ -1,15 +1,13 @@
 # Every screen, in the theme THEME.
 peek
-page search
-results SONGS
-wait 2.5
-shot results-THEME.png
-wait 6
-shot results-later-THEME.png
 album 0
 until playing 0
+page search
+results SONGS
+wait 9
+shot results-THEME.png
 page library
-wait 1.5
+wait 3
 shot library-THEME.png
 page album
 wait 1
@@ -22,6 +20,4 @@ until lyrics
 seek 60
 wait 2.5
 shot lyrics-THEME.png
-wait 6
-shot lyrics-later-THEME.png
 quit

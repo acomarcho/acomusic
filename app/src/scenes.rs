@@ -22,6 +22,7 @@ fn stocked(s: &mut App) {
     }
     for song in songs.iter().take(7).rev() {
         s.change(Change::Play { songs: vec![song.clone()], at: 0 });
+        let _ = core::played();
     }
 }
 

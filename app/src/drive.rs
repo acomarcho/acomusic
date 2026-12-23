@@ -42,6 +42,7 @@ pub fn attach(app: rune::App<App>, handle: AppHandle<App>) -> rune::App<App> {
             writeln!(log.lock().unwrap(), "{:>6.2} {what}", began.elapsed().as_secs_f64()).ok();
         };
         let seen = Arc::new(Mutex::new(Seen::default()));
+        note(&format!("window ready {:.2}s after launch", crate::shot::age()));
         watch(handle.clone(), seen.clone(), note.clone());
         std::thread::spawn(move || {
             for line in script.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
@@ -49,7 +50,9 @@ pub fn attach(app: rune::App<App>, handle: AppHandle<App>) -> rune::App<App> {
                 let (cmd, rest) = line.split_once(' ').unwrap_or((line, ""));
                 match cmd {
                     "wait" => sleep(Duration::from_secs_f64(rest.parse().expect("seconds"))),
-                    "until" => if !until(&seen, rest) {
+                    "until" => if let Some(took) = until(&seen, rest) {
+                        note(&took);
+                    } else {
                         note("TIMED OUT, quitting");
                         return handle.update(|_, tx| tx.quit());
                     },
@@ -100,8 +103,9 @@ fn watch(handle: AppHandle<App>, seen: Arc<Mutex<Seen>>, note: impl Fn(&str) + C
 }
 
 /// `playing N`: song N plays and its position moves. `still`: nothing plays. `lyrics`: they arrived.
-fn until(seen: &Mutex<Seen>, what: &str) -> bool {
-    let limit = Instant::now() + Duration::from_secs(25);
+fn until(seen: &Mutex<Seen>, what: &str) -> Option<String> {
+    let began = Instant::now();
+    let limit = began + Duration::from_secs(25);
     while Instant::now() < limit {
         let s = seen.lock().unwrap().clone();
         let done = match what.split_once(' ') {
@@ -109,10 +113,14 @@ fn until(seen: &Mutex<Seen>, what: &str) -> bool {
             _ if what == "still" => !s.playing && !s.loading,
             _ => s.lyrics,
         };
-        if done { return true }
-        sleep(Duration::from_millis(50));
+        if done {
+            let took = began.elapsed().as_secs_f64();
+            // The position tells when sound began, however late this looked.
+            return Some(format!("  after {took:.2}s, sound since {:.2}s", took - s.pos));
+        }
+        sleep(Duration::from_millis(20));
     }
-    false
+    None
 }
 
 fn usage(secs: u64) -> String {

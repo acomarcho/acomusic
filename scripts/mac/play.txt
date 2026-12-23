@@ -16,5 +16,10 @@ until playing 2
 wait 1
 seek-end 4
 until still
-wait 2.5
+wait 1.5
+toggle
+until playing 2
+wait 1
+seek-end 0.6
+until still
 quit

@@ -160,6 +160,7 @@ pub enum Change {
     Ended,
     Jump(usize),
     Enqueue(Song),
+    Dequeue(usize),
     Repeat(Repeat),
     CreateAlbum(String),
     RenameAlbum(u64, String),
@@ -181,6 +182,7 @@ impl Change {
             Change::Ended => json!({ "op": "ended" }),
             Change::Jump(at) => json!({ "op": "jump", "at": *at as u64 }),
             Change::Enqueue(song) => json!({ "op": "enqueue", "song": song.json() }),
+            Change::Dequeue(at) => json!({ "op": "dequeue", "at": *at as u64 }),
             Change::Repeat(r) => {
                 let mode = match r { Repeat::Off => "off", Repeat::All => "all", Repeat::One => "one" };
                 json!({ "op": "set_repeat", "mode": mode })
@@ -218,18 +220,31 @@ pub fn apply(change: &Change) -> Result<(Library, bool), Trouble> {
     })
 }
 
+/// Puts the current song in the history.
+pub fn played() -> Result<(), Trouble> {
+    call(json!({ "op": "played" }), |_| Some(()))
+}
+
 pub fn history(query: &str) -> Result<Vec<Play>, Trouble> {
     call(json!({ "op": "history", "query": query }), |n| {
         Some(list(n, |p| Some(Play { song: Song::read(p.get("song")?)?, at_ms: p.get("at_ms")?.as_u64()? })))
     })
 }
 
+/// Test runs set `PULSE_OFFLINE` so they never ask YouTube for songs or searches.
+fn offline() -> Result<(), Trouble> {
+    if cfg!(feature = "dev") && std::env::var_os("PULSE_OFFLINE").is_some() { return Err("offline".into()) }
+    Ok(())
+}
+
 /// These three use the network, so they belong on a background thread.
 pub fn search(query: &str) -> Result<Vec<Song>, Trouble> {
+    offline()?;
     call(json!({ "op": "search", "query": query }), |n| Some(list(n, Song::read)))
 }
 
 pub fn stream(id: &str) -> Result<String, Trouble> {
+    offline()?;
     call(json!({ "op": "stream", "id": id }), |n| Some(text(n, "url")))
 }
 
