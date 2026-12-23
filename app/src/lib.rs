@@ -300,9 +300,11 @@ fn poll(s: &mut App, _: f64, tx: &mut Tx) -> bool {
     if s.playback.is_playing() {
         tx.wake_after(Duration::from_millis(if s.open && s.side == Side::Lyrics { 100 } else { 250 }));
     }
-    let tick = (s.playback.time() as u64, s.line());
+    // Only while the lyrics show, so opening them counts as a new line and scrolls there.
+    let line = if s.open && s.side == Side::Lyrics { s.line() } else { None };
+    let tick = (s.playback.time() as u64, line);
     let moved = tick != s.tick;
-    if s.open && s.side == Side::Lyrics && tick.1 != s.tick.1 && let Some(i) = tick.1 {
+    if tick.1 != s.tick.1 && let Some(i) = tick.1 {
         tx.scroll_center(format!("line-{i}"));
     }
     s.tick = tick;
