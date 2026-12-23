@@ -67,7 +67,7 @@ fn notice(f: &Frame, words: &str, playing: bool) -> El {
     let below = if f.wide { if playing { BAR } else { 0.0 } } else { HIT + S * 2.0 + if playing { ROW } else { 0.0 } };
     col().key("notice").absolute(0.0, 0.0).w_full().h_full().justify_end().items_center().px(M).pb(f.safe[2] + below + M).inert()
         .child(row().min_h(HIT).px(M).center_y().radius(RADIUS).fill(f.t.raised).border(1.0, f.t.line)
-            .child(text(words.to_owned()).font(SMALL).color(f.t.text)))
+            .py(S).child(text(words.to_owned()).font(SMALL).color(f.t.text).wrap().shrink().min_w(0.0)))
 }
 
 fn nav(s: &App, f: &Frame) -> El {
@@ -201,9 +201,9 @@ fn skeleton(f: &Frame) -> El {
 }
 
 fn retry(f: &Frame, why: &str, again: fn(&mut App)) -> El {
-    col().w_full().grow(1.0).center().gap(S)
+    col().w_full().grow(1.0).center().px(M).gap(S)
         .child(button(f.t, "retry", "Try again", &icons::RETRY, true).on_press(again))
-        .child(text(why.to_owned()).font(SMALL).color(f.t.dim))
+        .child(text(why.to_owned()).font(SMALL).color(f.t.dim).wrap().max_w(CARD).align(rune::Align::Center))
 }
 
 fn library(s: &App, f: &Frame) -> El {
