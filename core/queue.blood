@@ -1,6 +1,7 @@
 namespace pulse
 
-/// What is playing and what comes next. `at` is `.None` once playback has run out.
+/// What is playing and what comes next. `at` is `.None` until something has been played,
+/// and stays on the last song when playback runs out.
 @derive(std.Json, Eq, Show)
 pub struct Queue {
     pub songs: Vec<Song> = []

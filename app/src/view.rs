@@ -153,7 +153,10 @@ fn song(s: &App, f: &Frame, list: List, i: usize, song: &Song) -> El {
     };
     let row = song_row(f.t, song, art.as_ref(), playing, end);
     match list {
-        List::Results | List::History => row.on_press(play_from(std::slice::from_ref(song), 0)),
+        List::Results | List::History => {
+            let song = song.clone();
+            row.on_press(move |s: &mut App| s.change(Change::Play { songs: vec![song.clone()], at: 0 }))
+        }
         List::Album(id) => row.on_press(move |s: &mut App| play_album(s, id, i)),
         List::Queue => row.on_press(move |s: &mut App| s.change(Change::Jump(i))),
     }
@@ -164,11 +167,6 @@ fn play_album(s: &mut App, id: u64, at: usize) {
         let songs = a.songs.clone();
         s.change(Change::Play { songs, at });
     }
-}
-
-fn play_from(list: &[Song], at: usize) -> impl Fn(&mut App) + 'static {
-    let list = list.to_vec();
-    move |s: &mut App| s.change(Change::Play { songs: list.clone(), at })
 }
 
 fn add_button(f: &Frame, i: usize, song: &Song) -> El {
