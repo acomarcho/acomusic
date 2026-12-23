@@ -33,6 +33,35 @@ pub fn peek(number: u32) {
     }
 }
 
+/// Every menu item with a shortcut, such as `Quit Pulse (q)`.
+pub fn menu() -> Vec<String> {
+    type Id = *const AnyObject;
+    let text = |s: Id| -> String {
+        // SAFETY: an NSString's UTF-8 lives until the pool drains, after this copy.
+        unsafe {
+            let c: *const std::ffi::c_char = msg_send![s, UTF8String];
+            if c.is_null() { String::new() } else { std::ffi::CStr::from_ptr(c).to_string_lossy().into_owned() }
+        }
+    };
+    let mut all = Vec::new();
+    // SAFETY: documented AppKit getters on the main thread.
+    unsafe {
+        let app: Id = msg_send![class!(NSApplication), sharedApplication];
+        let mut open: Vec<Id> = vec![msg_send![app, mainMenu]];
+        while let Some(menu) = open.pop() {
+            let count: NSInteger = msg_send![menu, numberOfItems];
+            for i in 0..count {
+                let item: Id = msg_send![menu, itemAtIndex: i];
+                let sub: Id = msg_send![item, submenu];
+                if !sub.is_null() { open.push(sub) }
+                let key = text(msg_send![item, keyEquivalent]);
+                if !key.is_empty() { all.push(format!("{} ({key})", text(msg_send![item, title]))) }
+            }
+        }
+    }
+    all
+}
+
 /// Presses Cmd and `key` as the menu bar sees it. False when no menu item has that shortcut.
 pub fn cmd(key: &str) -> bool {
     type Id = *const AnyObject;

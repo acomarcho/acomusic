@@ -9,7 +9,7 @@ key toggle
 until playing 0
 key next
 until playing 1
-cmd w
+close
 wait 1
 key next
 until playing 2

@@ -22,7 +22,7 @@ pub fn link(url: String) -> String {
 
 /// What the script's thread needs to know about the app.
 #[derive(Default, Clone)]
-struct Seen { at: Option<usize>, playing: bool, loading: bool, pos: f64, lyrics: bool }
+struct Seen { at: Option<usize>, playing: bool, loading: bool, pos: f64, lyrics: bool, found: bool }
 
 fn arg(name: &str) -> Option<String> {
     let args = rune::extra_args();
@@ -86,6 +86,7 @@ fn watch(handle: AppHandle<App>, seen: Arc<Mutex<Seen>>, note: impl Fn(&str) + C
             let now = Seen {
                 at: s.library.at, playing: p.is_playing() && !p.is_loading(), loading: p.is_loading(),
                 pos: p.time(), lyrics: matches!(s.lyrics, Load::Ready(_)),
+                found: matches!(&s.results, Load::Ready(r) if !r.is_empty()),
             };
             if i % 5 == 0 {
                 let state = if p.has_failed() { "failed" } else if now.loading { "loading" } else if now.playing { "playing" } else { "still" };
@@ -102,7 +103,7 @@ fn watch(handle: AppHandle<App>, seen: Arc<Mutex<Seen>>, note: impl Fn(&str) + C
     });
 }
 
-/// `playing N`: song N plays and its position moves. `still`: nothing plays. `lyrics`: they arrived.
+/// `playing N`: song N plays and its position moves. `still`: nothing plays. `lyrics`, `found`: they arrived.
 fn until(seen: &Mutex<Seen>, what: &str) -> Option<String> {
     let began = Instant::now();
     let limit = began + Duration::from_secs(25);
@@ -111,6 +112,7 @@ fn until(seen: &Mutex<Seen>, what: &str) -> Option<String> {
         let done = match what.split_once(' ') {
             Some(("playing", n)) => s.playing && s.pos > 0.2 && s.at == n.parse().ok(),
             _ if what == "still" => !s.playing && !s.loading,
+            _ if what == "found" => s.found,
             _ => s.lyrics,
         };
         if done {
@@ -157,12 +159,34 @@ fn act(s: &mut App, tx: &mut Tx, app: &AppHandle<App>, window: Option<u32>, cmd:
             s.query = rune::TextEdit::new("nujabes feather");
             s.results = Load::Ready(core::read_songs(&std::fs::read_to_string(rest).expect("read songs")));
         }
+        // Asks YouTube for real. Keep these few: too many get the address blocked.
+        "search" => {
+            s.go(Page::Search);
+            s.query = rune::TextEdit::new(rest);
+            s.search();
+        }
+        "play-result" | "add-result" => {
+            let Load::Ready(found) = &s.results else { return note("no results") };
+            let song = found[n()].clone();
+            note(&format!("result {} of {}: {} by {}", rest, found.len(), song.title, song.artist));
+            if cmd == "play-result" { return s.change(Change::Play { songs: vec![song], at: 0 }) }
+            s.change(Change::CreateAlbum(if song.album.is_empty() { song.title.clone() } else { song.album.clone() }));
+            if let Some(id) = s.library.albums.last().map(|a| a.id) { s.change(Change::AddSong(id, song)) }
+        }
+        "newest-album" => if let Some(a) = s.library.albums.last() {
+            note(&format!("album {:?} with {:?}", a.title, a.songs.iter().map(|x| x.title.as_str()).collect::<Vec<_>>()));
+            let id = a.id;
+            view::play_album(s, id, 0);
+            s.go(Page::Album(id));
+        },
         "open" => s.open = true,
         "side" => {
             let side = match rest { "lyrics" => Side::Lyrics, "queue" => Side::Queue, _ => Side::Cover };
             if s.side != side { s.show(side) }
         }
         "unranged" => UNRANGED.store(true, Relaxed),
+        "close" => tx.close_window(),
+        "menu" => note(&crate::shot::menu().join(", ")),
         "hide" => app.hide(),
         "peek" => if let Some(w) = window { crate::shot::peek(w) },
         "shot" => {

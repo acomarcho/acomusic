@@ -1,0 +1,15 @@
+# The whole real flow with one live search. Don't loop this: YouTube blocks addresses that search a lot.
+peek
+search nujabes luv sic
+until found
+wait 4
+shot live-results.png
+play-result 0
+until playing 0
+wait 2
+add-result 1
+newest-album
+until playing 0
+wait 2
+shot live-album.png
+quit
