@@ -44,7 +44,7 @@ Done means, on both targets:
 - Blood size: 2.30 MB with the full HTTP client, 1.97 MB with the single-request one, 1.47 MB after `--opt z --lto full`.
 - Rune size: about 13 of the 16 MB of code on Linux is Rune's own runtime. Turning features off helps a little, but the famous 400 KB hello world uses a different, much smaller core without scrolling lists or text fields.
 - YouTube adds " - Topic" to artist names on about 1 in 10 replies, at random. We strip it.
-- One song took 17.9 s once. 360 later requests never did it again. Requests now give up after 20 s instead of 60.
+- One song took 17.9 s once. 360 later requests never did it again. Later a plain search failed because the connection itself hung for 10 s, which would explain it. A connection that isn't up in 3 s is now tried once more, and a request gives up after 20 s instead of 60.
 
 - A fresh reviewer found what we had missed: a damaged save file broke every button for good, a full disk looked like an empty library, and a double tap on the bin deleted an album. All fixed with a test that failed first.
 - Songs now enter the history after 5 seconds of listening, so skipping through a list doesn't fill it. This also took the biggest file write out of the tap that starts a song.
