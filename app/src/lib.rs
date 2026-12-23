@@ -375,7 +375,7 @@ pub fn start() {
     nowplaying::listen(&handle);
     // Closing the window leaves the music on. A Dock click brings it back, Cmd+Q quits.
     #[cfg(target_os = "macos")]
-    let app = app.keep_running();
+    let app = app.keep_running().standard_menus();
     #[cfg(not(target_os = "macos"))]
     let app = app.media_keys();
     #[cfg(feature = "drive")]

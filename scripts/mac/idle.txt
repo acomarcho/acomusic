@@ -1,0 +1,12 @@
+# CPU with nothing to do: never played and hidden, then in sight, then paused for a while.
+hide
+wait 4
+usage 12
+peek
+album 0
+until playing 0
+toggle
+hide
+wait 12
+usage 12
+quit

@@ -1,7 +1,7 @@
 # Music goes on with the window closed, a Dock click brings it back, Cmd+Q quits.
 album 0
 until playing 0
-close
+cmd w
 wait 2
 seek-end 3
 until playing 1
@@ -15,5 +15,5 @@ wait 2
 peek
 wait 1
 shot reopened.png
-cmd-q
+cmd q
 wait 5

@@ -1,7 +1,7 @@
 //! What scripted Mac runs need from the system. `window` writes this app's own window to a PNG. macOS lets an app picture its own windows without the
 //! screen recording permission that `screencapture` over SSH needs.
 
-use rune_objc::{AnyObject, CGPoint, CGRect, CGSize, CFString, CFURL, NSInteger, NSString, NSUInteger, BOOL, class, msg_send};
+use rune_objc::{AnyObject, CGPoint, CGRect, CGSize, CFString, CFURL, NSInteger, NSString, NSUInteger, BOOL, class, from_objc_bool, msg_send};
 use std::ffi::c_void;
 
 #[link(name = "CoreGraphics", kind = "framework")]
@@ -33,18 +33,18 @@ pub fn peek(number: u32) {
     }
 }
 
-/// Presses Cmd+Q as the menu bar sees it.
-pub fn cmd_q() {
+/// Presses Cmd and `key` as the menu bar sees it. False when no menu item has that shortcut.
+pub fn cmd(key: &str) -> bool {
     type Id = *const AnyObject;
-    let (q, none) = (NSString::from_str("q"), CGPoint { x: 0.0, y: 0.0 });
+    let (key, none) = (NSString::from_str(key), CGPoint { x: 0.0, y: 0.0 });
     // SAFETY: documented AppKit calls on the main thread. 10 is a key press, 1 << 20 is Cmd.
     unsafe {
         let event: Id = msg_send![class!(NSEvent), keyEventWithType: 10 as NSUInteger, location: none, modifierFlags: (1usize << 20) as NSUInteger,
-            timestamp: 0.0f64, windowNumber: 0 as NSInteger, context: std::ptr::null::<AnyObject>(), characters: q.as_objc_ptr(),
-            charactersIgnoringModifiers: q.as_objc_ptr(), isARepeat: BOOL::default(), keyCode: 12u16];
+            timestamp: 0.0f64, windowNumber: 0 as NSInteger, context: std::ptr::null::<AnyObject>(), characters: key.as_objc_ptr(),
+            charactersIgnoringModifiers: key.as_objc_ptr(), isARepeat: BOOL::default(), keyCode: 0u16];
         let app: Id = msg_send![class!(NSApplication), sharedApplication];
         let menu: Id = msg_send![app, mainMenu];
-        let _: BOOL = msg_send![menu, performKeyEquivalent: event];
+        from_objc_bool(msg_send![menu, performKeyEquivalent: event])
     }
 }
 

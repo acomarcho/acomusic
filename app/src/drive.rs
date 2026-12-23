@@ -156,14 +156,13 @@ fn act(s: &mut App, tx: &mut Tx, app: &AppHandle<App>, window: Option<u32>, cmd:
         }
         "unranged" => UNRANGED.store(true, Relaxed),
         "hide" => app.hide(),
-        "close" => tx.close_window(),
         "peek" => if let Some(w) = window { crate::shot::peek(w) },
         "shot" => {
             let shot = window.ok_or("no window".to_owned()).and_then(|w| crate::shot::window(w, rest));
             note(&format!("shot {shot:?}"));
         }
         "key" => crate::shot::media_key(match rest { "play" => 0, "pause" => 1, "toggle" => 2, "next" => 4, _ => 5 }),
-        "cmd-q" => crate::shot::cmd_q(),
+        "cmd" => note(&format!("menu took it: {}", crate::shot::cmd(rest))),
         "quit" => tx.quit(),
         _ => note("UNKNOWN COMMAND"),
     }
