@@ -71,7 +71,8 @@ pub fn primary(t: Theme, key: &str, label: &str, i: &'static Icon) -> El {
 pub fn cover(t: Theme, art: Option<&Pixels>, size: f32) -> El {
     let frame = el().size(size, size).radius(RADIUS).fill(t.hover).center().clip_rounded(RADIUS);
     match art {
-        Some(p) => frame.child(el().size(size, size).radius(RADIUS).pixels_fit(p, SurfaceFit::Fill).border(1.0, t.line)),
+        Some(p) => frame.child(el().size(size, size).radius(RADIUS).pixels_fit(p, SurfaceFit::Fill))
+            .child(el().absolute(0.0, 0.0).size(size, size).radius(RADIUS).border(1.0, t.line)),
         None => frame.child(icon(&icons::DISC, (size * 0.4).min(XL)).color(t.faint)),
     }
 }
