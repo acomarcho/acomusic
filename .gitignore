@@ -1,0 +1,9 @@
+target/
+.blood/
+build/
+dist/
+*.apk
+*.so
+*.a
+*.dylib
+.DS_Store
