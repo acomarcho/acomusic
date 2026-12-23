@@ -3,7 +3,7 @@
 mod core;
 mod icons;
 mod player;
-#[cfg(debug_assertions)]
+#[cfg(feature = "dev")]
 mod scenes;
 mod ui;
 mod view;
@@ -326,7 +326,7 @@ pub fn start() {
     let spec = AppSpec {
         poll: Some(poll),
         on_key: Some(on_key),
-        #[cfg(debug_assertions)]
+        #[cfg(feature = "dev")]
         scenes: scenes::ALL,
         min_size: Some((360.0, 560.0)),
         ..AppSpec::without_init("pulse", (1080.0, 760.0), view::root)

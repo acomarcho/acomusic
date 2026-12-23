@@ -1,6 +1,6 @@
 //! Named screens for headless screenshots: `pulse --snap out.png --scene results`.
 //! The songs are a saved YouTube Music reply, so pictures don't depend on (or bother) its search.
-//! Everything else goes through the same core calls as the app. Debug builds only.
+//! Everything else goes through the same core calls as the app. Left out of shipped builds.
 
 use crate::{App, Load, Page, Sheet, Side, core::{self, Change, Song}};
 

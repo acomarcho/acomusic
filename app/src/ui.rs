@@ -70,13 +70,13 @@ pub fn names(t: Theme, title: &str, under: &str) -> El {
 }
 
 /// One song. `end` is whatever sits at the right edge.
-pub fn song_row(t: Theme, key: String, song: &Song, art: Option<&Pixels>, playing: bool, end: El) -> El {
+pub fn song_row(t: Theme, song: &Song, art: Option<&Pixels>, playing: bool, end: El) -> El {
     let art = if playing {
         el().size(COVER, COVER).radius(RADIUS).fill(t.raised).center().child(icon(&icons::PLAYING, ICON).color(t.text))
     } else {
         cover(t, art, COVER)
     };
-    row().key(key).role("button").label(song.title.clone()).focusable(true)
+    row().role("button").label(song.title.clone()).focusable(true)
         .w_full().h(ROW).px(S).gap(M).center_y().radius(RADIUS).hover_fill(t.raised)
         .child(art)
         .child(names(t, &song.title, &song.artist))

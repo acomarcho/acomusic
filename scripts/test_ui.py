@@ -14,6 +14,13 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 APP = f"{ROOT}/app/target/debug/pulse"
 WORK = os.path.expanduser("~/bloodtube-work/ui-tests")
 
+SONGS = json.load(open(f"{ROOT}/app/fixtures/songs.json"))
+
+
+def row(at, title):
+    """The key of a song row."""
+    return f"{at}-" + next(s["id"] for s in SONGS if s["title"] == title)
+
 
 class Run:
     def __init__(self, folder, words):
@@ -44,7 +51,7 @@ def run(scene, *steps, size="1080x760"):
 
 
 def play_from_search():
-    r = run("results", "song-4")
+    r = run("results", row(4, "mystline"))
     assert r.queue == ["mystline"] and r.at == 0, r.queue
     assert r.plays[0]["song"]["title"] == "mystline"
 
@@ -53,13 +60,13 @@ def play_an_album_and_skip():
     assert r.queue == r.albums["Modal Soul"] and r.at == 1, (r.queue, r.at)
 
 def next_stops_at_the_end():
-    r = run("album", "song-4", "bar-next", "bar-next")
+    r = run("album", row(4, "Light on the land"), "bar-next", "bar-next")
     assert r.at == 4, r.at
 
 def repeat_goes_round():
     assert run("playing", "bar-repeat").lib["queue"]["repeat"] == "all"
     assert run("playing", "bar-repeat", "bar-repeat").lib["queue"]["repeat"] == "one"
-    r = run("album", "song-4", "bar-repeat", "bar-next")
+    r = run("album", row(4, "Light on the land"), "bar-repeat", "bar-next")
     assert r.at == 0, r.at
 
 def add_to_an_album_and_take_out():
@@ -76,8 +83,8 @@ def add_to_the_queue():
     assert "pick-queue" not in r.words
 
 def make_name_and_delete_an_album():
-    r = run("library", "album-new", "album-title", ("key", "end"), ("type", " 2"))
-    assert "New album 2" in r.albums, r.albums.keys()
+    r = run("library", "album-new", "album-title", ("type", "2"))
+    assert "New album2" in r.albums, r.albums.keys()
     assert "Modal Soul" in run("album", "delete").albums
     assert "Modal Soul" not in run("album", "delete", "delete-sure").albums
 
@@ -88,7 +95,7 @@ def find_in_history():
 def phone_opens_and_closes_the_player():
     r = run("playing", "bar", size="390x844")
     assert "now-play" in r.words
-    r = run("now", "queue", "song-2", size="390x844")
+    r = run("now", "queue", row(2, "Thank you (feat. Apani B)"), size="390x844")
     assert r.at == 2, r.at
     r = run("now", "close", size="390x844")
     assert "now-play" not in r.words
