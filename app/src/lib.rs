@@ -3,6 +3,7 @@
 mod core;
 mod icons;
 mod player;
+#[cfg(debug_assertions)]
 mod scenes;
 mod ui;
 mod view;
@@ -10,7 +11,7 @@ mod view;
 use crate::core::{Change, Library, Lyrics, Play, Song};
 use player::Playback;
 use rune::{AppHandle, AppSpec, Image, ImageCache, Key, KeyEvent, MediaKey, TextEdit, Titlebar, Tx};
-use std::{cell::RefCell, collections::HashMap, time::Duration};
+use std::{cell::RefCell, collections::HashMap, time::{Duration, Instant}};
 
 #[derive(Clone, Copy, PartialEq, Default)]
 pub enum Page {
@@ -28,7 +29,8 @@ pub enum Load<T> {
     Idle,
     Busy,
     Ready(T),
-    Failed,
+    /// Why, in a few words.
+    Failed(String),
 }
 
 /// What covers the page on top of everything else.
@@ -63,7 +65,12 @@ pub struct App {
     pub side: Side,
     pub lyrics: Load<Lyrics>,
     pub playback: Playback,
-    pub notice: Option<String>,
+    /// A short message that goes away by itself.
+    pub notice: Option<(String, Instant)>,
+    /// The first press on an album's delete button, waiting for the second.
+    pub sure: bool,
+    /// Songs in a row that YouTube refused, so a queue of them can't loop forever.
+    pub refused: usize,
     covers: ImageCache,
     held: RefCell<HashMap<(String, u32), Image>>,
     search_id: u64,
@@ -93,6 +100,8 @@ impl App {
             lyrics: Load::Idle,
             playback: Playback::default(),
             notice: None,
+            sure: false,
+            refused: 0,
             held: RefCell::default(),
             search_id: 0,
             tick: (0, None),
@@ -111,16 +120,30 @@ impl App {
         match core::apply(&change) {
             Ok((library, start)) => {
                 self.library = library;
-                self.notice = None;
                 if start { self.start() }
             }
-            Err(why) => self.notice = Some(why),
+            Err(trouble) => self.say(trouble.why),
+        }
+    }
+
+    pub fn say(&mut self, what: String) {
+        self.notice = Some((what, Instant::now()));
+        self.handle.wake();
+    }
+
+    /// A song didn't start. One that YouTube refuses is passed over so the rest of an album plays on.
+    pub fn stuck(&mut self, trouble: core::Trouble) {
+        self.say(trouble.why);
+        if trouble.refused && self.refused < self.library.queue.len() {
+            self.refused += 1;
+            self.change(Change::Next);
         }
     }
 
     pub fn go(&mut self, page: Page) {
         self.page = page;
         self.open = false;
+        self.sure = false;
         match page {
             Page::History => self.find_history(),
             Page::Album(id) => {
@@ -153,7 +176,7 @@ impl App {
         self.history_seen = self.history_query.text.to_string();
         match core::history(self.history_query.text.trim()) {
             Ok(plays) => self.history = plays,
-            Err(why) => self.notice = Some(why),
+            Err(trouble) => self.say(trouble.why),
         }
     }
 
@@ -167,7 +190,7 @@ impl App {
             let found = core::search(&query);
             handle.update_if(move |s, _| {
                 if s.search_id != id { return false }
-                s.results = found.map_or(Load::Failed, Load::Ready);
+                s.results = found.map_or_else(|t| Load::Failed(t.why), Load::Ready);
                 true
             });
         });
@@ -175,15 +198,21 @@ impl App {
 
     /// Plays the current song from the top.
     fn start(&mut self) {
-        let Some(song) = self.song().cloned() else { return };
         self.lyrics = Load::Idle;
-        self.playback.open(&song, &self.handle);
+        self.play_from(0.0);
         if self.side == Side::Lyrics { self.find_lyrics() }
     }
 
-    /// Play or pause. After a restart nothing is loaded yet, so the first press loads the song.
+    fn play_from(&mut self, at: f64) {
+        if let Some(song) = self.song().cloned() { self.playback.open(&song, at, &self.handle) }
+    }
+
+    /// Play or pause. After a restart nothing is loaded yet, so the first press loads the song. A song
+    /// that broke off, like when its link ran out, picks up where it was.
     pub fn toggle(&mut self) {
-        if self.playback.is_empty() { self.start() } else { self.playback.toggle() }
+        if self.playback.has_failed() { self.play_from(self.playback.time()) }
+        else if self.playback.is_empty() { self.start() }
+        else { self.playback.toggle() }
     }
 
     pub fn show(&mut self, side: Side) {
@@ -191,7 +220,7 @@ impl App {
         if self.side == Side::Lyrics && matches!(self.lyrics, Load::Idle) { self.find_lyrics() }
     }
 
-    fn find_lyrics(&mut self) {
+    pub fn find_lyrics(&mut self) {
         let Some(song) = self.song().cloned() else { return };
         self.lyrics = Load::Busy;
         let handle = self.handle.clone();
@@ -199,7 +228,7 @@ impl App {
             let found = core::lyrics(&song);
             handle.update_if(move |s, _| {
                 if s.song().is_none_or(|now| now.id != song.id) { return false }
-                s.lyrics = found.map_or(Load::Failed, Load::Ready);
+                s.lyrics = found.map_or_else(|t| Load::Failed(t.why), Load::Ready);
                 true
             });
         });
@@ -216,10 +245,13 @@ impl App {
     /// Cover art at `size` points, or `None` until it arrives. Kept while the app runs.
     pub fn art(&self, song: &Song, size: f32, scale: f32) -> Option<rune::Pixels> {
         if song.art.is_empty() { return None }
-        let key = (song.art.clone(), size as u32);
+        // Google resizes covers on request, so a list row doesn't download the big one.
+        let px = if size * scale <= 160.0 { 160 } else { 544 };
+        let key = (song.art.clone(), px);
         let mut held = self.held.borrow_mut();
+        if held.len() > COVERS_HELD { held.clear() }
         let image = held.entry(key).or_insert_with(|| {
-            let url = song.art.clone();
+            let url = song.art.replace("=w544-h544", &format!("=w{px}-h{px}"));
             let id = rune::image::cache_key(&url);
             self.covers.fetch_keyed_scaled(id, size, scale, move |max| {
                 core::fetch(&url, max.min(4 << 20)).map(Into::into).map_err(rune::ImageError)
@@ -229,6 +261,10 @@ impl App {
     }
 }
 
+const NOTICE: Duration = Duration::from_secs(4);
+/// Enough for every cover in sight. Ones scrolled past are fetched again when needed.
+const COVERS_HELD: usize = 200;
+
 /// Runs before each frame. Moves on when a song ends and redraws once a second while playing.
 fn poll(s: &mut App, _: f64, tx: &mut Tx) -> bool {
     if s.playback.ended() {
@@ -236,15 +272,24 @@ fn poll(s: &mut App, _: f64, tx: &mut Tx) -> bool {
         s.change(Change::Ended);
         return true;
     }
-    let typed = s.follow_typing();
-    let news = s.playback.changed() || typed;
+    let mut news = s.follow_typing();
+    news |= s.playback.changed();
+    if let Some((_, since)) = &s.notice {
+        match NOTICE.checked_sub(since.elapsed()) {
+            Some(left) => tx.wake_after(left),
+            None => {
+                s.notice = None;
+                news = true;
+            }
+        }
+    }
     if s.playback.is_playing() {
         tx.wake_after(Duration::from_millis(if s.open && s.side == Side::Lyrics { 100 } else { 250 }));
     }
     let tick = (s.playback.time() as u64, s.line());
     let moved = tick != s.tick;
     if s.open && s.side == Side::Lyrics && tick.1 != s.tick.1 && let Some(i) = tick.1 {
-        tx.scroll_into_view(format!("line-{i}"));
+        tx.scroll_center(format!("line-{i}"));
     }
     s.tick = tick;
     news || moved
@@ -256,14 +301,22 @@ fn on_key(s: &mut App, e: &KeyEvent, _: &mut Tx) -> bool {
         Key::Media(MediaKey::Next) => s.change(Change::Next),
         Key::Media(MediaKey::Previous) => s.previous(),
         Key::Text(t) if t == " " => s.toggle(),
-        Key::Escape if s.open => s.open = false,
-        Key::Escape if matches!(s.page, Page::Album(_)) => s.go(Page::Library),
+        Key::Escape => return s.back(),
         _ => return false,
     }
     true
 }
 
 impl App {
+    /// Closes the topmost thing. False when there is nothing left to close.
+    pub fn back(&mut self) -> bool {
+        if self.sheet != Sheet::None { self.sheet = Sheet::None }
+        else if self.open { self.open = false }
+        else if matches!(self.page, Page::Album(_)) { self.go(Page::Library) }
+        else { return false }
+        true
+    }
+
     pub fn previous(&mut self) {
         self.change(Change::Prev { position_ms: (self.playback.time() * 1000.0) as u64 });
     }
@@ -273,6 +326,7 @@ pub fn start() {
     let spec = AppSpec {
         poll: Some(poll),
         on_key: Some(on_key),
+        #[cfg(debug_assertions)]
         scenes: scenes::ALL,
         min_size: Some((360.0, 560.0)),
         ..AppSpec::without_init("pulse", (1080.0, 760.0), view::root)

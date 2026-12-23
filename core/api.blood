@@ -10,6 +10,7 @@ pub enum Request {
     Prev { position_ms: u64 }
     Ended
     Jump { at: u64 }
+    Enqueue { song: Song }
     SetRepeat { mode: Repeat }
     CreateAlbum { title: str }
     RenameAlbum { id: u64, title: str }
@@ -34,7 +35,8 @@ pub enum ApiError {
     YouTube { why: pulse.yt.Error }
 }
 
-/// Answers `{"ok":..}` or `{"err":".."}`. Never traps on bad input.
+/// Answers `{"ok":..}` or `{"err":".."}`. Never traps on bad input. `"refused":true` marks a song
+/// YouTube won't play anywhere, so trying again is no use.
 pub fn call(dir: str, body: str) -> str needs { std.sys.Fs, std.sys.Clock, http.Client } {
     try {
         let req = try { std.json.decode<Request>(body)? } catch { std.json.Bad { .. } => fail ApiError.BadRequest }
@@ -47,8 +49,12 @@ pub fn call(dir: str, body: str) -> str needs { std.sys.Fs, std.sys.Clock, http.
             .Damaged { .. } => "{\"err\":\"library file is damaged\"}"
         }
         ApiError.YouTube { why } => match why {
-            .Network { .. } => "{\"err\":\"can't reach YouTube\"}"
-            .Refused { why } => "{\"err\":${std.json.encode(why)}}"
+            .Network { why } => if why.starts_with("status 4") {
+                "{\"err\":\"YouTube is turning this network away, try again later\"}"
+            } else {
+                "{\"err\":\"can't reach YouTube\"}"
+            }
+            .Refused { why } => "{\"err\":${std.json.encode(why)},\"refused\":true}"
             .Changed { .. } => "{\"err\":\"YouTube changed something\"}"
         }
     }
@@ -107,6 +113,7 @@ fn apply(mut s: State, move req: Request) -> bool fails { ApiError } {
         .Prev { position_ms } => s.queue.prev(position_ms)
         .Ended => s.queue.ended()
         .Jump { at } => s.queue.jump(at)
+        .Enqueue { song } => s.queue.add(move song)
         .SetRepeat { mode } => { s.queue.repeat = mode; false }
         .CreateAlbum { title } => {
             s.albums.push(Album { id: s.next_id, title: move title })

@@ -4,10 +4,15 @@
 use crate::core::{Change, Repeat, Song};
 use crate::ui::*;
 use crate::{App, Load, Page, Sheet, Side, icons};
-use rune::{Cx, Drag, El, Icon, Phase, ScrollSpec, Tx, col, el, icon, row, text};
+use rune::{BackGestureEvent, Cx, Drag, El, GrowthSpec, Icon, Phase, ScrollSpec, Tx, col, el, icon, row, text};
 
 const WIDE: f32 = 720.0;
+/// Height of the player along the bottom of a wide window.
+const BAR: f32 = COVER + M * 2.0;
+/// Width of the big cover and the controls under it.
+const CARD: f32 = 400.0;
 
+#[derive(Clone, Copy)]
 struct Frame {
     t: Theme,
     wide: bool,
@@ -50,7 +55,19 @@ pub fn root(s: &App, cx: &mut Cx<App>) -> El {
         .child(body.pt(f.safe[0]).pr(f.safe[1]).pb(f.safe[2]).pl(f.safe[3]));
     if s.open && playing { root = root.child(now_playing(s, &f)) }
     if let Sheet::AddTo(song) = &s.sheet { root = root.child(add_to(s, &f, song)) }
-    root
+    if let Some((words, _)) = &s.notice { root = root.child(notice(&f, words, playing)) }
+    root.on_back_gesture(|s: &mut App, e, _: &mut Tx| match e {
+        BackGestureEvent::Committed => s.back(),
+        _ => s.open || s.sheet != Sheet::None || matches!(s.page, Page::Album(_)),
+    })
+}
+
+/// One line above the player that goes away by itself.
+fn notice(f: &Frame, words: &str, playing: bool) -> El {
+    let below = if f.wide { if playing { BAR } else { 0.0 } } else { HIT + S * 2.0 + if playing { ROW } else { 0.0 } };
+    col().key("notice").absolute(0.0, 0.0).w_full().h_full().justify_end().items_center().px(M).pb(f.safe[2] + below + M).inert()
+        .child(row().min_h(HIT).px(M).center_y().radius(RADIUS).fill(f.t.raised).border(1.0, f.t.line)
+            .child(text(words.to_owned()).font(SMALL).color(f.t.text)))
 }
 
 fn nav(s: &App, f: &Frame) -> El {
@@ -69,24 +86,79 @@ fn nav(s: &App, f: &Frame) -> El {
     }
 }
 
-/// The scrolling column every page shares.
-fn page(f: &Frame, key: &str, head: El, body: Vec<El>) -> El {
+/// The column every page shares. `body` fills what the header leaves.
+fn page(f: &Frame, head: Option<El>, body: El) -> El {
     let side = if f.wide { XL } else { M };
-    col().w_full().max_w(COLUMN + side * 2.0).h_full()
-        .child(el().w_full().px(side).pt(L).pb(M).child(head))
-        .child(
-            col().key(key.to_owned()).w_full().grow(1.0).min_h(0.0).px(side - S).pb(L).scroll(ScrollSpec::default())
-                .children(body),
-        )
+    let page = col().w_full().max_w(COLUMN + side * 2.0).h_full().pt(L);
+    let page = if let Some(head) = head { page.child(el().w_full().px(side).pb(M).child(head)) } else { page };
+    // Rows have inner padding for their hover shape, so they reach out by the same amount to line up.
+    page.child(col().w_full().grow(1.0).min_h(0.0).px(side - S).child(body))
 }
 
-/// Song rows where a tap plays the whole list from there.
-fn songs(s: &App, f: &Frame, list: &[Song], end: impl Fn(usize, &Song) -> El) -> Vec<El> {
-    let now = s.song().map(|x| x.id.as_str());
-    list.iter().enumerate().map(|(i, song)| {
-        let art = s.art(song, COVER, f.scale);
-        song_row(f.t, format!("{}-{i}", song.id), song, art.as_ref(), now == Some(&song.id), end(i, song))
-    }).collect()
+fn scroll(key: &str) -> El {
+    col().key(key.to_owned()).w_full().grow(1.0).min_h(0.0).pb(L).scroll(ScrollSpec::default()).scroll_edge_fade(L)
+}
+
+#[derive(Clone, Copy)]
+enum List {
+    Results,
+    Album(u64),
+    History,
+    Queue,
+}
+
+fn at(s: &App, list: List, i: usize) -> Option<&Song> {
+    match list {
+        List::Results => match &s.results { Load::Ready(found) => found.get(i), _ => None },
+        List::Album(id) => s.library.albums.iter().find(|a| a.id == id)?.songs.get(i),
+        List::History => s.history.get(i).map(|p| &p.song),
+        List::Queue => s.library.queue.get(i),
+    }
+}
+
+/// Song rows. Only those in view are built, so a long history costs as much as a short one.
+fn songs(f: &Frame, key: &str, list: List, count: usize) -> El {
+    let f = *f;
+    scroll(key).child(col().key("rows").w_full().growth(GrowthSpec::default()).virtual_rows(
+        count, ROW,
+        move |s: &App, i| at(s, list, i).map_or_else(String::new, |x| format!("{i}-{}", x.id)).into(),
+        move |s: &App, i| at(s, list, i).map_or_else(el, |x| song(s, &f, list, i, x)),
+    ))
+}
+
+/// Tapping a song plays just that song, except in an album or the queue, where the rest follows.
+fn song(s: &App, f: &Frame, list: List, i: usize, song: &Song) -> El {
+    let art = s.art(song, COVER, f.scale);
+    let playing = match list {
+        List::Queue => s.library.at == Some(i),
+        _ => s.song().is_some_and(|now| now.id == song.id),
+    };
+    let side = |words: String| text(words).font(SMALL).color(f.t.dim);
+    let length = side(if song.secs > 0 { time(song.secs) } else { String::new() });
+    let end = row().center_y().gap(S);
+    let end = match list {
+        List::Results => end.child(length).child(add_button(f, i, song)),
+        List::History => end.child(side(ago(s.history[i].at_ms))).child(add_button(f, i, song)),
+        List::Queue => end.child(length),
+        List::Album(album) => {
+            let id = song.id.clone();
+            end.child(length).child(button(f.t, &format!("remove-{i}"), "Remove", &icons::CLOSE, false)
+                .on_press(move |s: &mut App| s.change(Change::RemoveSong(album, id.clone()))))
+        }
+    };
+    let row = song_row(f.t, format!("song-{i}"), song, art.as_ref(), playing, end);
+    match list {
+        List::Results | List::History => row.on_press(play_from(std::slice::from_ref(song), 0)),
+        List::Album(id) => row.on_press(move |s: &mut App| play_album(s, id, i)),
+        List::Queue => row.on_press(move |s: &mut App| s.change(Change::Jump(i))),
+    }
+}
+
+fn play_album(s: &mut App, id: u64, at: usize) {
+    if let Some(a) = s.library.albums.iter().find(|a| a.id == id) {
+        let songs = a.songs.clone();
+        s.change(Change::Play { songs, at });
+    }
 }
 
 fn play_from(list: &[Song], at: usize) -> impl Fn(&mut App) + 'static {
@@ -100,39 +172,31 @@ fn add_button(f: &Frame, i: usize, song: &Song) -> El {
         .on_press(move |s: &mut App| s.sheet = Sheet::AddTo(song.clone()))
 }
 
-fn length(f: &Frame, song: &Song) -> El {
-    let shown = if song.secs > 0 { time(song.secs) } else { String::new() };
-    text(shown).font(SMALL).color(f.t.dim)
-}
-
 fn search(s: &App, f: &Frame) -> El {
     let head = field(f.t, "search", "Search songs", &icons::SEARCH, &s.query, |s| &mut s.query, |s, _| s.search());
     let body = match &s.results {
-        Load::Idle => vec![empty(f.t, &icons::SEARCH)],
+        Load::Idle => empty(f.t, &icons::SEARCH),
         Load::Busy => skeleton(f),
-        Load::Failed => vec![retry(f, |s| s.search())],
-        Load::Ready(found) if found.is_empty() => vec![empty(f.t, &icons::CLOSE)],
-        Load::Ready(found) => songs(s, f, found, |i, song| {
-            row().center_y().gap(S).child(length(f, song)).child(add_button(f, i, song))
-        }).into_iter().zip(found).map(|(r, song)| {
-            // One tap plays one song. The queue is just that song.
-            r.on_press(play_from(std::slice::from_ref(song), 0))
-        }).collect(),
+        Load::Failed(why) => retry(f, why, |s| s.search()),
+        Load::Ready(found) if found.is_empty() => empty(f.t, &icons::CLOSE),
+        Load::Ready(found) => songs(f, "results", List::Results, found.len()),
     };
-    page(f, "results", head, body)
+    page(f, Some(head), body)
 }
 
-fn skeleton(f: &Frame) -> Vec<El> {
-    (0..8).map(|i| {
+fn skeleton(f: &Frame) -> El {
+    col().w_full().grow(1.0).min_h(0.0).clip_y().children((0..8).map(|i| {
         let line = |w: f32| el().h(S + 2.0).w(w).radius(S / 2.0).fill(f.t.raised);
         row().key(format!("wait-{i}")).w_full().h(ROW).px(S).gap(M).center_y()
             .child(el().size(COVER, COVER).radius(RADIUS).fill(f.t.raised))
             .child(col().gap(S).child(line(160.0 + (i * 37 % 80) as f32)).child(line(96.0)))
-    }).collect()
+    }))
 }
 
-fn retry(f: &Frame, again: fn(&mut App)) -> El {
-    el().w_full().grow(1.0).center().child(button(f.t, "retry", "Try again", &icons::RETRY, true).on_press(again))
+fn retry(f: &Frame, why: &str, again: fn(&mut App)) -> El {
+    col().w_full().grow(1.0).center().gap(S)
+        .child(button(f.t, "retry", "Try again", &icons::RETRY, true).on_press(again))
+        .child(text(why.to_owned()).font(SMALL).color(f.t.dim))
 }
 
 fn library(s: &App, f: &Frame) -> El {
@@ -155,7 +219,7 @@ fn library(s: &App, f: &Frame) -> El {
             .on_press(|s: &mut App| new_album(s)),
     );
     let grid = row().w_full().px(S).flex_wrap().gap(M).children(tiles);
-    page(f, "albums", el(), vec![grid])
+    page(f, None, scroll("albums").child(grid))
 }
 
 /// Makes an album and opens it with the title ready to be typed over.
@@ -172,45 +236,36 @@ fn album(s: &App, f: &Frame, id: u64) -> El {
     let mut head = row().w_full().center_y().gap(S)
         .child(button(f.t, "back", "Back", &icons::BACK, true).on_press(|s: &mut App| s.go(Page::Library)))
         .child(title)
-        .child(button(f.t, "delete", "Delete album", &icons::TRASH, false).on_press(move |s: &mut App| {
-            s.change(Change::DeleteAlbum(id));
-            s.go(Page::Library);
-        }));
+        // Deleting takes a second press on the tick, since it can't be undone.
+        .child(if s.sure {
+            button(f.t, "delete-sure", "Delete for good", &icons::CHECK, true).on_press(move |s: &mut App| {
+                s.change(Change::DeleteAlbum(id));
+                s.go(Page::Library);
+            })
+        } else {
+            button(f.t, "delete", "Delete album", &icons::TRASH, false).on_press(|s: &mut App| s.sure = true)
+        });
     if !a.songs.is_empty() {
-        head = head.child(primary(f.t, "play-album", "Play album", &icons::PLAY).on_press(play_from(&a.songs, 0)));
+        head = head.child(primary(f.t, "play-album", "Play album", &icons::PLAY).on_press(move |s: &mut App| play_album(s, id, 0)));
     }
-    let body = if a.songs.is_empty() { vec![empty(f.t, &icons::DISC)] } else {
-        songs(s, f, &a.songs, |i, song| {
-            let song_id = song.id.clone();
-            row().center_y().gap(S).child(length(f, song)).child(
-                button(f.t, &format!("remove-{i}"), "Remove", &icons::CLOSE, false)
-                    .on_press(move |s: &mut App| s.change(Change::RemoveSong(id, song_id.clone()))),
-            )
-        }).into_iter().enumerate().map(|(i, r)| r.on_press(play_from(&a.songs, i))).collect()
-    };
-    page(f, "album", head, body)
+    let body = if a.songs.is_empty() { empty(f.t, &icons::DISC) } else { songs(f, "album", List::Album(id), a.songs.len()) };
+    page(f, Some(head), body)
 }
 
 fn history(s: &App, f: &Frame) -> El {
     let head = field(f.t, "history", "Search history", &icons::HISTORY, &s.history_query, |s| &mut s.history_query, |_, _| {});
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
-    let list: Vec<Song> = s.history.iter().map(|p| p.song.clone()).collect();
-    let body = if list.is_empty() { vec![empty(f.t, &icons::HISTORY)] } else {
-        songs(s, f, &list, |i, song| {
-            row().center_y().gap(S)
-                .child(text(ago(now.saturating_sub(s.history[i].at_ms) / 1000)).font(SMALL).color(f.t.dim))
-                .child(add_button(f, i, song))
-        }).into_iter().enumerate().map(|(i, r)| r.on_press(play_from(&list[i..=i], 0))).collect()
-    };
-    page(f, "plays", head, body)
+    let body = if s.history.is_empty() { empty(f.t, &icons::HISTORY) } else { songs(f, "plays", List::History, s.history.len()) };
+    page(f, Some(head), body)
 }
 
-fn ago(secs: u64) -> String {
-    match secs {
+/// How long ago, in the shortest form.
+fn ago(at_ms: u64) -> String {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+    match now.saturating_sub(at_ms) / 1000 {
         0..60 => "now".into(),
-        60..3600 => format!("{}m", secs / 60),
-        3600..86400 => format!("{}h", secs / 3600),
-        _ => format!("{}d", secs / 86400),
+        secs @ 60..3600 => format!("{}m", secs / 60),
+        secs @ 3600..86400 => format!("{}h", secs / 3600),
+        secs => format!("{}d", secs / 86400),
     }
 }
 
@@ -270,7 +325,8 @@ fn bar_wide(s: &App, f: &Frame) -> El {
     let clock = |secs: f64| text(time(secs as u64)).font(SMALL).color(f.t.dim);
     let middle = row().grow(1.0).min_w(0.0).gap(M).center_y()
         .child(clock(s.playback.time())).child(scrubber(s, f, "bar-seek").shrink().min_w(0.0)).child(clock(s.playback.duration()));
-    row().key("bar").w_full().h(COVER + M * 2.0).px(L).gap(XL).center_y().child(left).child(transport(s, f, "bar")).child(middle)
+    row().key("bar").w_full().h(BAR).px(L).gap(XL).center_y().border_sides([1.0, 0.0, 0.0, 0.0], f.t.line)
+        .child(left).child(transport(s, f, "bar")).child(middle)
 }
 
 fn bar_small(s: &App, f: &Frame) -> El {
@@ -297,45 +353,52 @@ fn now_playing(s: &App, f: &Frame) -> El {
                 let song = song.clone();
                 button(f.t, "add", "Add to album", &icons::PLUS, false).on_press(move |s: &mut App| s.sheet = Sheet::AddTo(song.clone()))
             }));
-    let size = (f.width - side * 2.0).min(f.height - f.safe[0] - f.safe[2] - 320.0).clamp(120.0, 400.0);
-    let middle = match s.side {
-        Side::Cover => el().w_full().grow(1.0).min_h(0.0).center().child(cover(f.t, s.art(song, 400.0, f.scale).as_ref(), size)),
-        Side::Lyrics => lyrics(s, f),
-        Side::Queue => queue(s, f),
-    };
+    let art = |size: f32| cover(f.t, s.art(song, CARD, f.scale).as_ref(), size);
     let clock = |secs: f64| text(time(secs as u64)).font(SMALL).color(f.t.dim);
-    let foot = col().w_full().max_w(400.0).gap(M)
+    let controls = col().w_full().max_w(CARD).gap(M)
         .child(names(f.t, &song.title, &song.artist).grow(0.0))
         .child(col().w_full()
             .child(scrubber(s, f, "seek"))
             .child(row().w_full().justify_between().child(clock(s.playback.time())).child(clock(s.playback.duration()))))
         .child(transport(s, f, "now").w_full().justify_between());
+    // What the header, controls and gaps leave for the cover.
+    let free = (f.height - f.safe[0] - f.safe[2] - 320.0).clamp(120.0, CARD);
+    let words = match s.side {
+        Side::Cover => None,
+        Side::Lyrics => Some(lyrics(s, f)),
+        Side::Queue => Some(songs(f, "queue-list", List::Queue, s.library.queue.len())),
+    };
+    let body = match words {
+        // Wide windows have room for both. The pair stays centred.
+        Some(words) if f.wide => {
+            let card = CARD.min((f.width - side * 2.0 - XL * 2.0) * 0.4);
+            row().w_full().max_w(CARD + XL * 2.0 + COLUMN).grow(1.0).min_h(0.0).gap(XL * 2.0).center_y()
+                .child(col().w(card).gap(L).child(art(card.min(free))).child(controls))
+                .child(col().grow(1.0).min_w(0.0).h_full().child(words))
+        }
+        Some(words) => col().w_full().grow(1.0).min_h(0.0).gap(L).items_center().child(words).child(controls),
+        None => col().w_full().grow(1.0).min_h(0.0).gap(L).items_center()
+            .child(el().w_full().grow(1.0).min_h(0.0).center().child(art(free.min(f.width - side * 2.0)))).child(controls),
+    };
     col().key("now").absolute(0.0, 0.0).w_full().h_full().fill(f.t.bg).items_center().gap(L)
         .pt(f.safe[0] + S).pb(f.safe[2] + L).px(side)
-        .child(head).child(middle).child(foot)
+        .child(head).child(body)
 }
 
 fn lyrics(s: &App, f: &Frame) -> El {
     let lines = match &s.lyrics {
         Load::Ready(l) if !l.lines.is_empty() => l,
         Load::Idle | Load::Busy => return el().w_full().grow(1.0),
-        _ => return empty(f.t, &icons::LYRICS),
+        Load::Failed(why) => return retry(f, why, |s| s.find_lyrics()),
+        Load::Ready(_) => return empty(f.t, &icons::LYRICS),
     };
     let now = s.line();
-    col().key("lyrics").w_full().max_w(COLUMN).grow(1.0).min_h(0.0).gap(M).scroll(ScrollSpec::default())
-        .children(lines.lines.iter().enumerate().map(|(i, (ms, words))| {
+    scroll("lyrics").gap(M).children(lines.lines.iter().enumerate().map(|(i, (ms, words))| {
             let at = *ms as f64 / 1000.0;
             let line = text(words.clone()).key(format!("line-{i}")).font(TITLE).wrap().w_full()
                 .color(if !lines.synced || now == Some(i) { f.t.text } else { f.t.faint });
             if lines.synced { line.on_press(move |s: &mut App| s.playback.seek(at)) } else { line }
         }))
-}
-
-fn queue(s: &App, f: &Frame) -> El {
-    col().key("queue-list").w_full().max_w(COLUMN).grow(1.0).min_h(0.0).scroll(ScrollSpec::default()).children(
-        songs(s, f, &s.library.queue, |_, song| length(f, song)).into_iter().enumerate()
-            .map(|(i, r)| r.on_press(move |s: &mut App| s.change(Change::Jump(i)))),
-    )
 }
 
 /// Tap an album to put the song in or take it out. The last row makes a new one.
@@ -351,6 +414,17 @@ fn add_to(s: &App, f: &Frame, song: &Song) -> El {
                 if has { Change::RemoveSong(id, song.id.clone()) } else { Change::AddSong(id, song.clone()) },
             ))
     });
+    let queue = {
+        let song = song.clone();
+        row().key("pick-queue").role("button").label("Add to queue").focusable(true)
+            .w_full().h(ROW).px(S).gap(M).center_y().radius(RADIUS).hover_fill(f.t.hover)
+            .child(el().size(COVER, COVER).radius(RADIUS).border(1.0, f.t.line).center().child(icon(&icons::QUEUE, ICON).color(f.t.dim)))
+            .child(names(f.t, "Queue", ""))
+            .on_press(move |s: &mut App| {
+                s.change(Change::Enqueue(song.clone()));
+                s.sheet = Sheet::None;
+            })
+    };
     let new = {
         let song = song.clone();
         row().key("pick-new").role("button").label("New album").focusable(true)
@@ -363,7 +437,7 @@ fn add_to(s: &App, f: &Frame, song: &Song) -> El {
     };
     let card = col().key("sheet").w((f.width - M * 2.0).min(400.0)).max_h(f.height * 0.6).padding(S).radius(RADIUS)
         .fill(f.t.raised).border(1.0, f.t.line).scroll(ScrollSpec::default())
-        .children(rows).child(new)
+        .child(queue).children(rows).child(new)
         .modal(true, |s: &mut App| s.sheet = Sheet::None);
     el().key("scrim").absolute(0.0, 0.0).w_full().h_full().fill(rune::Color::srgba(0x00000099)).center()
         .pb(f.safe[2]).child(card)

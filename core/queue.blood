@@ -59,3 +59,11 @@ pub fn Queue.jump(mut q: Queue, at: u64) -> bool {
     q.at = .Some(at)
     true
 }
+
+/// Puts a song at the end. With nothing playing it starts right away.
+pub fn Queue.add(mut q: Queue, move song: Song) -> bool {
+    q.songs.push(move song)
+    if q.at.is_some() { return false }
+    q.at = .Some(q.songs.len() - 1)
+    true
+}

@@ -15,7 +15,8 @@ pub struct Playback {
 }
 
 impl Playback {
-    pub fn open(&mut self, song: &Song, handle: &AppHandle<App>) {
+    /// Plays `song` from `at` seconds in.
+    pub fn open(&mut self, song: &Song, at: f64, handle: &AppHandle<App>) {
         if let Some(old) = self.player.take() { old.pause() }
         self.id += 1;
         self.loading = true;
@@ -31,12 +32,17 @@ impl Playback {
                 p.loading = false;
                 match link {
                     Ok(url) => {
+                        s.refused = 0;
                         let player = Player::audio(MediaSource::from(url));
                         player.set_waker(std::sync::Arc::new(move || wake.wake()));
+                        if at > 0.0 { player.seek(at) }
                         player.play();
                         p.player = Some(player);
                     }
-                    Err(_) => p.failed = true,
+                    Err(trouble) => {
+                        p.failed = true;
+                        s.stuck(trouble);
+                    }
                 }
                 true
             });
@@ -44,7 +50,7 @@ impl Playback {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.failed || (self.player.is_none() && !self.loading)
+        self.player.is_none() && !self.loading
     }
 
     pub fn is_playing(&self) -> bool {

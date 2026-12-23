@@ -34,6 +34,13 @@ test "previous restarts a song that is well underway" {
     assert q.prev(500) && q.at == .Some(0)
 }
 
+test "a queued song waits its turn, or starts when nothing is playing" {
+    let q = Queue {}
+    assert q.add(song("a")) && q.at == .Some(0)
+    assert !q.add(song("b")) && q.at == .Some(0)
+    assert q.ended() && q.at == .Some(1)
+}
+
 test "the queue always points at a real song" (seed: u64) {
     let t = std.tape.fresh(seed)
     let q = queue(1 + t.pick(4), 0, .Off)

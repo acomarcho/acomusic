@@ -74,20 +74,35 @@ fn read(cap: usize, f: impl FnOnce(*mut u8, usize) -> i64) -> Result<Vec<u8>, St
     Ok(out)
 }
 
+/// Why something didn't work, in words for the person using the app.
+#[derive(Clone, Debug)]
+pub struct Trouble {
+    pub why: String,
+    /// YouTube won't play this song at all, so trying again is no use.
+    pub refused: bool,
+}
+
+impl<T: std::fmt::Display> From<T> for Trouble {
+    fn from(why: T) -> Trouble { Trouble { why: why.to_string(), refused: false } }
+}
+
 /// Sends one request and hands the `ok` part of the reply to `decode`.
-fn call<T>(req: Value, decode: impl FnOnce(Node<'_>) -> Option<T>) -> Result<T, String> {
+fn call<T>(req: Value, decode: impl FnOnce(Node<'_>) -> Option<T>) -> Result<T, Trouble> {
     let dir = DIR.get().and_then(|d| d.to_str()).unwrap_or("");
-    let req = rune_json::to_string(&req).map_err(|e| e.to_string())?;
+    let req = rune_json::to_string(&req)?;
     // SAFETY: both inputs and the output outlive the call, and Blood writes at most `cap` bytes.
     let reply = read(REPLY_MAX, |out, cap| unsafe {
         pulse_call(dir.as_ptr(), dir.len(), req.as_ptr(), req.len(), out, cap)
     })?;
-    let text = String::from_utf8(reply).map_err(|e| e.to_string())?;
-    let doc = rune_json::parse(&text).map_err(|e| e.to_string())?;
+    let text = String::from_utf8(reply)?;
+    let doc = rune_json::parse(&text)?;
     let root = doc.root();
     match root.get("ok") {
         Some(ok) => decode(ok).ok_or_else(|| "unexpected reply".into()),
-        None => Err(root.get("err").and_then(|e| e.as_str()).unwrap_or("unexpected reply").into()),
+        None => Err(Trouble {
+            why: root.get("err").and_then(|e| e.as_str()).unwrap_or("unexpected reply").into(),
+            refused: root.get("refused").and_then(|r| r.as_bool()).unwrap_or(false),
+        }),
     }
 }
 
@@ -125,6 +140,12 @@ impl Song {
     }
 }
 
+/// Songs from a saved JSON list.
+#[cfg(debug_assertions)]
+pub fn read_songs(json: &str) -> Vec<Song> {
+    rune_json::parse(json).map(|d| list(d.root(), Song::read)).unwrap_or_default()
+}
+
 /// A change to the library or queue. The rules for each live in the Blood core.
 pub enum Change {
     Load,
@@ -133,6 +154,7 @@ pub enum Change {
     Prev { position_ms: u64 },
     Ended,
     Jump(usize),
+    Enqueue(Song),
     Repeat(Repeat),
     CreateAlbum(String),
     RenameAlbum(u64, String),
@@ -153,6 +175,7 @@ impl Change {
             Change::Prev { position_ms } => json!({ "op": "prev", "position_ms": *position_ms }),
             Change::Ended => json!({ "op": "ended" }),
             Change::Jump(at) => json!({ "op": "jump", "at": *at as u64 }),
+            Change::Enqueue(song) => json!({ "op": "enqueue", "song": song.json() }),
             Change::Repeat(r) => {
                 let mode = match r { Repeat::Off => "off", Repeat::All => "all", Repeat::One => "one" };
                 json!({ "op": "set_repeat", "mode": mode })
@@ -168,7 +191,7 @@ impl Change {
 
 /// Applies a change and returns the new library, plus whether the current song should start over.
 /// Takes well under a millisecond, so it is fine on the UI thread.
-pub fn apply(change: &Change) -> Result<(Library, bool), String> {
+pub fn apply(change: &Change) -> Result<(Library, bool), Trouble> {
     call(change.json(), |n| {
         let (state, start) = (n.get("state")?, n.get("start")?.as_bool()?);
         let queue = state.get("queue")?;
@@ -190,22 +213,22 @@ pub fn apply(change: &Change) -> Result<(Library, bool), String> {
     })
 }
 
-pub fn history(query: &str) -> Result<Vec<Play>, String> {
+pub fn history(query: &str) -> Result<Vec<Play>, Trouble> {
     call(json!({ "op": "history", "query": query }), |n| {
         Some(list(n, |p| Some(Play { song: Song::read(p.get("song")?)?, at_ms: p.get("at_ms")?.as_u64()? })))
     })
 }
 
 /// These three use the network, so they belong on a background thread.
-pub fn search(query: &str) -> Result<Vec<Song>, String> {
+pub fn search(query: &str) -> Result<Vec<Song>, Trouble> {
     call(json!({ "op": "search", "query": query }), |n| Some(list(n, Song::read)))
 }
 
-pub fn stream(id: &str) -> Result<String, String> {
+pub fn stream(id: &str) -> Result<String, Trouble> {
     call(json!({ "op": "stream", "id": id }), |n| Some(text(n, "url")))
 }
 
-pub fn lyrics(song: &Song) -> Result<Lyrics, String> {
+pub fn lyrics(song: &Song) -> Result<Lyrics, Trouble> {
     call(json!({ "op": "lyrics", "song": song.json() }), |n| Some(Lyrics {
         synced: n.get("synced")?.as_bool()?,
         lines: list(n.get("lines")?, |l| Some((l.get("ms")?.as_u64()?, text(l, "text")))),
