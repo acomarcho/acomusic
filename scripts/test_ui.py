@@ -33,13 +33,14 @@ class Run:
 
 
 def run(scene, *steps, size="1080x760"):
-    """A step is a key to tap, ("type", text) or ("key", name)."""
+    """A step is a key to tap, ("double-tap", key), ("type", text) or ("key", name)."""
     events, t = [], 0.4
     for step in steps:
         if isinstance(step, str):
             events.append({"t": t, "type": "tap", "key": step})
         else:
-            events.append({"t": t, "type": step[0], "text" if step[0] == "type" else "key": step[1]})
+            field = {"type": "text", "key": "name"}.get(step[0], "key")
+            events.append({"t": t, "type": step[0], field: step[1]})
         t += 0.7
     with tempfile.TemporaryDirectory(dir=WORK) as d:
         json.dump(events, open(f"{d}/script.json", "w"))
@@ -60,13 +61,13 @@ def play_an_album_and_skip():
     assert r.queue == r.albums["Modal Soul"] and r.at == 1, (r.queue, r.at)
 
 def next_stops_at_the_end():
-    r = run("album", row(4, "Light on the land"), "bar-next", "bar-next")
+    r = run("album", "row-4", "bar-next", "bar-next")
     assert r.at == 4, r.at
 
 def repeat_goes_round():
     assert run("playing", "bar-repeat").lib["queue"]["repeat"] == "all"
     assert run("playing", "bar-repeat", "bar-repeat").lib["queue"]["repeat"] == "one"
-    r = run("album", row(4, "Light on the land"), "bar-repeat", "bar-next")
+    r = run("album", "row-4", "bar-repeat", "bar-next")
     assert r.at == 0, r.at
 
 def add_to_an_album_and_take_out():
@@ -86,7 +87,12 @@ def make_name_and_delete_an_album():
     r = run("library", "album-new", "album-title", ("type", "2"))
     assert "New album2" in r.albums, r.albums.keys()
     assert "Modal Soul" in run("album", "delete").albums
-    assert "Modal Soul" not in run("album", "delete", "delete-sure").albums
+    assert "Modal Soul" not in run("album", "delete", "delete").albums
+
+def a_double_tap_removes_no_more_than_one_thing():
+    assert "Modal Soul" in run("album", ("double-tap", "delete")).albums
+    r = run("album", ("double-tap", "remove-0"))
+    assert len(r.albums["Modal Soul"]) == 4, r.albums["Modal Soul"]
 
 def find_in_history():
     r = run("history", "history", ("type", "florin"))
@@ -108,7 +114,7 @@ def phone_opens_and_closes_the_player():
 
 
 CASES = [play_from_search, play_an_album_and_skip, next_stops_at_the_end, repeat_goes_round, add_to_an_album_and_take_out,
-         add_to_the_queue, make_name_and_delete_an_album, find_in_history, typing_never_reaches_the_player, phone_opens_and_closes_the_player]
+         add_to_the_queue, make_name_and_delete_an_album, a_double_tap_removes_no_more_than_one_thing, find_in_history, typing_never_reaches_the_player, phone_opens_and_closes_the_player]
 
 def check(case):
     try:

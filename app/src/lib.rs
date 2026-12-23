@@ -65,6 +65,8 @@ pub struct App {
     pub side: Side,
     pub lyrics: Load<Lyrics>,
     pub playback: Playback,
+    /// Where a finger is holding the position line, in seconds.
+    pub drag: Option<f64>,
     /// A short message that goes away by itself.
     pub notice: Option<(String, Instant)>,
     /// The first press on an album's delete button, waiting for the second.
@@ -100,6 +102,7 @@ impl App {
             side: Side::Cover,
             lyrics: Load::Idle,
             playback: Playback::default(),
+            drag: None,
             notice: None,
             sure: false,
             refused: 0,
@@ -122,6 +125,7 @@ impl App {
             Ok((library, start)) => {
                 self.library = library;
                 if start { self.start() }
+                else if self.playback.is_empty() { self.playback.secs = self.song().map_or(0.0, |x| x.secs as f64) }
             }
             Err(trouble) => self.say(trouble.why),
         }
@@ -166,7 +170,10 @@ impl App {
                 let title = self.album_title.text.trim();
                 let same = self.library.albums.iter().any(|a| a.id == id && a.title == title);
                 if same || title.is_empty() { return false }
-                self.change(Change::RenameAlbum(id, title.to_owned()));
+                let title = title.to_owned();
+                self.change(Change::RenameAlbum(id, title.clone()));
+                // It didn't save, so show the old name again instead of trying on every frame.
+                if !self.library.albums.iter().any(|a| a.id == id && a.title == title) { self.go(self.page) }
                 true
             }
             _ => false,
@@ -211,8 +218,7 @@ impl App {
     /// Play or pause. After a restart nothing is loaded yet, so the first press loads the song. A song
     /// that broke off, like when its link ran out, picks up where it was.
     pub fn toggle(&mut self) {
-        if self.playback.has_failed() { self.play_from(self.playback.time()) }
-        else if self.playback.is_empty() { self.start() }
+        if self.playback.has_failed() || self.playback.is_empty() { self.play_from(self.playback.time()) }
         else { self.playback.toggle() }
     }
 
@@ -247,7 +253,8 @@ impl App {
     pub fn art(&self, song: &Song, size: f32, scale: f32) -> Option<rune::Pixels> {
         if song.art.is_empty() { return None }
         // Google resizes covers on request, so a list row doesn't download the big one.
-        let px = if size * scale <= 160.0 { 160 } else { 544 };
+        // Three sizes, so resizing the window doesn't download a new one at every step.
+        let px = match size * scale { 0.0..=160.0 => 160, 160.0..=384.0 => 384, _ => 544 };
         let key = (song.art.clone(), px);
         let mut held = self.held.borrow_mut();
         if held.len() > COVERS_HELD { held.clear() }
@@ -259,7 +266,7 @@ impl App {
         let (image, _) = held.entry(key).or_insert_with(|| {
             let url = song.art.replace("=w544-h544", &format!("=w{px}-h{px}"));
             let id = rune::image::cache_key(&url);
-            let image = self.covers.fetch_keyed_scaled(id, size, scale, move |max| {
+            let image = self.covers.fetch_keyed_scaled(id, px as f32, 1.0, move |max| {
                 core::fetch(&url, max.min(4 << 20)).map(Into::into).map_err(rune::ImageError)
             });
             (image, Instant::now())
@@ -294,9 +301,11 @@ fn poll(s: &mut App, _: f64, tx: &mut Tx) -> bool {
     if s.playback.is_playing() {
         tx.wake_after(Duration::from_millis(if s.open && s.side == Side::Lyrics { 100 } else { 250 }));
     }
-    let tick = (s.playback.time() as u64, s.line());
+    // Only while the lyrics show, so opening them counts as a new line and scrolls there.
+    let line = if s.open && s.side == Side::Lyrics { s.line() } else { None };
+    let tick = (s.playback.time() as u64, line);
     let moved = tick != s.tick;
-    if s.open && s.side == Side::Lyrics && tick.1 != s.tick.1 && let Some(i) = tick.1 {
+    if tick.1 != s.tick.1 && let Some(i) = tick.1 {
         tx.scroll_center(format!("line-{i}"));
     }
     s.tick = tick;
@@ -305,7 +314,9 @@ fn poll(s: &mut App, _: f64, tx: &mut Tx) -> bool {
 
 fn on_key(s: &mut App, e: &KeyEvent, _: &mut Tx) -> bool {
     match &e.key {
-        Key::Media(MediaKey::PlayPause | MediaKey::Play | MediaKey::Pause) => s.toggle(),
+        Key::Media(MediaKey::PlayPause) => s.toggle(),
+        Key::Media(MediaKey::Play) => if !s.playback.is_on() { s.toggle() },
+        Key::Media(MediaKey::Pause) => if s.playback.is_on() { s.toggle() },
         Key::Media(MediaKey::Next) => s.change(Change::Next),
         Key::Media(MediaKey::Previous) => s.previous(),
         Key::Text(t) if t == " " => s.toggle(),
