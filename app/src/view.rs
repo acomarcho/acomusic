@@ -178,7 +178,11 @@ fn add_button(f: &Frame, i: usize, song: &Song) -> El {
 }
 
 fn search(s: &App, f: &Frame) -> El {
-    let head = field(f.t, "search", "Search songs", &icons::SEARCH, &s.query, |s| &mut s.query, |s, _| s.search());
+    let head = field(f.t, "search", "Search songs", &icons::SEARCH, &s.query, |s| &mut s.query, |s, tx| {
+        // Puts the phone's keyboard away, which would cover half the results.
+        tx.blur();
+        s.search();
+    });
     let body = match &s.results {
         Load::Idle => empty(f.t, &icons::SEARCH),
         Load::Busy => skeleton(f),
