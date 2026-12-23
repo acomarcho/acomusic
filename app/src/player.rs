@@ -49,7 +49,11 @@ impl Playback {
                 match link {
                     Ok(url) => {
                         s.refused = 0;
+                        #[cfg(feature = "drive")]
+                        let url = crate::drive::link(url);
                         let player = Player::audio(MediaSource::from(url));
+                        #[cfg(feature = "drive")]
+                        player.set_volume(0.0);
                         player.set_waker(Arc::new(move || wake.wake()));
                         if p.from > 0.0 { player.seek(p.from) }
                         if p.on { player.play() }
@@ -82,7 +86,7 @@ impl Playback {
     }
 
     pub fn ended(&self) -> bool {
-        self.player.as_ref().is_some_and(|p| matches!(p.state(), PlayerState::Ended))
+        self.player.as_ref().is_some_and(|p| matches!(p.state(), PlayerState::Ended) || p.is_playing() && self.counted_twice() && p.time() >= self.duration())
     }
 
     /// Drops the finished player so its end is acted on once.
@@ -108,7 +112,19 @@ impl Playback {
     }
 
     pub fn duration(&self) -> f64 {
-        self.player.as_ref().and_then(|p| p.duration()).filter(|d| *d > 0.0).unwrap_or(self.secs)
+        let told = self.told();
+        if self.counted_twice() { told / 2.0 } else if told > 0.0 { told } else { self.secs }
+    }
+
+    /// The length the system's player gives, 0 until it knows.
+    fn told(&self) -> f64 {
+        self.player.as_ref().and_then(|p| p.duration()).unwrap_or(0.0)
+    }
+
+    /// YouTube's files give their length both up front and piece by piece. Apple's player adds the
+    /// two up and plays silence for the second half.
+    fn counted_twice(&self) -> bool {
+        cfg!(target_vendor = "apple") && self.secs > 0.0 && self.told() > self.secs * 1.5
     }
 
     pub fn seek(&mut self, secs: f64) {

@@ -1,0 +1,20 @@
+# Play, pause, seek, next, a song running into the next one, and the queue stopping at its end.
+repeat off
+album 0
+until playing 0
+wait 2
+toggle
+wait 1.6
+toggle
+wait 1
+seek 60
+wait 2.6
+next
+until playing 1
+seek-end 4
+until playing 2
+wait 1
+seek-end 4
+until still
+wait 2.5
+quit

@@ -1,0 +1,27 @@
+# Every screen, in the theme THEME.
+peek
+page search
+results SONGS
+wait 2.5
+shot results-THEME.png
+wait 6
+shot results-later-THEME.png
+album 0
+until playing 0
+page library
+wait 1.5
+shot library-THEME.png
+page album
+wait 1
+shot album-THEME.png
+open
+wait 1.5
+shot now-THEME.png
+side lyrics
+until lyrics
+seek 60
+wait 2.5
+shot lyrics-THEME.png
+wait 6
+shot lyrics-later-THEME.png
+quit

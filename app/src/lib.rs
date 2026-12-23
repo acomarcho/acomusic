@@ -1,10 +1,16 @@
 //! pulse: a small YouTube Music client. Blood does the thinking, Rune does the drawing.
 
 mod core;
+#[cfg(feature = "drive")]
+mod drive;
 mod icons;
+#[cfg(target_os = "macos")]
+mod nowplaying;
 mod player;
 #[cfg(feature = "dev")]
 mod scenes;
+#[cfg(feature = "drive")]
+mod shot;
 mod ui;
 mod view;
 
@@ -78,6 +84,9 @@ pub struct App {
     held: RefCell<HashMap<(String, u32), (Image, Instant)>>,
     search_id: u64,
     tick: (u64, Option<usize>),
+    /// What macOS was last told: song, playing, length, position, and when.
+    #[cfg(target_os = "macos")]
+    told: Option<(String, bool, f64, f64, Instant)>,
     /// The history search last run, so typing filters as you go.
     history_seen: String,
 }
@@ -109,6 +118,8 @@ impl App {
             held: RefCell::default(),
             search_id: 0,
             tick: (0, None),
+            #[cfg(target_os = "macos")]
+            told: None,
             history_seen: String::new(),
         };
         app.change(Change::Load);
@@ -301,6 +312,8 @@ fn poll(s: &mut App, _: f64, tx: &mut Tx) -> bool {
     if s.playback.is_playing() {
         tx.wake_after(Duration::from_millis(if s.open && s.side == Side::Lyrics { 100 } else { 250 }));
     }
+    #[cfg(target_os = "macos")]
+    s.tell_system();
     // Only while the lyrics show, so opening them counts as a new line and scrolls there.
     let line = if s.open && s.side == Side::Lyrics { s.line() } else { None };
     let tick = (s.playback.time() as u64, line);
@@ -336,6 +349,22 @@ impl App {
         true
     }
 
+    /// Updates the Now Playing panel after a new song, play, pause or a seek.
+    #[cfg(target_os = "macos")]
+    fn tell_system(&mut self) {
+        let Some(song) = self.song() else { return };
+        if self.playback.is_empty() { return }
+        let playing = self.playback.is_playing() && !self.playback.is_loading();
+        let (at, length) = (self.playback.time(), self.playback.duration());
+        let known = self.told.as_ref().is_some_and(|(id, was, len, then, when)| {
+            let expected = then + if playing { when.elapsed().as_secs_f64() } else { 0.0 };
+            *id == song.id && *was == playing && *len == length && (expected - at).abs() < 1.5
+        });
+        if known { return }
+        nowplaying::show(song, at, length, playing);
+        self.told = Some((song.id.clone(), playing, length, at, Instant::now()));
+    }
+
     pub fn previous(&mut self) {
         self.change(Change::Prev { position_ms: (self.playback.time() * 1000.0) as u64 });
     }
@@ -350,8 +379,18 @@ pub fn start() {
         min_size: Some((360.0, 560.0)),
         ..AppSpec::without_init("pulse", (1080.0, 760.0), view::root)
     };
-    let app = rune::App::new(spec).titlebar(Titlebar::new(ui::HIT + ui::S)).media_keys();
+    let app = rune::App::new(spec).titlebar(Titlebar::new(ui::HIT + ui::S));
     let handle = app.handle();
+    // On macOS the system hands over media keys itself, so taking them here too would act twice.
+    #[cfg(target_os = "macos")]
+    nowplaying::listen(&handle);
+    // Closing the window leaves the music on. A Dock click brings it back, Cmd+Q quits.
+    #[cfg(target_os = "macos")]
+    let app = app.keep_running();
+    #[cfg(not(target_os = "macos"))]
+    let app = app.media_keys();
+    #[cfg(feature = "drive")]
+    let app = drive::attach(app, handle.clone());
     app.init(move || App::new(handle)).run();
 }
 
