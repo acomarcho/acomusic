@@ -11,8 +11,8 @@ export CARGO_TARGET_DIR=$out/target
 # Size flags from Rune's scripts/build-release-lean.sh. The linker ones go to the program only:
 # the library is also built as a dylib, which can't hide its symbols.
 export RUSTFLAGS="-C force-unwind-tables=no"
-link=(-C link-arg=-Wl,-dead_strip -C link-arg=-Wl,-no_exported_symbols -C link-arg=-Wl,-x)
-nice cargo +1.99.1 rustc --locked --release --bin pulse --target $triple "$@" -- $link 2>&1 | grep -v Compiling
+link=(-C link-arg=-Wl,-dead_strip -C link-arg=-Wl,-no_exported_symbols -C link-arg=-Wl,-x -C link-arg=-Wl,-map,$out/link.map)
+nice cargo +1.99.1 rustc --locked --release --no-default-features --bin pulse --target $triple "$@" -- $link 2>&1 | grep -v Compiling
 [[ $pipestatus[1] == 0 ]]
 
 app=$out/Pulse.app

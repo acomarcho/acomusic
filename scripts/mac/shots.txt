@@ -1,4 +1,5 @@
 # Every screen, in the theme THEME.
+peek
 theme THEME
 page search
 results SONGS

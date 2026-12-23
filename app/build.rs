@@ -15,7 +15,7 @@ fn main() {
         ("staticlib", "libpulse_core.a", "static")
     };
     let mut cmd = Command::new(blood);
-    cmd.current_dir(&core).args(["build", "pulse", "--emit", emit, "-o"]).arg(Path::new(&out).join(file));
+    cmd.current_dir(&core).args(["build", "pulse", "--release", "--opt", "z", "--lto", "full", "--emit", emit, "-o"]).arg(Path::new(&out).join(file));
     if android {
         cmd.args(["--target", "android-arm64"]);
     }

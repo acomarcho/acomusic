@@ -7,13 +7,12 @@ use crate::{App, Load, Page, Side, core::{self, Change, Repeat}, view};
 use rune::{AppHandle, ColorScheme, Tx};
 use std::{fs::File, io::Write, sync::{Arc, Mutex, atomic::{AtomicBool, Ordering::Relaxed}}, thread::sleep, time::{Duration, Instant}};
 
-static RANGED: AtomicBool = AtomicBool::new(false);
+/// After the command `unranged`, asks for the song without its exact length, to compare.
+static UNRANGED: AtomicBool = AtomicBool::new(false);
 
-/// After the command `ranged`, asks for the whole song by its exact length.
 pub fn link(url: String) -> String {
-    let length = url.split(['?', '&']).find_map(|p| p.strip_prefix("clen=")).and_then(|n| n.parse::<u64>().ok());
-    match length {
-        Some(n) if RANGED.load(Relaxed) && !url.contains("&range=") => format!("{url}&range=0-{}", n - 1),
+    match url.split_once("&range=") {
+        Some((start, _)) if UNRANGED.load(Relaxed) => start.to_owned(),
         _ => url,
     }
 }
@@ -133,9 +132,10 @@ fn act(s: &mut App, tx: &mut Tx, app: &AppHandle<App>, window: Option<u32>, cmd:
             if s.side != side { s.show(side) }
         }
         "theme" => app.set_color_scheme(if rest == "dark" { ColorScheme::Dark } else { ColorScheme::Light }),
-        "ranged" => RANGED.store(true, Relaxed),
+        "unranged" => UNRANGED.store(true, Relaxed),
         "hide" => app.hide(),
         "close" => tx.close_window(),
+        "peek" => if let Some(w) = window { crate::shot::peek(w) },
         "shot" => {
             let shot = window.ok_or("no window".to_owned()).and_then(|w| crate::shot::window(w, rest));
             note(&format!("shot {shot:?}"));

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds Pulse.app on the Mac from this PC and brings the zip back to dist/.
 #
-#   scripts/build-mac.sh [cargo flags, such as --features drive]
+#   scripts/build-mac.sh [more cargo flags, such as --features drive]
 #
 # MAC=macbook picks the ssh host. Everything there stays under ~/pulse-build.
 # OUT=out names the folder there, so a test build doesn't replace the real one.

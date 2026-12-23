@@ -8,15 +8,30 @@ license = "MIT"
 crate-type = ["rlib", "cdylib"]
 
 [features]
+# Rune with its headless screenshot and test tools. Shipped builds use `--no-default-features`.
+default = ["dev"]
+dev = ["rune/default"]
 # Scripted test runs, silent: see src/drive.rs. Never ship it.
 drive = []
 
 [dependencies]
-rune = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a" }
+# Only what the app draws and plays with. Everything else in Rune's defaults stays out of the binary.
+rune = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a", default-features = false, features = [
+    "full-runtime", "text-full", "embedded-sans", "text-edit", "icons", "svg", "jpeg", "media", "layer-effects", "virtual-list",
+] }
 rune-json = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a" }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 rune-objc = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a", features = ["foundation"] }
+rune = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a", default-features = false, features = [
+    "macos-media", "direct-metal", "desktop-shell", "app-drag", "macos-standard-menus",
+] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+rune = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a", default-features = false, features = ["direct-vulkan"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rune = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a", default-features = false, features = ["direct-vulkan", "x11"] }
 
 [profile.dev]
 debug = "line-tables-only"

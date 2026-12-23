@@ -1,5 +1,5 @@
-# AVPlayer with &range=0-<length-1> on the link.
-ranged
+# AVPlayer without &range=0-<length-1> on the link, to compare.
+unranged
 album 0
 until playing 0
 wait 1.5

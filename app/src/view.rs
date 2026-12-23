@@ -146,7 +146,7 @@ fn song(s: &App, f: &Frame, list: List, i: usize, song: &Song) -> El {
                 .on_press(move |s: &mut App| s.change(Change::RemoveSong(album, id.clone()))))
         }
     };
-    let row = song_row(f.t, format!("song-{i}"), song, art.as_ref(), playing, end);
+    let row = song_row(f.t, song, art.as_ref(), playing, end);
     match list {
         List::Results | List::History => row.on_press(play_from(std::slice::from_ref(song), 0)),
         List::Album(id) => row.on_press(move |s: &mut App| play_album(s, id, i)),
