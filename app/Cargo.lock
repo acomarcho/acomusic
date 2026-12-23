@@ -90,6 +90,7 @@ version = "0.1.0"
 dependencies = [
  "rune",
  "rune-json",
+ "rune-objc",
 ]
 
 [[package]]

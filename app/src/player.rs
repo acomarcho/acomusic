@@ -33,9 +33,13 @@ impl Playback {
                 match link {
                     Ok(url) => {
                         s.refused = 0;
+                        #[cfg(feature = "drive")]
+                        let url = crate::drive::link(url);
                         let player = Player::audio(MediaSource::from(url));
                         player.set_waker(std::sync::Arc::new(move || wake.wake()));
                         if at > 0.0 { player.seek(at) }
+                        #[cfg(feature = "drive")]
+                        player.set_volume(0.0);
                         player.play();
                         p.player = Some(player);
                     }

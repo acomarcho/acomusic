@@ -1,0 +1,13 @@
+# AVPlayer with &range=0-<length-1> on the link.
+ranged
+album 0
+until playing 0
+wait 1.5
+seek 90
+wait 3
+seek 20
+wait 3
+seek-end 4
+until playing 1
+wait 1
+quit

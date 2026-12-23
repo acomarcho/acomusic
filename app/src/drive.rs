@@ -1,0 +1,146 @@
+//! Runs a list of commands against the real app and logs what it does, for tests on a machine
+//! nobody may touch. Only in builds with `--features drive`, which also keep the player silent.
+//!
+//! `Pulse --drive SCRIPT --log FILE`, one command a line. See scripts/mac/*.txt.
+
+use crate::{App, Load, Page, Side, core::{self, Change, Repeat}, view};
+use rune::{AppHandle, ColorScheme, Tx};
+use std::{fs::File, io::Write, sync::{Arc, Mutex, atomic::{AtomicBool, Ordering::Relaxed}}, thread::sleep, time::{Duration, Instant}};
+
+static RANGED: AtomicBool = AtomicBool::new(false);
+
+/// After the command `ranged`, asks for the whole song by its exact length.
+pub fn link(url: String) -> String {
+    let length = url.split(['?', '&']).find_map(|p| p.strip_prefix("clen=")).and_then(|n| n.parse::<u64>().ok());
+    match length {
+        Some(n) if RANGED.load(Relaxed) && !url.contains("&range=") => format!("{url}&range=0-{}", n - 1),
+        _ => url,
+    }
+}
+
+/// What the script's thread needs to know about the app.
+#[derive(Default, Clone)]
+struct Seen { at: Option<usize>, playing: bool, loading: bool, pos: f64, lyrics: bool }
+
+fn arg(name: &str) -> Option<String> {
+    let args = rune::extra_args();
+    args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned()
+}
+
+pub fn attach(app: rune::App<App>, handle: AppHandle<App>) -> rune::App<App> {
+    let Some(script) = arg("--drive") else { return app };
+    let script = std::fs::read_to_string(script).expect("read the script");
+    let log = Arc::new(Mutex::new(File::create(arg("--log").expect("--log")).expect("create the log")));
+    let mut started = false;
+    app.on_ready(move |window| {
+        if std::mem::replace(&mut started, true) { return }
+        let (script, log, handle, window) = (script.clone(), log.clone(), handle.clone(), window.window_number());
+        let began = Instant::now();
+        let note = move |what: &str| {
+            writeln!(log.lock().unwrap(), "{:>6.2} {what}", began.elapsed().as_secs_f64()).ok();
+        };
+        let seen = Arc::new(Mutex::new(Seen::default()));
+        watch(handle.clone(), seen.clone(), note.clone());
+        std::thread::spawn(move || {
+            for line in script.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
+                note(&format!("> {line}"));
+                let (cmd, rest) = line.split_once(' ').unwrap_or((line, ""));
+                match cmd {
+                    "wait" => sleep(Duration::from_secs_f64(rest.parse().expect("seconds"))),
+                    "until" => if !until(&seen, rest) { note("TIMED OUT") },
+                    _ => {
+                        let (cmd, rest, note) = (cmd.to_owned(), rest.to_owned(), note.clone());
+                        let app = handle.clone();
+                        handle.update(move |s, tx| act(s, tx, &app, window, &cmd, &rest, &note));
+                    }
+                }
+            }
+        });
+    })
+}
+
+/// Logs the player every half second, from the UI thread but not from `poll`, so the log also shows
+/// what still runs when the window is hidden.
+fn watch(handle: AppHandle<App>, seen: Arc<Mutex<Seen>>, note: impl Fn(&str) + Clone + Send + 'static) {
+    std::thread::spawn(move || for i in 0u64.. {
+        sleep(Duration::from_millis(100));
+        let (seen, note) = (seen.clone(), note.clone());
+        // `update_if` with false: looking must not cause a redraw or a poll by itself.
+        handle.update_if(move |s, _| {
+            let p = &s.playback;
+            let now = Seen {
+                at: s.library.at, playing: p.is_playing() && !p.is_loading(), loading: p.is_loading(),
+                pos: p.time(), lyrics: matches!(s.lyrics, Load::Ready(_)),
+            };
+            if i % 5 == 0 {
+                let state = if p.has_failed() { "failed" } else if now.loading { "loading" } else if now.playing { "playing" } else { "still" };
+                let line = match (&s.lyrics, s.line()) {
+                    (Load::Ready(l), Some(n)) => format!("  line {n} due {:.1}s", l.lines[n].0 as f64 / 1000.0),
+                    _ => String::new(),
+                };
+                let id = s.song().map_or("-", |x| x.id.as_str());
+                note(&format!("song {:?} {id} {state} {:.2}/{:.2}{line}", now.at, now.pos, p.duration()));
+            }
+            *seen.lock().unwrap() = now;
+            false
+        });
+    });
+}
+
+/// `playing N`: song N plays and its position moves. `still`: nothing plays. `lyrics`: they arrived.
+fn until(seen: &Mutex<Seen>, what: &str) -> bool {
+    let limit = Instant::now() + Duration::from_secs(25);
+    while Instant::now() < limit {
+        let s = seen.lock().unwrap().clone();
+        let done = match what.split_once(' ') {
+            Some(("playing", n)) => s.playing && s.pos > 0.2 && s.at == n.parse().ok(),
+            _ if what == "still" => !s.playing && !s.loading,
+            _ => s.lyrics,
+        };
+        if done { return true }
+        sleep(Duration::from_millis(50));
+    }
+    false
+}
+
+fn act(s: &mut App, tx: &mut Tx, app: &AppHandle<App>, window: Option<u32>, cmd: &str, rest: &str, note: &dyn Fn(&str)) {
+    let n = || rest.parse::<usize>().expect("a number");
+    match cmd {
+        // The same calls the buttons make.
+        "album" => view::play_album(s, s.library.albums[0].id, n()),
+        "toggle" => s.toggle(),
+        "next" => s.change(Change::Next),
+        "prev" => s.previous(),
+        "seek" => s.playback.seek(rest.parse().expect("seconds")),
+        "seek-end" => s.playback.seek(s.playback.duration() - rest.parse::<f64>().expect("seconds")),
+        "repeat" => s.change(Change::Repeat(match rest { "one" => Repeat::One, "all" => Repeat::All, _ => Repeat::Off })),
+        "page" => {
+            let page = match rest {
+                "library" => Page::Library,
+                "album" => Page::Album(s.library.albums[0].id),
+                "history" => Page::History,
+                _ => Page::Search,
+            };
+            s.go(page);
+        }
+        "results" => {
+            s.query = rune::TextEdit::new("nujabes feather");
+            s.results = Load::Ready(core::read_songs(&std::fs::read_to_string(rest).expect("read songs")));
+        }
+        "open" => s.open = true,
+        "side" => {
+            let side = match rest { "lyrics" => Side::Lyrics, "queue" => Side::Queue, _ => Side::Cover };
+            if s.side != side { s.show(side) }
+        }
+        "theme" => app.set_color_scheme(if rest == "dark" { ColorScheme::Dark } else { ColorScheme::Light }),
+        "ranged" => RANGED.store(true, Relaxed),
+        "hide" => app.hide(),
+        "close" => tx.close_window(),
+        "shot" => {
+            let shot = window.ok_or("no window".to_owned()).and_then(|w| crate::shot::window(w, rest));
+            note(&format!("shot {shot:?}"));
+        }
+        "quit" => tx.quit(),
+        _ => note("UNKNOWN COMMAND"),
+    }
+}

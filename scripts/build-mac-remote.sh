@@ -1,25 +1,28 @@
 # Runs on the Mac, under zsh. Called by build-mac.sh.
 set -eu
-app_dir=$1 core_dir=$2 core_pkg=$3 version=$4; shift 4
-export PATH=$HOME/.blood/bin:$HOME/.cargo/bin:$PATH
-export MACOSX_DEPLOYMENT_TARGET=15.0
-root=~/pulse-build out=~/pulse-build/out triple=aarch64-apple-darwin
-mkdir -p $out/core
+out=~/pulse-build/$1; shift
+export PATH=$HOME/.blood/bin:$HOME/.cargo/bin:$PATH MACOSX_DEPLOYMENT_TARGET=15.0
+triple=aarch64-apple-darwin
 
-cd $root/src/$core_dir
-blood pkg fetch
-nice blood build $core_pkg --opt ${CORE_OPT:-z} --emit staticlib --emit-header $out/core/pulse.h -o $out/core/libpulse.a
-
+cd $out/src/core && blood pkg fetch
+cd ../app
+version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+export CARGO_TARGET_DIR=$out/target
 # Size flags from Rune's scripts/build-release-lean.sh. `--target` keeps them off build scripts.
-cd $root/src/$app_dir
-export PULSE_CORE_DIR=$out/core CARGO_TARGET_DIR=$root/target
-export RUSTFLAGS="-C force-unwind-tables=no -C link-arg=-Wl,-dead_strip -C link-arg=-Wl,-no_exported_symbols -C link-arg=-Wl,-x"
-nice cargo +1.99.1 build --locked --release --target $triple "$@"
+export RUSTFLAGS=${RUSTFLAGS-"-C force-unwind-tables=no -C link-arg=-Wl,-dead_strip -C link-arg=-Wl,-no_exported_symbols -C link-arg=-Wl,-x"}
+nice cargo +1.99.1 build --locked --release --bin pulse --target $triple "$@" 2>&1 | grep -v Compiling
+[[ $pipestatus[1] == 0 ]]
 
 app=$out/Pulse.app
-rm -rf $app $out/Pulse.app.zip
-mkdir -p $app/Contents/MacOS
+rm -rf $app $app.zip
+mkdir -p $app/Contents/{MacOS,Resources}
 cp $CARGO_TARGET_DIR/$triple/release/pulse $app/Contents/MacOS/Pulse
+set=$out/icon.iconset; mkdir -p $set
+for px in 32 128 256 512; do
+  sips -z $px $px icon.png --out $set/icon_${px}x$px.png >/dev/null
+done
+sips -z 64 64 icon.png --out $set/icon_32x32@2x.png >/dev/null
+iconutil -c icns $set -o $app/Contents/Resources/icon.icns
 cat > $app/Contents/Info.plist <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -27,6 +30,7 @@ cat > $app/Contents/Info.plist <<PLIST
   <key>CFBundleName</key><string>Pulse</string>
   <key>CFBundleIdentifier</key><string>dev.pulse.app</string>
   <key>CFBundleExecutable</key><string>Pulse</string>
+  <key>CFBundleIconFile</key><string>icon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$version</string>
   <key>CFBundleVersion</key><string>$version</string>
@@ -37,8 +41,7 @@ cat > $app/Contents/Info.plist <<PLIST
 PLIST
 codesign --force --sign - $app
 codesign --verify --strict $app
-ditto -c -k --keepParent $app $out/Pulse.app.zip
-echo "core archive  $(stat -f %z $out/core/libpulse.a)"
+ditto -c -k --keepParent $app $app.zip
 echo "binary        $(stat -f %z $app/Contents/MacOS/Pulse)"
 echo "Pulse.app     $(find $app -type f -exec stat -f %z {} + | awk '{s+=$1} END {print s}')"
-echo "Pulse.app.zip $(stat -f %z $out/Pulse.app.zip)"
+echo "Pulse.app.zip $(stat -f %z $app.zip)"

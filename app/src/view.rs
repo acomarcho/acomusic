@@ -154,7 +154,7 @@ fn song(s: &App, f: &Frame, list: List, i: usize, song: &Song) -> El {
     }
 }
 
-fn play_album(s: &mut App, id: u64, at: usize) {
+pub fn play_album(s: &mut App, id: u64, at: usize) {
     if let Some(a) = s.library.albums.iter().find(|a| a.id == id) {
         let songs = a.songs.clone();
         s.change(Change::Play { songs, at });
