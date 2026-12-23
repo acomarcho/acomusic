@@ -199,6 +199,7 @@ layer FirstHangs: http.Client needs { http.Client, http.ClientStubCtrl } {
 test "a connection that hangs is tried once more" {
     provide { http.Client.Stub(.empty()), FirstHangs } {
         all_well()
+        http.ClientStubCtrl.on_get("/hung", 200, "")
         assert search("feather")?.len() == 3
         assert asked("/search") == 1
     }
