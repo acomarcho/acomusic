@@ -11,6 +11,8 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaMetadata
 import android.media.session.MediaSession
@@ -29,9 +31,29 @@ class Sound : Service() {
     private val main = Handler(Looper.getMainLooper())
     private val rest = Runnable { stopSelf() }
     private lateinit var session: MediaSession
+    private lateinit var audio: AudioManager
     private lateinit var awake: PowerManager.WakeLock
     private var art = ""
     private var cover: Bitmap? = null
+
+    /** Android gives one app at a time the right to make sound. A call takes it for a while, another player for good. */
+    private val turn = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+        .setAudioAttributes(AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
+        .setOnAudioFocusChangeListener({ change ->
+            if (change == AudioManager.AUDIOFOCUS_GAIN) {
+                ours = true
+                if (back) press(PLAY, 0)
+            } else if (change != AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
+                ours = false
+                back = change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT && now?.on == true
+                press(PAUSE, 0)
+            }
+        }, main)
+        .build()
+    private var ours = false
+    /** Play on when the call is over. */
+    private var back = false
 
     /** Headphones were pulled out. */
     private val unplugged = object : BroadcastReceiver() {
@@ -47,6 +69,7 @@ class Sound : Service() {
         // Songs change while the screen is off, and nothing else keeps the phone awake in between.
         awake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "pulse:sound")
         awake.setReferenceCounted(false)
+        audio = getSystemService(AudioManager::class.java)
         session = MediaSession(this, "pulse")
         session.setCallback(object : MediaSession.Callback() {
             override fun onPlay() = press(PLAY, 0)
@@ -70,7 +93,8 @@ class Sound : Service() {
 
     override fun onDestroy() {
         running = null
-        main.removeCallbacks(rest)
+        main.removeCallbacksAndMessages(null)
+        audio.abandonAudioFocusRequest(turn)
         unregisterReceiver(unplugged)
         awake.release()
         session.release()
@@ -109,7 +133,11 @@ class Sound : Service() {
             .setStyle(Notification.MediaStyle().setMediaSession(session.sessionToken).setShowActionsInCompactView(0, 1, 2))
             .build())
         main.removeCallbacks(rest)
-        if (now.on) awake.acquire() else {
+        if (now.on) {
+            awake.acquire()
+            if (!ours) ours = audio.requestAudioFocus(turn) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+            if (!ours) press(PAUSE, 0)
+        } else {
             awake.release()
             main.postDelayed(rest, 10 * 60_000)
         }

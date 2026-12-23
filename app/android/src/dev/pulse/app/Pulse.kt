@@ -10,7 +10,7 @@ import kotlin.concurrent.thread
 /** What is playing, as `phone.rs` writes it. */
 class Now(line: String) {
     private val parts = line.split("\n")
-    val on = parts[0] == "1"
+    val on = parts[0] == "true"
     val at = parts[1].toLong()
     val length = parts[2].toLong()
     val title = parts[3]
@@ -33,6 +33,12 @@ class Pulse : Application() {
         val main = Handler(Looper.getMainLooper())
         thread(isDaemon = true) { while (true) { val now = Now(Sound.next()); main.post { hear(now) } } }
     }
+
+    /**
+     * Rune's player asks for the sound by itself, but when a call takes it, it goes quiet and still
+     * says it is playing. Without an answer here it doesn't ask, and `Sound` does it instead.
+     */
+    override fun getSystemService(name: String): Any? = if (name == AUDIO_SERVICE) null else super.getSystemService(name)
 
     private fun hear(now: Now) {
         Sound.now = now

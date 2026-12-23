@@ -20,7 +20,7 @@ pub fn tell(s: &App) {
     let p = &s.playback;
     *NOW.lock().unwrap() = Some(format!(
         "{}\n{}\n{}\n{}\n{}\n{}",
-        u8::from(p.is_on()), ms(p.time()), ms(p.duration()), song.title, song.artist, song.art,
+        p.is_on(), ms(p.time()), ms(p.duration()), song.title, song.artist, song.art,
     ));
     NEWS.notify_one();
 }
