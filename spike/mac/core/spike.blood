@@ -1,0 +1,68 @@
+/// The smallest library with the same C shape as the real core (docs/CONTRACT.md): JSON in, JSON
+/// out, a negative length when the caller's buffer is too small.
+namespace spike
+
+const VISITOR_URL: str = "https://www.youtube.com/youtubei/v1/visitor_id?prettyPrint=false"
+const VISITOR_BODY: str = r#"{"context":{"client":{"clientName":"WEB","clientVersion":"2.20251201.00.00","hl":"en","gl":"US"}}}"#
+
+@derive(std.Json)
+struct Request { op: str }
+
+@derive(std.Json)
+struct Reply { ok: str }
+
+@derive(std.Json)
+struct Failure { err: str }
+
+@derive(std.Json)
+struct VisitorContext { visitorData: str }
+
+@derive(std.Json)
+struct VisitorReply { responseContext: VisitorContext }
+
+fn hello() -> str { "Hello from Blood" }
+
+/// One real HTTPS request over Blood's own TLS.
+fn fetch() -> str needs { http.Client } fails { http.ClientError } {
+    let req = http.ClientRequest.post(VISITOR_URL).with_json_body(VISITOR_BODY)
+    let resp = http.Client.execute(req)?.filter_status_ok()?
+    let bytes = resp.body.len()
+    let visitor = resp.json<VisitorReply>()?.responseContext.visitorData
+    "HTTPS ${resp.status}, $bytes bytes, visitor id of ${visitor.len()} characters"
+}
+
+fn answer(req: [u8]) -> str needs { http.Client } {
+    try {
+        let r = std.json.decode<Request>(std.text.from_utf8_slice(req)?)?
+        let text = match r.op {
+            "hello" => hello()
+            "fetch" => fetch()?
+            _ => return std.json.encode(Failure { err: "unknown op" })
+        }
+        std.json.encode(Reply { ok: text })
+    } catch {
+        std.Malformed { .. } => std.json.encode(Failure { err: "request is not UTF-8" })
+        std.json.Bad { .. } => std.json.encode(Failure { err: "request is not valid JSON" })
+        http.ClientError.Request { kind, .. } => std.json.encode(Failure { err: "request failed: $kind" })
+        http.ClientError.Response { status, kind, .. } => std.json.encode(Failure { err: "HTTP $status: $kind" })
+    }
+}
+
+@export("pulse_call")
+pub fn pulse_call(req: [u8], mut out: [u8]) -> i64 {
+    let reply = provide { http.Client.Host } { answer(req) }
+    let bytes = std.bytes.of_str(reply)
+    if bytes.len() > out.len() { return 0 - bytes.len().to_i64() }
+    let i: u64 = 0
+    while i < bytes.len() {
+        out[i] = bytes[i]
+        i += 1
+    }
+    bytes.len().to_i64()
+}
+
+test "hello answers without the network" {
+    provide { http.Client.Stub(.empty()) } {
+        assert answer(b"{\"op\":\"hello\"}") == "{\"ok\":\"Hello from Blood\"}"
+    }
+}
