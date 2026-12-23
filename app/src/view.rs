@@ -303,14 +303,20 @@ fn transport(s: &App, f: &Frame, prefix: &str) -> El {
         }))
 }
 
+/// Where the song is, or where it would jump to while the line is being dragged.
+fn position(s: &App) -> f64 {
+    s.drag.unwrap_or_else(|| s.playback.time())
+}
+
 /// A draggable line. Fills whatever width it is given.
 fn scrubber(s: &App, f: &Frame, key: &str) -> El {
-    let (now, all) = (s.playback.time(), s.playback.duration());
+    let (now, all) = (position(s), s.playback.duration());
     let part = if all > 0.0 { (now / all).clamp(0.0, 1.0) as f32 } else { 0.0 };
     el().key(key.to_owned()).role("slider").label("Position").range_value(now, 0.0, all.max(1.0))
         .w_full().h(L).center_y()
         .on_drag(|s: &mut App, d: &mut Drag, tx: &mut Tx| {
             let to = f64::from((d.x / d.w.max(1.0)).clamp(0.0, 1.0)) * s.playback.duration();
+            s.drag = (d.phase != Phase::Up).then_some(to);
             if d.phase == Phase::Up && !d.cancelled() { s.playback.seek(to) }
             tx.instant();
         })
@@ -329,7 +335,7 @@ fn bar_wide(s: &App, f: &Frame) -> El {
         .on_press(|s: &mut App| s.open = !s.open);
     let clock = |secs: f64| text(time(secs as u64)).font(SMALL).color(f.t.dim);
     let middle = row().grow(1.0).min_w(0.0).gap(M).center_y()
-        .child(clock(s.playback.time())).child(scrubber(s, f, "bar-seek").shrink().min_w(0.0)).child(clock(s.playback.duration()));
+        .child(clock(position(s))).child(scrubber(s, f, "bar-seek").shrink().min_w(0.0)).child(clock(s.playback.duration()));
     row().key("bar").w_full().h(BAR).px(L).gap(XL).center_y().border_sides([1.0, 0.0, 0.0, 0.0], f.t.line)
         .child(left).child(transport(s, f, "bar")).child(middle)
 }
@@ -364,7 +370,7 @@ fn now_playing(s: &App, f: &Frame) -> El {
         .child(names(f.t, &song.title, &song.artist).grow(0.0))
         .child(col().w_full()
             .child(scrubber(s, f, "seek"))
-            .child(row().w_full().justify_between().child(clock(s.playback.time())).child(clock(s.playback.duration()))))
+            .child(row().w_full().justify_between().child(clock(position(s))).child(clock(s.playback.duration()))))
         .child(transport(s, f, "now").w_full().justify_between());
     // What the header, controls and gaps leave for the cover.
     let free = (f.height - f.safe[0] - f.safe[2] - 320.0).clamp(120.0, CARD);

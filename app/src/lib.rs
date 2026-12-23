@@ -65,6 +65,8 @@ pub struct App {
     pub side: Side,
     pub lyrics: Load<Lyrics>,
     pub playback: Playback,
+    /// Where a finger is holding the position line, in seconds.
+    pub drag: Option<f64>,
     /// A short message that goes away by itself.
     pub notice: Option<(String, Instant)>,
     /// The first press on an album's delete button, waiting for the second.
@@ -99,6 +101,7 @@ impl App {
             side: Side::Cover,
             lyrics: Load::Idle,
             playback: Playback::default(),
+            drag: None,
             notice: None,
             sure: false,
             refused: 0,
