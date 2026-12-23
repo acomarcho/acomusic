@@ -12,6 +12,10 @@ version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 export CARGO_TARGET_DIR=$out/target
 # Size flags from Rune's scripts/build-release-lean.sh.
 export RUSTFLAGS="-C force-unwind-tables=no"
+# Panic messages hold source paths. Cutting them short saves space and keeps the user name out.
+for d in $HOME $HOME/.cargo/registry/src/*(N) $HOME/.cargo/git/checkouts/*/*/crates(N) $out/src; do
+  RUSTFLAGS+=" --remap-path-prefix=$d=."
+done
 link=(-C link-arg=-Wl,-dead_strip -C link-arg=-Wl,-no_exported_symbols -C link-arg=-Wl,-x -C link-arg=-Wl,-map,$out/link.map)
 nice cargo +1.99.1 rustc --locked --release --no-default-features --bin pulse --target $triple "$@" -- $link 2>&1 | grep -v Compiling
 [[ $pipestatus[1] == 0 ]]

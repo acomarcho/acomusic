@@ -25,7 +25,9 @@ json.dump({"albums": [
 ], "next_id": 3}, open(sys.argv[2], "w"))
 P
 sed -e "s#SONGS#$songs#" -e "s#THEME#$3#g" -e "s#^shot #shot $run/#" $out/src/scripts/mac/$2.txt > $run/script.txt
-open -g -n -W --env RUNE_OPEN_INACTIVE=1 --env RUNE_DIRS_ROOT=$run/root --stderr $run/stderr.txt $out/Pulse.app --args --drive $run/script.txt --log $run/log.txt &
+# The app follows the system's dark setting; this is Apple's own switch to look light anyway.
+look=(); [[ $3 == light ]] && look=(-NSRequiresAquaSystemAppearance YES)
+open -g -n -W --env RUNE_OPEN_INACTIVE=1 --env RUNE_DIRS_ROOT=$run/root --stderr $run/stderr.txt $out/Pulse.app --args $look --drive $run/script.txt --log $run/log.txt &
 app=$!
 for _ in {1..70}; do kill -0 $app 2>/dev/null || break; sleep 1; done
 kill -0 $app 2>/dev/null && echo "STILL RUNNING after 70 s"

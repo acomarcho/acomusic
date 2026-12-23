@@ -4,11 +4,14 @@
 //! `Pulse --drive SCRIPT --log FILE`, one command a line. See scripts/mac/*.txt.
 
 use crate::{App, Load, Page, Side, core::{self, Change, Repeat}, view};
-use rune::{AppHandle, ColorScheme, Tx};
+use rune::{AppHandle, Tx};
 use std::{fs::File, io::Write, sync::{Arc, Mutex, atomic::{AtomicBool, Ordering::Relaxed}}, thread::sleep, time::{Duration, Instant}};
 
 /// After the command `unranged`, asks for the song without its exact length, to compare.
 static UNRANGED: AtomicBool = AtomicBool::new(false);
+
+/// Stops the log's own looks at the app, which would count as its CPU use.
+static QUIET: AtomicBool = AtomicBool::new(false);
 
 pub fn link(url: String) -> String {
     match url.split_once("&range=") {
@@ -47,6 +50,12 @@ pub fn attach(app: rune::App<App>, handle: AppHandle<App>) -> rune::App<App> {
                 match cmd {
                     "wait" => sleep(Duration::from_secs_f64(rest.parse().expect("seconds"))),
                     "until" => if !until(&seen, rest) { note("TIMED OUT") },
+                    "usage" => note(&usage(rest.parse().expect("seconds"))),
+                    // What a Dock click does.
+                    "reopen" => {
+                        let exe = std::env::current_exe().unwrap();
+                        std::process::Command::new("open").arg("-g").arg(exe.ancestors().nth(3).unwrap()).status().ok();
+                    }
                     _ => {
                         let (cmd, rest, note) = (cmd.to_owned(), rest.to_owned(), note.clone());
                         let app = handle.clone();
@@ -63,6 +72,7 @@ pub fn attach(app: rune::App<App>, handle: AppHandle<App>) -> rune::App<App> {
 fn watch(handle: AppHandle<App>, seen: Arc<Mutex<Seen>>, note: impl Fn(&str) + Clone + Send + 'static) {
     std::thread::spawn(move || for i in 0u64.. {
         sleep(Duration::from_millis(100));
+        if QUIET.load(Relaxed) { sleep(Duration::from_secs(2)); continue }
         let (seen, note) = (seen.clone(), note.clone());
         // `update_if` with false: looking must not cause a redraw or a poll by itself.
         handle.update_if(move |s, _| {
@@ -102,6 +112,16 @@ fn until(seen: &Mutex<Seen>, what: &str) -> bool {
     false
 }
 
+fn usage(secs: u64) -> String {
+    QUIET.store(true, Relaxed);
+    let (cpu, wakes, _) = crate::shot::usage();
+    sleep(Duration::from_secs(secs));
+    let (cpu2, wakes2, memory) = crate::shot::usage();
+    QUIET.store(false, Relaxed);
+    let secs = secs as f64;
+    format!("usage {:.2}% CPU, {:.0} wakeups/s, {:.1} MB", (cpu2 - cpu) / secs * 100.0, (wakes2 - wakes) as f64 / secs, memory as f64 / 1e6)
+}
+
 fn act(s: &mut App, tx: &mut Tx, app: &AppHandle<App>, window: Option<u32>, cmd: &str, rest: &str, note: &dyn Fn(&str)) {
     let n = || rest.parse::<usize>().expect("a number");
     match cmd {
@@ -131,7 +151,6 @@ fn act(s: &mut App, tx: &mut Tx, app: &AppHandle<App>, window: Option<u32>, cmd:
             let side = match rest { "lyrics" => Side::Lyrics, "queue" => Side::Queue, _ => Side::Cover };
             if s.side != side { s.show(side) }
         }
-        "theme" => app.set_color_scheme(if rest == "dark" { ColorScheme::Dark } else { ColorScheme::Light }),
         "unranged" => UNRANGED.store(true, Relaxed),
         "hide" => app.hide(),
         "close" => tx.close_window(),
@@ -140,6 +159,7 @@ fn act(s: &mut App, tx: &mut Tx, app: &AppHandle<App>, window: Option<u32>, cmd:
             let shot = window.ok_or("no window".to_owned()).and_then(|w| crate::shot::window(w, rest));
             note(&format!("shot {shot:?}"));
         }
+        "cmd-q" => crate::shot::cmd_q(),
         "quit" => tx.quit(),
         _ => note("UNKNOWN COMMAND"),
     }

@@ -9,7 +9,7 @@ top = int(sys.argv[2]) if len(sys.argv) > 2 else 25
 part, sections, owner, names = "", [], collections.Counter(), collections.Counter()
 for line in open(sys.argv[1], errors="replace"):
     if line.startswith("# "):
-        part = line[2:].strip()
+        if line.rstrip().endswith(":"): part = line[2:].strip()
         continue
     f = line.rstrip("\n").split("\t")
     if part == "Sections:" and len(f) >= 4 and f[0].startswith("0x"):

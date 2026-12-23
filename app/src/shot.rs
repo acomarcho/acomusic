@@ -1,7 +1,7 @@
-//! Writes this app's own window to a PNG. macOS lets an app picture its own windows without the
+//! What scripted Mac runs need from the system. `window` writes this app's own window to a PNG. macOS lets an app picture its own windows without the
 //! screen recording permission that `screencapture` over SSH needs.
 
-use rune_objc::{AnyObject, CGPoint, CGRect, CGSize, CFString, CFURL, NSInteger, class, msg_send};
+use rune_objc::{AnyObject, CGPoint, CGRect, CGSize, CFString, CFURL, NSInteger, NSString, NSUInteger, BOOL, class, msg_send};
 use std::ffi::c_void;
 
 #[link(name = "CoreGraphics", kind = "framework")]
@@ -31,6 +31,33 @@ pub fn peek(number: u32) {
         let _: () = msg_send![window, setFrameOrigin: CGPoint { x: area.origin.x + area.size.width - 24.0, y: area.origin.y }];
         let _: () = msg_send![window, orderFrontRegardless];
     }
+}
+
+/// Presses Cmd+Q as the menu bar sees it.
+pub fn cmd_q() {
+    type Id = *const AnyObject;
+    let (q, none) = (NSString::from_str("q"), CGPoint { x: 0.0, y: 0.0 });
+    // SAFETY: documented AppKit calls on the main thread. 10 is a key press, 1 << 20 is Cmd.
+    unsafe {
+        let event: Id = msg_send![class!(NSEvent), keyEventWithType: 10 as NSUInteger, location: none, modifierFlags: (1usize << 20) as NSUInteger,
+            timestamp: 0.0f64, windowNumber: 0 as NSInteger, context: std::ptr::null::<AnyObject>(), characters: q.as_objc_ptr(),
+            charactersIgnoringModifiers: q.as_objc_ptr(), isARepeat: BOOL::default(), keyCode: 12u16];
+        let app: Id = msg_send![class!(NSApplication), sharedApplication];
+        let menu: Id = msg_send![app, mainMenu];
+        let _: BOOL = msg_send![menu, performKeyEquivalent: event];
+    }
+}
+
+/// CPU seconds used so far, times woken from idle, and memory as Activity Monitor counts it.
+pub fn usage() -> (f64, u64, u64) {
+    unsafe extern "C" { fn proc_pid_rusage(pid: i32, flavor: i32, out: *mut u64) -> i32; }
+    // rusage_info_v0: a 16 byte id, then user, system, idle wakeups, interrupt wakeups, page-ins,
+    // wired, resident, footprint, start, exit.
+    let mut r = [0u64; 12];
+    // SAFETY: the buffer is the size of version 0 of the struct.
+    unsafe { proc_pid_rusage(std::process::id() as i32, 0, r.as_mut_ptr()) };
+    // Times are in ticks of the 24 MHz clock on Apple silicon.
+    ((r[2] + r[3]) as f64 / 24e6, r[4] + r[5], r[9])
 }
 
 pub fn window(number: u32, path: &str) -> Result<String, String> {

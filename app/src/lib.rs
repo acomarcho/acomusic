@@ -365,6 +365,9 @@ pub fn start() {
     // On macOS the system hands over media keys itself, so taking them here too would act twice.
     #[cfg(target_os = "macos")]
     nowplaying::listen(&handle);
+    // Closing the window leaves the music on. A Dock click brings it back, Cmd+Q quits.
+    #[cfg(target_os = "macos")]
+    let app = app.keep_running();
     #[cfg(not(target_os = "macos"))]
     let app = app.media_keys();
     #[cfg(feature = "drive")]

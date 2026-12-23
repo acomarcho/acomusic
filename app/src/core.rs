@@ -108,8 +108,13 @@ fn call<T>(req: Value, decode: impl FnOnce(Node<'_>) -> Option<T>) -> Result<T, 
 
 /// Any https resource, as bytes. Used for cover art.
 pub fn fetch(url: &str, cap: usize) -> Result<Vec<u8>, String> {
+    #[cfg(feature = "drive")]
+    let began = std::time::Instant::now();
     // SAFETY: as in `call`.
-    read(cap, |out, cap| unsafe { pulse_fetch(url.as_ptr(), url.len(), out, cap) })
+    let got = read(cap, |out, cap| unsafe { pulse_fetch(url.as_ptr(), url.len(), out, cap) });
+    #[cfg(feature = "drive")]
+    eprintln!("fetch {:.2}s {:?} ...{}", began.elapsed().as_secs_f64(), got.as_ref().map(Vec::len), &url[url.len().saturating_sub(40)..]);
+    got
 }
 
 fn text(n: Node<'_>, key: &str) -> String {

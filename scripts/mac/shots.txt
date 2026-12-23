@@ -1,10 +1,11 @@
 # Every screen, in the theme THEME.
 peek
-theme THEME
 page search
 results SONGS
 wait 2.5
 shot results-THEME.png
+wait 6
+shot results-later-THEME.png
 album 0
 until playing 0
 page library
