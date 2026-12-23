@@ -7,24 +7,30 @@ license = "MIT"
 [lib]
 crate-type = ["rlib", "cdylib"]
 
+[features]
+# Rune with its headless screenshot and test tools. Shipped builds use `--no-default-features`.
+default = ["dev"]
+dev = ["rune/default"]
+
 [dependencies]
+# Only what the app draws and plays with. Everything else in Rune's defaults stays out of the binary.
+rune = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a", default-features = false, features = [
+    "full-runtime", "text-full", "text-edit", "icons", "svg", "jpeg", "media", "layer-effects", "virtual-list",
+] }
 rune-json = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a" }
 
-[target.'cfg(not(target_os = "android"))'.dependencies]
-rune = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a" }
+[target.'cfg(target_os = "macos")'.dependencies]
+rune = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a", default-features = false, features = [
+    "embedded-sans", "macos-media", "direct-metal", "desktop-shell", "app-drag", "macos-standard-menus",
+] }
 
-# Only what the app draws with, to keep the APK small.
+# Android draws with the phone's own font.
 [target.'cfg(target_os = "android")'.dependencies]
+rune = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a", default-features = false, features = ["accessibility", "direct-vulkan"] }
 rune-core = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a", default-features = false }
 
-[target.'cfg(target_os = "android")'.dependencies.rune]
-git = "https://github.com/anomalyco/rune"
-rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a"
-default-features = false
-features = [
-    "accessibility", "direct-vulkan", "icons", "jpeg", "media", "png", "svg-raster", "text-edit", "text-full",
-    "virtual-list", "webp",
-]
+[target.'cfg(target_os = "linux")'.dependencies]
+rune = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a", default-features = false, features = ["direct-vulkan", "embedded-sans", "x11"] }
 
 [profile.dev]
 debug = "line-tables-only"

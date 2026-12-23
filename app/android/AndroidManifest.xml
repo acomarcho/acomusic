@@ -19,7 +19,7 @@
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar"
         android:allowBackup="false">
         <activity
-            android:name="dev.rune.RuneActivity"
+            android:name=".Screen"
             android:exported="true"
             android:launchMode="singleTask"
             android:hardwareAccelerated="false"

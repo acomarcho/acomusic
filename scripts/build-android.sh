@@ -2,7 +2,8 @@
 # Build the small, signed arm64 release APK and print the size of each part.
 #   scripts/build-android.sh            build
 #   scripts/build-android.sh --install  build, then install and open it in the emulator
-# PULSE_QUICK=1 skips the slow link step: a bigger APK, for trying things out.
+# PULSE_QUICK=1 skips the slow link step and lets scripts/test_android.py into the app's data folder.
+# For trying things out only: the APK is bigger and open to debugging.
 # Without RUNE_ANDROID_KEYSTORE and RUNE_ANDROID_STORE_PASS it signs with a debug key.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -14,13 +15,25 @@ export PATH=$HOME/.blood/bin:$HOME/.cargo/bin:$work/rune-cli/bin:$ANDROID_HOME/k
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$work/android-target}
 out=$CARGO_TARGET_DIR/apk
 libs=$CARGO_TARGET_DIR/extra/lib/arm64-v8a
+quick=()
 tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
 strip=$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip
 mkdir -p "$libs" "$out"
 
 if [ -n "${PULSE_QUICK:-}" ]; then
   export CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 CARGO_PROFILE_RELEASE_OPT_LEVEL=1
+  sed 's/android:allowBackup=/android:debuggable="true" &/' "$app/android/AndroidManifest.xml" > "$CARGO_TARGET_DIR/quick.xml"
+  quick=(--android-manifest "$CARGO_TARGET_DIR/quick.xml")
 fi
+
+# Rune wants javac for the resource ids. The Java runtime has it built in, just without the command.
+bin=$CARGO_TARGET_DIR/bin
+mkdir -p "$bin"
+command -v javac > /dev/null || {
+  printf '#!/bin/sh\nexec java -m jdk.compiler/com.sun.tools.javac.Main "$@"\n' > "$bin/javac"
+  chmod +x "$bin/javac"
+}
+export PATH=$PATH:$bin
 
 echo "== Blood, Rust, Kotlin and APK"
 # Quiets a JDK 25 warning from apksigner.
@@ -28,7 +41,7 @@ export JAVA_TOOL_OPTIONS=--enable-native-access=ALL-UNNAMED
 # The library check only knows NDK libraries, so it would reject libpulse_core.so.
 log=$CARGO_TARGET_DIR/build.log
 rune android build --manifest-path "$app/Cargo.toml" --release --strip symbols \
-  --skip-so-check -o "$out" > "$log" 2>&1 || { tail -40 "$log" >&2; exit 1; }
+  --skip-so-check "${quick[@]}" -o "$out" > "$log" 2>&1 || { tail -40 "$log" >&2; exit 1; }
 
 echo "== Add libpulse_core.so and sign"
 # rune packs one library per ABI, so the Blood library goes in afterwards.
@@ -56,5 +69,5 @@ printf '%-34s %9d bytes\n' "total APK" "$(stat -c %s "$apk")"
 echo "$apk"
 
 if [ "${1:-}" = --install ]; then
-  "$root/scripts/android-install.sh" "$apk" dev.pulse.app/dev.rune.RuneActivity
+  "$root/scripts/android-install.sh" "$apk" dev.pulse.app/.Screen
 fi

@@ -137,6 +137,7 @@ class Sound : Service() {
 
     companion object {
         private const val CHANNEL = "sound"
+        const val CHECK = 0
         private const val PLAY = 1
         private const val PAUSE = 2
         private const val NEXT = 3

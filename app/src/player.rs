@@ -94,7 +94,11 @@ impl Playback {
 
     /// Rune pauses every player when an Android app leaves the screen. Music plays on.
     pub fn keep_on(&self) {
-        if let Some(p) = &self.player && self.on && !p.is_playing() && !self.has_failed() { p.play() }
+        if let Some(p) = &self.player && self.on && !p.is_playing() && !self.has_failed() {
+            // Rune skips a play that changes nothing, and it doesn't count its own pause as a change.
+            p.pause();
+            p.play();
+        }
     }
 
     pub fn time(&self) -> f64 {

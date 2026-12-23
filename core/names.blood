@@ -23,5 +23,4 @@ layer Lookup: http.HostLookup needs { Resolver, std.sys.Dns } {
     }
 }
 
-/// `http.Client.Host` with the lookup above.
-bundle Online = { std.sys.Host, Resolver, std.tasks.PoolTasks, Lookup, http.Client.Live }
+bundle Names = { Resolver, Lookup }

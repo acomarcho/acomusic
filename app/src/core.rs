@@ -141,7 +141,7 @@ impl Song {
 }
 
 /// Songs from a saved JSON list.
-#[cfg(debug_assertions)]
+#[cfg(feature = "dev")]
 pub fn read_songs(json: &str) -> Vec<Song> {
     rune_json::parse(json).map(|d| list(d.root(), Song::read)).unwrap_or_default()
 }

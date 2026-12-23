@@ -12,7 +12,8 @@ fn post(url: str, fields: str, client: str, ask: str) -> std.json.Value needs { 
 /// Sends as a browser and follows redirects, which audio links sometimes need. `range` can be "".
 fn send(move req: http.ClientRequest, range: str) -> http.ClientResponse needs { http.Client } fails { Error } {
     try {
-        let r = req.with_header("user-agent", AGENT)?
+        // Someone is waiting, so give up long before the default minute.
+        let r = req.with_timeout(http.ClientTimeout { headers_ms: 12_000, total_ms: 20_000 }).with_header("user-agent", AGENT)?
         if !range.is_empty() { r = r.with_header("range", range)? }
         http.execute_with_redirects(r, http.RedirectConfig {})?
     } catch {
