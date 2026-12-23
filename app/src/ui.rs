@@ -48,6 +48,18 @@ pub fn button(t: Theme, key: &str, label: &str, i: &'static Icon, on: bool) -> E
         .child(icon(i, ICON).color(if on { t.text } else { t.dim }))
 }
 
+/// A button for something that stays on. A dot under the icon says so, since a brighter grey alone is
+/// easy to miss.
+pub fn toggle(t: Theme, key: &str, label: &str, i: &'static Icon, on: bool) -> El {
+    let button = button(t, key, label, i, on);
+    if !on { return button }
+    let dot = el().size(S / 2.0, S / 2.0).radius(S / 4.0).fill(t.text);
+    button.child(col().absolute(0.0, 0.0).size(HIT, HIT).justify_end().items_center().pb(S / 2.0).child(dot))
+}
+
+/// Space that lines the icon of an edge button up with the content below it.
+pub const EDGE: f32 = (HIT - ICON) / 2.0;
+
 /// The one filled button on a screen.
 pub fn primary(t: Theme, key: &str, label: &str, i: &'static Icon) -> El {
     el().key(key.to_owned()).role("button").label(label.to_owned()).focusable(true)
@@ -56,7 +68,7 @@ pub fn primary(t: Theme, key: &str, label: &str, i: &'static Icon) -> El {
 }
 
 pub fn cover(t: Theme, art: Option<&Pixels>, size: f32) -> El {
-    let frame = el().size(size, size).radius(RADIUS).fill(t.raised).center().clip_rounded(RADIUS);
+    let frame = el().size(size, size).radius(RADIUS).fill(t.hover).center().clip_rounded(RADIUS);
     match art {
         Some(p) => frame.child(el().size(size, size).radius(RADIUS).pixels_fit(p, SurfaceFit::Fill)),
         None => frame.child(icon(&icons::DISC, (size * 0.4).min(XL)).color(t.faint)),
@@ -72,7 +84,7 @@ pub fn names(t: Theme, title: &str, under: &str) -> El {
 /// One song. `end` is whatever sits at the right edge.
 pub fn song_row(t: Theme, song: &Song, art: Option<&Pixels>, playing: bool, end: El) -> El {
     let art = if playing {
-        el().size(COVER, COVER).radius(RADIUS).fill(t.raised).center().child(icon(&icons::PLAYING, ICON).color(t.text))
+        el().size(COVER, COVER).radius(RADIUS).fill(t.hover).center().child(icon(&icons::PLAYING, ICON).color(t.text))
     } else {
         cover(t, art, COVER)
     };
@@ -84,7 +96,8 @@ pub fn song_row(t: Theme, song: &Song, art: Option<&Pixels>, playing: bool, end:
 }
 
 pub fn time(secs: u64) -> String {
-    format!("{}:{:02}", secs / 60, secs % 60)
+    let (hours, mins, secs) = (secs / 3600, secs / 60 % 60, secs % 60);
+    if hours > 0 { format!("{hours}:{mins:02}:{secs:02}") } else { format!("{mins}:{secs:02}") }
 }
 
 /// What an empty screen shows: a single quiet icon.

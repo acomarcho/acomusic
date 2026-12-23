@@ -55,17 +55,19 @@ pub fn root(s: &App, cx: &mut Cx<App>) -> El {
         .child(body.pt(f.safe[0]).pr(f.safe[1]).pb(f.safe[2]).pl(f.safe[3]));
     if s.open && playing { root = root.child(now_playing(s, &f)) }
     if let Sheet::AddTo(song) = &s.sheet { root = root.child(add_to(s, &f, song)) }
-    if let Some((words, _)) = &s.notice { root = root.child(notice(&f, words, playing)) }
+    if let Some((words, _)) = &s.notice { root = root.child(notice(&f, words, playing, s.open)) }
     root.on_back_gesture(|s: &mut App, e, _: &mut Tx| match e {
         BackGestureEvent::Committed => s.back(),
         _ => s.open || s.sheet != Sheet::None || matches!(s.page, Page::Album(_)),
     })
 }
 
-/// One line above the player that goes away by itself.
-fn notice(f: &Frame, words: &str, playing: bool) -> El {
+/// A short message that goes away by itself: above the player, or at the top when the player is open.
+fn notice(f: &Frame, words: &str, playing: bool, open: bool) -> El {
     let below = if f.wide { if playing { BAR } else { 0.0 } } else { HIT + S * 2.0 + if playing { ROW } else { 0.0 } };
-    col().key("notice").absolute(0.0, 0.0).w_full().h_full().justify_end().items_center().px(M).pb(f.safe[2] + below + M).inert()
+    let place = col().key("notice").absolute(0.0, 0.0).w_full().h_full().items_center().px(M).inert();
+    let place = if open { place.pt(f.safe[0] + S) } else { place.justify_end().pb(f.safe[2] + below + M) };
+    place
         .child(row().min_h(HIT).px(M).center_y().radius(RADIUS).fill(f.t.raised).border(1.0, f.t.line)
             .py(S).child(text(words.to_owned()).font(SMALL).color(f.t.text).wrap().shrink().min_w(0.0)))
 }
@@ -121,9 +123,9 @@ fn songs(f: &Frame, key: &str, list: List, count: usize) -> El {
     let f = *f;
     scroll(key).child(col().key("rows").w_full().growth(GrowthSpec::default()).virtual_rows(
         count, ROW,
-        // An album's rows go by place, so a double tap on "remove" is seen as one even though the songs move up.
+        // Rows that can be removed go by place, so a double tap on "remove" is seen as one even though the songs move up.
         move |s: &App, i| match (list, at(s, list, i)) {
-            (List::Album(_), _) => format!("row-{i}"),
+            (List::Album(_) | List::Queue, _) => format!("row-{i}"),
             (_, song) => song.map_or_else(String::new, |x| format!("{i}-{}", x.id)),
         }.into(),
         move |s: &App, i| at(s, list, i).map_or_else(el, |x| song(s, &f, list, i, x)),
@@ -135,6 +137,7 @@ fn song(s: &App, f: &Frame, list: List, i: usize, song: &Song) -> El {
     let art = s.art(song, COVER, f.scale);
     let playing = match list {
         List::Queue => s.library.at == Some(i),
+        List::History => i == 0 && s.song().is_some_and(|now| now.id == song.id),
         _ => s.song().is_some_and(|now| now.id == song.id),
     };
     let side = |words: String| text(words).font(SMALL).color(f.t.dim);
@@ -143,7 +146,9 @@ fn song(s: &App, f: &Frame, list: List, i: usize, song: &Song) -> El {
     let end = match list {
         List::Results => end.child(length).child(add_button(f, i, song)),
         List::History => end.child(side(ago(s.history[i].at_ms))).child(add_button(f, i, song)),
-        List::Queue => end.child(length),
+        List::Queue if playing => end.child(length).child(el().size(HIT, HIT)),
+        List::Queue => end.child(length).child(button(f.t, &format!("remove-{i}"), "Remove", &icons::CLOSE, false)
+            .on_press(move |s: &mut App, tx: &mut Tx| if tx.press_clicks() < 2 { s.change(Change::Dequeue(i)) })),
         List::Album(album) => {
             let id = song.id.clone();
             end.child(length).child(button(f.t, &format!("remove-{i}"), "Remove", &icons::CLOSE, false)
@@ -241,7 +246,7 @@ fn album(s: &App, f: &Frame, id: u64) -> El {
         .color(f.t.text).grow(1.0).min_w(0.0)
         .on_edit(|s: &mut App| &mut s.album_title);
     let mut head = row().w_full().center_y().gap(S)
-        .child(button(f.t, "back", "Back", &icons::BACK, true).on_press(|s: &mut App| s.go(Page::Library)))
+        .child(button(f.t, "back", "Back", &icons::BACK, true).ml(-EDGE).on_press(|s: &mut App| s.go(Page::Library)))
         .child(title)
         // Deleting takes a second press on the tick, since it can't be undone. A double tap is one press.
         .child(button(f.t, "delete", if s.sure { "Delete for good" } else { "Delete album" }, if s.sure { &icons::CHECK } else { &icons::TRASH }, s.sure)
@@ -260,7 +265,7 @@ fn album(s: &App, f: &Frame, id: u64) -> El {
 }
 
 fn history(s: &App, f: &Frame) -> El {
-    let head = field(f.t, "history", "Search history", &icons::HISTORY, &s.history_query, |s| &mut s.history_query, |_, _| {});
+    let head = field(f.t, "history", "Search history", &icons::SEARCH, &s.history_query, |s| &mut s.history_query, |_, _| {});
     let body = if s.history.is_empty() { empty(f.t, &icons::HISTORY) } else { songs(f, "plays", List::History, s.history.len()) };
     page(f, Some(head), body)
 }
@@ -292,12 +297,13 @@ fn transport(s: &App, f: &Frame, prefix: &str) -> El {
     };
     let side = if s.side == Side::Lyrics && s.open { Side::Lyrics } else { Side::Cover };
     row().center_y().gap(S)
-        .child(button(f.t, &k("repeat"), "Repeat", r_icon, s.library.repeat != Repeat::Off)
+        .child(toggle(f.t, &k("repeat"), "Repeat", r_icon, s.library.repeat != Repeat::Off)
             .on_press(move |s: &mut App| s.change(Change::Repeat(r_next))))
         .child(button(f.t, &k("prev"), "Previous", &icons::PREV, true).on_press(|s: &mut App| s.previous()))
-        .child(primary(f.t, &k("play"), label, i).on_press(|s: &mut App| s.toggle()))
+        // Dimmed until there is sound, so a slow start doesn't look like silence.
+        .child(primary(f.t, &k("play"), label, i).opacity(if s.playback.is_loading() { 0.5 } else { 1.0 }).on_press(|s: &mut App| s.toggle()))
         .child(button(f.t, &k("next"), "Next", &icons::NEXT, true).on_press(|s: &mut App| s.change(Change::Next)))
-        .child(button(f.t, &k("lyrics"), "Lyrics", &icons::LYRICS, side == Side::Lyrics).on_press(|s: &mut App| {
+        .child(toggle(f.t, &k("lyrics"), "Lyrics", &icons::LYRICS, side == Side::Lyrics).on_press(|s: &mut App| {
             if s.open { s.show(Side::Lyrics) } else {
                 s.open = true;
                 if s.side != Side::Lyrics { s.show(Side::Lyrics) }
@@ -350,7 +356,7 @@ fn bar_small(s: &App, f: &Frame) -> El {
         row().key("bar").w_full().h(ROW).pl(S).pr(S).gap(M).center_y().radius(RADIUS).fill(f.t.raised)
             .role("button").label("Now playing")
             .child(cover(f.t, art.as_ref(), COVER)).child(names(f.t, &song.title, &song.artist))
-            .child(button(f.t, "bar-play", label, i, true).on_press(|s: &mut App| s.toggle()))
+            .child(button(f.t, "bar-play", label, i, !s.playback.is_loading()).on_press(|s: &mut App| s.toggle()))
             .on_press(|s: &mut App| s.open = true),
     )
 }
@@ -358,10 +364,10 @@ fn bar_small(s: &App, f: &Frame) -> El {
 fn now_playing(s: &App, f: &Frame) -> El {
     let Some(song) = s.song() else { return el() };
     let side = if f.wide { XL } else { L };
-    let head = row().w_full().justify_between()
+    let head = row().w_full().justify_between().px(side - EDGE)
         .child(button(f.t, "close", "Close", &icons::DOWN, true).on_press(|s: &mut App| s.open = false))
         .child(row().gap(S)
-            .child(button(f.t, "queue", "Queue", &icons::QUEUE, s.side == Side::Queue).on_press(|s: &mut App| s.show(Side::Queue)))
+            .child(toggle(f.t, "queue", "Queue", &icons::QUEUE, s.side == Side::Queue).on_press(|s: &mut App| s.show(Side::Queue)))
             .child({
                 let song = song.clone();
                 button(f.t, "add", "Add to album", &icons::PLUS, false).on_press(move |s: &mut App| s.sheet = Sheet::AddTo(song.clone()))
@@ -378,24 +384,26 @@ fn now_playing(s: &App, f: &Frame) -> El {
     let free = (f.height - f.safe[0] - f.safe[2] - 320.0).clamp(120.0, CARD);
     let words = match s.side {
         Side::Cover => None,
-        Side::Lyrics => Some(lyrics(s, f)),
-        Side::Queue => Some(songs(f, "queue-list", List::Queue, s.library.queue.len())),
+        // Beside the cover both start at the column's edge. On a phone they line up with the controls below.
+        Side::Lyrics => Some(col().w_full().grow(1.0).min_h(0.0).px(if f.wide { 0.0 } else { side }).child(lyrics(s, f))),
+        Side::Queue => Some(col().w_full().grow(1.0).min_h(0.0).px(if f.wide { 0.0 } else { side - S })
+            .child(songs(f, "queue-list", List::Queue, s.library.queue.len()))),
     };
     let body = match words {
         // Wide windows have room for both. The pair stays centred.
         Some(words) if f.wide => {
             // Never narrower than the five buttons under the cover.
             let card = ((f.width - side * 2.0 - XL * 2.0) * 0.4).clamp(HIT * 5.0 + S * 4.0, CARD);
-            row().w_full().max_w(CARD + XL * 2.0 + COLUMN).grow(1.0).min_h(0.0).gap(XL * 2.0).center_y()
+            row().w_full().max_w(CARD + XL * 2.0 + COLUMN + side * 2.0).px(side).grow(1.0).min_h(0.0).gap(XL * 2.0).center_y()
                 .child(col().w(card).gap(L).child(art(card.min(free))).child(controls))
                 .child(col().grow(1.0).min_w(0.0).h_full().child(words))
         }
-        Some(words) => col().w_full().grow(1.0).min_h(0.0).gap(L).items_center().child(words).child(controls),
-        None => col().w_full().grow(1.0).min_h(0.0).gap(L).items_center()
+        Some(words) => col().w_full().grow(1.0).min_h(0.0).gap(L).items_center().child(words).child(col().w_full().px(side).items_center().child(controls)),
+        None => col().w_full().grow(1.0).min_h(0.0).px(side).gap(L).items_center()
             .child(el().w_full().grow(1.0).min_h(0.0).center().child(art(free.min(f.width - side * 2.0)))).child(controls),
     };
     col().key("now").absolute(0.0, 0.0).w_full().h_full().fill(f.t.bg).items_center().gap(L)
-        .pt(f.safe[0] + S).pb(f.safe[2] + L).px(side)
+        .pt(f.safe[0] + S).pr(f.safe[1]).pb(f.safe[2] + L).pl(f.safe[3])
         .child(head).child(body)
 }
 
@@ -435,15 +443,18 @@ fn add_to(s: &App, f: &Frame, song: &Song) -> El {
             .child(el().size(COVER, COVER).radius(RADIUS).border(1.0, f.t.line).center().child(icon(&icons::QUEUE, ICON).color(f.t.dim)))
             .child(names(f.t, "Queue", ""))
             .on_press(move |s: &mut App| {
+                let over = s.playback.at_end();
                 s.change(Change::Enqueue(song.clone()));
+                if over { s.change(Change::Next) }
                 s.sheet = Sheet::None;
             })
     };
     let new = {
         let song = song.clone();
         row().key("pick-new").role("button").label("New album").focusable(true)
-            .w_full().h(ROW).px(S).center_y().radius(RADIUS).hover_fill(f.t.raised)
+            .w_full().h(ROW).px(S).gap(M).center_y().radius(RADIUS).hover_fill(f.t.raised)
             .child(el().size(COVER, COVER).radius(RADIUS).border(1.0, f.t.line).center().child(icon(&icons::PLUS, ICON).color(f.t.dim)))
+            .child(names(f.t, "New album", ""))
             .on_press(move |s: &mut App| {
                 s.change(Change::CreateAlbum(if song.album.is_empty() { song.title.clone() } else { song.album.clone() }));
                 if let Some(id) = s.library.albums.last().map(|a| a.id) { s.change(Change::AddSong(id, song.clone())) }

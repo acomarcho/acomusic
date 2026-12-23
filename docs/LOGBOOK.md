@@ -46,6 +46,11 @@ Done means, on both targets:
 - YouTube adds " - Topic" to artist names on about 1 in 10 replies, at random. We strip it.
 - One song took 17.9 s once. 360 later requests never did it again. Requests now give up after 20 s instead of 60.
 
+- A fresh reviewer found what we had missed: a damaged save file broke every button for good, a full disk looked like an empty library, and a double tap on the bin deleted an album. All fixed with a test that failed first.
+- Songs now enter the history after 5 seconds of listening, so skipping through a list doesn't fill it. This also took the biggest file write out of the tap that starts a song.
+- Repeat one and "back to the start" now jump inside the loaded song. Before, each round asked YouTube for a new link and left a gap.
+- A song whose link dies gets a fresh link once and carries on where it was. Links last about 6 hours and only work from the network that asked.
+
 ## Where Blood helped
 - `check` plus 22 tests runs in about 3 s, and `needs`/`fails` in a signature show exactly which functions touch the network or disk.
 - Faking the network takes 15 lines, so "first visitor id is bad, second works" is a plain test.

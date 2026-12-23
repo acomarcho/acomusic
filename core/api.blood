@@ -11,6 +11,9 @@ pub enum Request {
     Ended
     Jump { at: u64 }
     Enqueue { song: Song }
+    Dequeue { at: u64 }
+    /// The current song has played long enough to go in the history.
+    Played
     SetRepeat { mode: Repeat }
     CreateAlbum { title: str }
     RenameAlbum { id: u64, title: str }
@@ -67,6 +70,12 @@ fn handle(dir: str, move req: Request) -> str needs { std.sys.Fs, std.sys.Clock,
             let plays = stored(try load_history(dir))?
             return std.json.encode([p.clone() for p in plays if p.song.matches(query)])
         }
+        .Played => {
+            if stored(try load_state(dir))?.queue.current() is .Some(song) {
+                stored(try remember(dir, song, (std.sys.Clock.wall().ns / 1_000_000).to_u64()))?
+            }
+            return "null"
+        }
         .Search { query } => return std.json.encode(online(try pulse.yt.search(query))?)
         .Stream { id } => return std.json.encode(stream(dir, id)?)
         .Lyrics { song } => return std.json.encode(online(try pulse.yt.lyrics(song))?)
@@ -75,10 +84,6 @@ fn handle(dir: str, move req: Request) -> str needs { std.sys.Fs, std.sys.Clock,
     let s = stored(try load_state(dir))?
     let start = apply(mut s, move req)?
     stored(try save_state(dir, s))?
-    if start && s.queue.current() is .Some(song) {
-        // The music matters more than the note about it.
-        let _ = try remember(dir, song, (std.sys.Clock.wall().ns / 1_000_000).to_u64())
-    }
     std.json.encode(View { state: move s, start })
 }
 
@@ -109,13 +114,14 @@ fn stored<T>(move r: Result<T, StoreError>) -> T fails { ApiError } {
 /// Changes the state and says whether the current song should start from the top.
 fn apply(mut s: State, move req: Request) -> bool fails { ApiError } {
     match move req {
-        .Load | .History { .. } | .Search { .. } | .Stream { .. } | .Lyrics { .. } => false
+        .Load | .Played | .History { .. } | .Search { .. } | .Stream { .. } | .Lyrics { .. } => false
         .Play { songs, at } => s.queue.play(move songs, at)
         .Next => s.queue.next()
         .Prev { position_ms } => s.queue.prev(position_ms)
         .Ended => s.queue.ended()
         .Jump { at } => s.queue.jump(at)
         .Enqueue { song } => s.queue.add(move song)
+        .Dequeue { at } => { s.queue.drop(at); false }
         .SetRepeat { mode } => { s.queue.repeat = mode; false }
         .CreateAlbum { title } => {
             s.albums.push(Album { id: s.next_id, title: move title })

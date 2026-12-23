@@ -1,7 +1,7 @@
 /// Everything in pulse that isn't pixels or sound: queue, library, history, lyrics and YouTube.
 Package {
     name: "pulse"
-    ffi: Ffi { symbols: ["pulse_*"] }
+    ffi: Ffi { symbols: ["pulse_*"], common: Link { c_sources: ["dns.c"] } }
     deps: [
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
     ]

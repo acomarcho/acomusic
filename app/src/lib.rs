@@ -6,6 +6,8 @@ mod drive;
 mod icons;
 #[cfg(target_os = "macos")]
 mod nowplaying;
+#[cfg(target_os = "android")]
+mod phone;
 mod player;
 #[cfg(feature = "dev")]
 mod scenes;
@@ -70,6 +72,10 @@ pub struct App {
     pub open: bool,
     pub side: Side,
     pub lyrics: Load<Lyrics>,
+    /// The song those lyrics belong to.
+    lyrics_for: String,
+    /// This play is in the history already.
+    noted: bool,
     pub playback: Playback,
     /// Where a finger is holding the position line, in seconds.
     pub drag: Option<f64>,
@@ -96,6 +102,8 @@ impl App {
         let dirs = rune::dirs::AppDirs::new("dev.pulse.app");
         core::set_data_dir(dirs.map(|d| d.data().to_path_buf()).unwrap_or_else(|| ".".into()));
         let wake = handle.clone();
+        #[cfg(target_os = "android")]
+        phone::attach(handle.clone());
         let mut app = App {
             covers: ImageCache::new(std::sync::Arc::new(move || wake.update_if(|_, _| true))),
             handle,
@@ -110,6 +118,8 @@ impl App {
             open: false,
             side: Side::Cover,
             lyrics: Load::Idle,
+            lyrics_for: String::new(),
+            noted: true,
             playback: Playback::default(),
             drag: None,
             notice: None,
@@ -132,6 +142,8 @@ impl App {
 
     /// Sends a change to the Blood core and follows what it decides.
     pub fn change(&mut self, change: Change) {
+        // No frames run while the app is hidden, so a song may be skipped before it was noted.
+        self.note_play();
         match core::apply(&change) {
             Ok((library, start)) => {
                 self.library = library;
@@ -217,9 +229,22 @@ impl App {
 
     /// Plays the current song from the top.
     fn start(&mut self) {
-        self.lyrics = Load::Idle;
+        self.noted = false;
+        if self.song().is_some_and(|x| x.id != self.lyrics_for) { self.lyrics = Load::Idle }
         self.play_from(0.0);
-        if self.side == Side::Lyrics { self.find_lyrics() }
+    }
+
+    /// The current song has its audio. Lyrics wait for this, so songs skipped past don't ask for any.
+    pub fn started(&mut self) {
+        if self.open && self.side == Side::Lyrics && matches!(self.lyrics, Load::Idle) { self.find_lyrics() }
+    }
+
+    /// Puts the current song in the history once enough of it was heard.
+    fn note_play(&mut self) {
+        if self.noted || self.playback.time() < NOTED { return }
+        self.noted = true;
+        if let Err(trouble) = core::played() { return self.say(trouble.why) }
+        if self.page == Page::History { self.find_history() }
     }
 
     fn play_from(&mut self, at: f64) {
@@ -233,6 +258,19 @@ impl App {
         else { self.playback.toggle() }
     }
 
+    /// Moves on when a song ends. The player calls this too, because no frames run while the app is
+    /// hidden or the screen is off. True when there is something new to draw.
+    pub fn follow_sound(&mut self) -> bool {
+        self.note_play();
+        if self.playback.ended() { self.change(Change::Ended) }
+        if self.playback.broke_off() { self.play_from(self.playback.time()) }
+        self.playback.keep_on();
+        let news = self.playback.changed();
+        #[cfg(target_os = "android")]
+        if news { phone::tell(self) }
+        news
+    }
+
     pub fn show(&mut self, side: Side) {
         self.side = if self.side == side { Side::Cover } else { side };
         if self.side == Side::Lyrics && matches!(self.lyrics, Load::Idle) { self.find_lyrics() }
@@ -241,6 +279,7 @@ impl App {
     pub fn find_lyrics(&mut self) {
         let Some(song) = self.song().cloned() else { return };
         self.lyrics = Load::Busy;
+        self.lyrics_for = song.id.clone();
         let handle = self.handle.clone();
         std::thread::spawn(move || {
             let found = core::lyrics(&song);
@@ -268,7 +307,11 @@ impl App {
         let px = match size * scale { 0.0..=160.0 => 160, 160.0..=384.0 => 384, _ => 544 };
         let key = (song.art.clone(), px);
         let mut held = self.held.borrow_mut();
-        if held.len() > COVERS_HELD { held.clear() }
+        if held.len() > COVERS_HELD {
+            let mut ages: Vec<Instant> = held.values().map(|(_, asked)| *asked).collect();
+            ages.sort_unstable();
+            held.retain(|_, (_, asked)| *asked > ages[COVERS_HELD / 2]);
+        }
         // A cover that didn't download gets another chance, but not on every frame.
         if let Some((image, asked)) = held.get(&key) && image.error().is_some() && asked.elapsed() > RETRY {
             self.covers.evict(image.id());
@@ -287,19 +330,16 @@ impl App {
 }
 
 const NOTICE: Duration = Duration::from_secs(4);
-/// Enough for every cover in sight. Ones scrolled past are fetched again when needed.
-const COVERS_HELD: usize = 200;
+/// Enough for every cover in sight. Past this the older half goes, to be fetched again when needed.
+const COVERS_HELD: usize = 100;
+/// Seconds of listening before a song counts as played.
+const NOTED: f64 = 5.0;
 const RETRY: Duration = Duration::from_secs(5);
 
-/// Runs before each frame. Moves on when a song ends and redraws once a second while playing.
+/// Runs before each frame. Redraws once a second while playing.
 fn poll(s: &mut App, _: f64, tx: &mut Tx) -> bool {
-    if s.playback.ended() {
-        s.playback.settle();
-        s.change(Change::Ended);
-        return true;
-    }
-    let mut news = s.follow_typing();
-    news |= s.playback.changed();
+    let mut news = s.follow_sound();
+    news |= s.follow_typing();
     if let Some((_, since)) = &s.notice {
         match NOTICE.checked_sub(since.elapsed()) {
             Some(left) => tx.wake_after(left),
