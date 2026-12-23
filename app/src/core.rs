@@ -1,0 +1,236 @@
+//! The bridge to the Blood core. Everything that isn't pixels or sound happens over there.
+
+use rune_json::{Node, Value, json};
+use std::{path::PathBuf, sync::OnceLock};
+
+unsafe extern "C" {
+    fn pulse_call(dir: *const u8, dir_len: usize, req: *const u8, req_len: usize, out: *mut u8, cap: usize) -> i64;
+    fn pulse_fetch(url: *const u8, url_len: usize, out: *mut u8, cap: usize) -> i64;
+}
+
+/// Room for the largest reply. Zeroed pages cost nothing until used, and one fixed size means a
+/// change is never sent twice because its answer didn't fit.
+const REPLY_MAX: usize = 8 << 20;
+
+static DIR: OnceLock<PathBuf> = OnceLock::new();
+
+#[derive(Clone, Default, PartialEq, Debug)]
+pub struct Song {
+    pub id: String,
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub secs: u64,
+    pub art: String,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+pub enum Repeat {
+    #[default]
+    Off,
+    All,
+    One,
+}
+
+#[derive(Clone, Default)]
+pub struct Album {
+    pub id: u64,
+    pub title: String,
+    pub songs: Vec<Song>,
+}
+
+#[derive(Clone, Default)]
+pub struct Library {
+    pub queue: Vec<Song>,
+    pub at: Option<usize>,
+    pub repeat: Repeat,
+    pub albums: Vec<Album>,
+}
+
+#[derive(Clone, Default)]
+pub struct Lyrics {
+    pub synced: bool,
+    pub lines: Vec<(u64, String)>,
+}
+
+pub struct Play {
+    pub song: Song,
+    pub at_ms: u64,
+}
+
+pub fn set_data_dir(dir: PathBuf) {
+    let _ = std::fs::create_dir_all(&dir);
+    let _ = DIR.set(dir);
+}
+
+fn read(cap: usize, f: impl FnOnce(*mut u8, usize) -> i64) -> Result<Vec<u8>, String> {
+    let mut out = vec![0u8; cap];
+    let n = f(out.as_mut_ptr(), cap);
+    if n <= 0 {
+        return Err("something broke".into());
+    }
+    out.truncate(n as usize);
+    out.shrink_to_fit();
+    Ok(out)
+}
+
+/// Why something didn't work, in words for the person using the app.
+#[derive(Clone, Debug)]
+pub struct Trouble {
+    pub why: String,
+    /// YouTube won't play this song at all, so trying again is no use.
+    pub refused: bool,
+}
+
+impl<T: std::fmt::Display> From<T> for Trouble {
+    fn from(why: T) -> Trouble { Trouble { why: why.to_string(), refused: false } }
+}
+
+/// Sends one request and hands the `ok` part of the reply to `decode`.
+fn call<T>(req: Value, decode: impl FnOnce(Node<'_>) -> Option<T>) -> Result<T, Trouble> {
+    let dir = DIR.get().and_then(|d| d.to_str()).unwrap_or("");
+    let req = rune_json::to_string(&req)?;
+    // SAFETY: both inputs and the output outlive the call, and Blood writes at most `cap` bytes.
+    let reply = read(REPLY_MAX, |out, cap| unsafe {
+        pulse_call(dir.as_ptr(), dir.len(), req.as_ptr(), req.len(), out, cap)
+    })?;
+    let text = String::from_utf8(reply)?;
+    let doc = rune_json::parse(&text)?;
+    let root = doc.root();
+    match root.get("ok") {
+        Some(ok) => decode(ok).ok_or_else(|| "unexpected reply".into()),
+        None => Err(Trouble {
+            why: root.get("err").and_then(|e| e.as_str()).unwrap_or("unexpected reply").into(),
+            refused: root.get("refused").and_then(|r| r.as_bool()).unwrap_or(false),
+        }),
+    }
+}
+
+/// Any https resource, as bytes. Used for cover art.
+pub fn fetch(url: &str, cap: usize) -> Result<Vec<u8>, String> {
+    // SAFETY: as in `call`.
+    read(cap, |out, cap| unsafe { pulse_fetch(url.as_ptr(), url.len(), out, cap) })
+}
+
+fn text(n: Node<'_>, key: &str) -> String {
+    n.get(key).and_then(|v| v.as_str()).unwrap_or("").to_owned()
+}
+
+fn list<T>(n: Node<'_>, f: impl Fn(Node<'_>) -> Option<T>) -> Vec<T> {
+    (0..).map_while(|i| n.index(i)).filter_map(f).collect()
+}
+
+impl Song {
+    fn read(n: Node<'_>) -> Option<Song> {
+        Some(Song {
+            id: n.get("id")?.as_str()?.to_owned(),
+            title: text(n, "title"),
+            artist: text(n, "artist"),
+            album: text(n, "album"),
+            secs: n.get("secs").and_then(|v| v.as_u64()).unwrap_or(0),
+            art: text(n, "art"),
+        })
+    }
+
+    fn json(&self) -> Value {
+        json!({
+            "id": self.id.as_str(), "title": self.title.as_str(), "artist": self.artist.as_str(),
+            "album": self.album.as_str(), "secs": self.secs, "art": self.art.as_str()
+        })
+    }
+}
+
+/// Songs from a saved JSON list.
+#[cfg(debug_assertions)]
+pub fn read_songs(json: &str) -> Vec<Song> {
+    rune_json::parse(json).map(|d| list(d.root(), Song::read)).unwrap_or_default()
+}
+
+/// A change to the library or queue. The rules for each live in the Blood core.
+pub enum Change {
+    Load,
+    Play { songs: Vec<Song>, at: usize },
+    Next,
+    Prev { position_ms: u64 },
+    Ended,
+    Jump(usize),
+    Enqueue(Song),
+    Repeat(Repeat),
+    CreateAlbum(String),
+    RenameAlbum(u64, String),
+    DeleteAlbum(u64),
+    AddSong(u64, Song),
+    RemoveSong(u64, String),
+}
+
+impl Change {
+    fn json(&self) -> Value {
+        match self {
+            Change::Load => json!({ "op": "load" }),
+            Change::Play { songs, at } => {
+                let songs = Value::Array(songs.iter().map(Song::json).collect());
+                json!({ "op": "play", "songs": songs, "at": *at as u64 })
+            }
+            Change::Next => json!({ "op": "next" }),
+            Change::Prev { position_ms } => json!({ "op": "prev", "position_ms": *position_ms }),
+            Change::Ended => json!({ "op": "ended" }),
+            Change::Jump(at) => json!({ "op": "jump", "at": *at as u64 }),
+            Change::Enqueue(song) => json!({ "op": "enqueue", "song": song.json() }),
+            Change::Repeat(r) => {
+                let mode = match r { Repeat::Off => "off", Repeat::All => "all", Repeat::One => "one" };
+                json!({ "op": "set_repeat", "mode": mode })
+            }
+            Change::CreateAlbum(title) => json!({ "op": "create_album", "title": title.as_str() }),
+            Change::RenameAlbum(id, title) => json!({ "op": "rename_album", "id": *id, "title": title.as_str() }),
+            Change::DeleteAlbum(id) => json!({ "op": "delete_album", "id": *id }),
+            Change::AddSong(id, song) => json!({ "op": "add_song", "album": *id, "song": song.json() }),
+            Change::RemoveSong(id, song) => json!({ "op": "remove_song", "album": *id, "song": song.as_str() }),
+        }
+    }
+}
+
+/// Applies a change and returns the new library, plus whether the current song should start over.
+/// Takes well under a millisecond, so it is fine on the UI thread.
+pub fn apply(change: &Change) -> Result<(Library, bool), Trouble> {
+    call(change.json(), |n| {
+        let (state, start) = (n.get("state")?, n.get("start")?.as_bool()?);
+        let queue = state.get("queue")?;
+        let library = Library {
+            queue: list(queue.get("songs")?, Song::read),
+            at: queue.get("at").and_then(|v| v.as_u64()).map(|v| v as usize),
+            repeat: match queue.get("repeat")?.as_str()? {
+                "all" => Repeat::All,
+                "one" => Repeat::One,
+                _ => Repeat::Off,
+            },
+            albums: list(state.get("albums")?, |a| Some(Album {
+                id: a.get("id")?.as_u64()?,
+                title: text(a, "title"),
+                songs: list(a.get("songs")?, Song::read),
+            })),
+        };
+        Some((library, start))
+    })
+}
+
+pub fn history(query: &str) -> Result<Vec<Play>, Trouble> {
+    call(json!({ "op": "history", "query": query }), |n| {
+        Some(list(n, |p| Some(Play { song: Song::read(p.get("song")?)?, at_ms: p.get("at_ms")?.as_u64()? })))
+    })
+}
+
+/// These three use the network, so they belong on a background thread.
+pub fn search(query: &str) -> Result<Vec<Song>, Trouble> {
+    call(json!({ "op": "search", "query": query }), |n| Some(list(n, Song::read)))
+}
+
+pub fn stream(id: &str) -> Result<String, Trouble> {
+    call(json!({ "op": "stream", "id": id }), |n| Some(text(n, "url")))
+}
+
+pub fn lyrics(song: &Song) -> Result<Lyrics, Trouble> {
+    call(json!({ "op": "lyrics", "song": song.json() }), |n| Some(Lyrics {
+        synced: n.get("synced")?.as_bool()?,
+        lines: list(n.get("lines")?, |l| Some((l.get("ms")?.as_u64()?, text(l, "text")))),
+    }))
+}
