@@ -1,0 +1,27 @@
+namespace pulse
+
+shareable extern service Resolver {
+    fn lookup(host: std.ffi.CStr, mut out: [u8]) -> i64 = "pulse_lookup"
+}
+
+/// `http.DnsLookup`, except on Android, where `dns.c` answers. Blood 0.0.19 reads Android's
+/// `addrinfo` in glibc's field order and finds no address. Drop this and `dns.c` once a release
+/// has the fix.
+layer Lookup: http.HostLookup needs { Resolver, std.sys.Dns } {
+    fn resolve(host: str) -> Vec<str> fails { http.FetchError } {
+        provide { std.mem.Arena } {
+            let name = try { std.ffi.CStr.from_str(host)? } catch {
+                std.Malformed { .. } => fail http.FetchError.NoAddress { host: host.clone() }
+            }
+            let out = std.slice.new<u8>(1024, 0)
+            let n = Resolver.lookup(name, mut out)
+            if n > 0 { return (std.text.from_utf8_slice(out[0..n.to_u64()]) ?? "").split(" ") }
+        }
+        try { std.sys.Dns.resolve(host)? } catch {
+            _ => fail http.FetchError.NoAddress { host: host.clone() }
+        }
+    }
+}
+
+/// `http.Client.Host` with the lookup above.
+bundle Online = { std.sys.Host, Resolver, std.tasks.PoolTasks, Lookup, http.Client.Live }

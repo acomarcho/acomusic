@@ -5,7 +5,7 @@ namespace pulse
 /// takes, so searches, streams and lyrics belong off the UI thread.
 @export("pulse_call")
 pub fn pulse_call(dir: [u8], req: [u8], mut out: [u8]) -> i64 {
-    provide { http.Client.Host } {
+    provide { Online } {
         let reply = call(std.text.from_utf8_slice(dir) ?? "", std.text.from_utf8_slice(req) ?? "")
         put(std.bytes.of_str(reply), mut out)
     }
@@ -14,7 +14,7 @@ pub fn pulse_call(dir: [u8], req: [u8], mut out: [u8]) -> i64 {
 /// Fetches an https URL into `out`, for cover art. Same return values as [[pulse_call]].
 @export("pulse_fetch")
 pub fn pulse_fetch(url: [u8], mut out: [u8]) -> i64 {
-    provide { http.Client.Host } {
+    provide { Online } {
         let r = pulse.yt.send(http.ClientRequest.get(std.text.from_utf8_slice(url) ?? ""), "") ?? return 0
         if r.is_ok() { put(r.body, mut out) } else { 0 }
     }
