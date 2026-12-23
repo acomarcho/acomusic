@@ -9,7 +9,7 @@ The one case that does search, find_a_song_and_keep_it, only runs when named.
 
 Cases share one emulator, so they run one after another. Screenshots go to ~/bloodtube-work/android-shots.
 """
-import base64, json, os, re, subprocess, sys, time
+import base64, json, os, re, shlex, subprocess, sys, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WORK = os.path.expanduser("~/bloodtube-work")
@@ -21,7 +21,7 @@ SSH = ["ssh", "-o", f"ControlPath={WORK}/scratch/ssh-%C", HOST]
 
 def sh(command):
     """Runs a command line on the emulator."""
-    line = f"~/Library/Android/sdk/platform-tools/adb -s emulator-{PORT} exec-out {json.dumps(command)}"
+    line = f"~/Library/Android/sdk/platform-tools/adb -s emulator-{PORT} exec-out {shlex.quote(command)}"
     p = subprocess.run([*SSH, line], stdin=subprocess.DEVNULL, capture_output=True, timeout=20)
     if p.returncode: print(f"    lost the emulator for a moment ({p.returncode}): {p.stderr.decode()[-200:].strip()}")
     return p.stdout
@@ -41,6 +41,16 @@ def colours(box):
     wide = int.from_bytes(raw[:4], "little")
     x0, y0, x1, y1 = box
     return len({raw[(y * wide + x) * 4 + 16:(y * wide + x) * 4 + 19] for y in range(y0, y1, 8) for x in range(x0, x1, 8)})
+
+def both(name):
+    """The same screen light and dark, for the README."""
+    os.makedirs(f"{SHOTS}/final", exist_ok=True)
+    for look, night in ("light", "no"), ("dark", "yes"):
+        sh(f"cmd uimode night {night}")
+        time.sleep(1.2)
+        shot(f"final/{name}-{look}")
+    sh("cmd uimode night no")
+    time.sleep(0.8)
 
 def nodes():
     """What is on screen. Android waits for a still screen first, so this fails while the clock runs."""
@@ -311,33 +321,62 @@ def pauses_for_a_phone_call():
     until("the song going on", lambda: playing("mystline"))
 
 def find_a_song_and_keep_it():
-    """The whole way with a live search. Google blocks an address that asks too often, so not in a loop."""
-    fresh()
+    """A first run of the app: search for real, play, keep the song in a new album, play the album.
+
+    Works on the shipping APK too. Google blocks an address that asks too often, so not in a loop.
+    """
+    sh(f"pm clear {APP}")
+    launch()
     tap("Search songs")
     sh("input text nujabes%sfeather")
     key("ENTER")
     until("results", lambda: find("Add to album"), 20)
-    shot("30-results")
-    rows = [n for n in names() if n not in SMALL]
-    print("    results:", rows[:6])
-    first = next(n for n in rows if n not in ("Search songs", "Add to album", "nujabes feather"))
-    tap(first)
+    rows = names()
+    print("    results:", [n for n in rows if n != "Add to album"][2:6])
+    tap(rows[rows.index("Add to album") - 1])
     until("sound", lambda: playing(), 20)
     title = session()[2]
+    time.sleep(2)
+    both("search")
     key("MEDIA_PAUSE")
     tap("Add to album")
     tap("New album")
     key("BACK")
-    albums = library()["albums"]
-    print("    kept:", [(a["title"], [s["title"] for s in a["songs"]]) for a in albums[2:]], "played:", title)
-    assert len(albums) == 3 and len(albums[2]["songs"]) == 1
     press(SMALL["Library"])
-    tap(albums[2]["title"])
+    tap(until("the new album", lambda: [n for n in names() if n not in SMALL and n != "New album"])[0])
+    until("the album", lambda: find("Play album"))
+    songs = names()
+    print("    the new album:", songs)
+    assert songs.count("Remove") == 1 and title in songs
+    sh(f"am force-stop {APP}")
+    launch()
+    press(SMALL["Library"])
+    tap(songs[1])
     tap("Play album")
-    until("sound", lambda: playing(albums[2]["songs"][0]["title"][:10]), 20)
-    shot("31-new-album")
+    until("sound", lambda: playing(title), 20)
 
-ASKED = [find_a_song_and_keep_it]
+def pictures():
+    """README pictures with a song really playing. No search."""
+    fresh()
+    press(SMALL["Library"])
+    tap("Modal Soul")
+    tap("Play album")
+    until("sound", lambda: playing("Feather"), 20)
+    time.sleep(1.5)
+    both("album")
+    key("BACK")
+    time.sleep(0.7)
+    both("library")
+    press(SMALL["Now playing"])
+    time.sleep(1)
+    seek(0.3)
+    time.sleep(1.5)
+    both("now-playing")
+    press(BIG["Lyrics"])
+    time.sleep(4)
+    both("lyrics")
+
+ASKED = [find_a_song_and_keep_it, pictures]
 CASES = [play_from_library, next_song_by_itself, repeat_one_twice, repeat_all_goes_round, stops_after_the_last_song,
          paused_stays_paused, next_song_with_the_screen_off, plays_on_after_home, lock_screen_buttons, lyrics,
          back_closes_one_thing_at_a_time, turning_the_phone, comes_back_after_being_killed,
@@ -350,6 +389,7 @@ if __name__ == "__main__":
     # One connection for everything, so each command doesn't have to log in again.
     line = subprocess.Popen([*SSH[:-1], "-NM", "-o", "ServerAliveInterval=5", HOST],
                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    until("the connection", lambda: subprocess.run([*SSH[:-1], "-O", "check", HOST], capture_output=True).returncode == 0)
     learn()
     for case in CASES + ASKED:
         if case.__name__ not in (wanted or [c.__name__ for c in CASES]): continue

@@ -50,6 +50,11 @@ Done means, on both targets:
 - Songs now enter the history after 5 seconds of listening, so skipping through a list doesn't fill it. This also took the biggest file write out of the tap that starts a song.
 - Repeat one and "back to the start" now jump inside the loaded song. Before, each round asked YouTube for a new link and left a gap.
 - A song whose link dies gets a fresh link once and carries on where it was. Links last about 6 hours and only work from the network that asked.
+- Android plays on with the screen off. Rune pauses every player when the app leaves the screen, drops its own message about it, and then ignores a plain "play". So `Sound.kt` nudges the app after each stop, and we send pause, then play.
+- Rune's player goes quiet when a call takes the sound but keeps saying it plays. `Sound.kt` now asks Android for the sound itself: it pauses for calls and other players, and carries on after a call.
+- Leaving out Rune's full shader set saved 0.4 MB, passed every playback test and drew no covers. The Android test now counts colours in the cover.
+- The APK went from 10.3 to 9.0 MB: no unwind tables, identical functions folded, no layer effects. On the emulator a tap takes 0.4 to 0.5 s to sound, and the app uses 86 MB while playing.
+- `scripts/test_android.py` taps the real app in the emulator: 16 cases, plus a full first run with one live search when asked.
 
 ## Where Blood helped
 - `check` plus 22 tests runs in about 3 s, and `needs`/`fails` in a signature show exactly which functions touch the network or disk.
