@@ -92,6 +92,12 @@ def find_in_history():
     r = run("history", "history", ("type", "florin"))
     assert "Florin" in r.words and "Cassette" not in r.words
 
+def typing_never_reaches_the_player():
+    r = run("history", "history", ("type", "sea of"), ("type", " cloud"))
+    assert "sea of cloud" in r.words and "Florin" not in r.words
+    r = run("history", "history", ("type", "florin"), "history-clear")
+    assert "Cassette" in r.words and "history-clear" not in r.words
+
 def phone_opens_and_closes_the_player():
     r = run("playing", "bar", size="390x844")
     assert "now-play" in r.words
@@ -102,7 +108,7 @@ def phone_opens_and_closes_the_player():
 
 
 CASES = [play_from_search, play_an_album_and_skip, next_stops_at_the_end, repeat_goes_round, add_to_an_album_and_take_out,
-         add_to_the_queue, make_name_and_delete_an_album, find_in_history, phone_opens_and_closes_the_player]
+         add_to_the_queue, make_name_and_delete_an_album, find_in_history, typing_never_reaches_the_player, phone_opens_and_closes_the_player]
 
 def check(case):
     try:
