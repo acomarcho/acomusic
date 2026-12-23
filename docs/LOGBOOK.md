@@ -37,14 +37,14 @@ Done means, on both targets:
 - Core first (queue, albums, history): type-checked on the first try, 345 KB as a shared library.
 - YouTube in pure Blood, including TLS: search ~0.4 s, audio link ~0.2 s, lyrics ~0.2 s, four songs in parallel in 1.2 s. The library grows to 2.3 MB on Linux x86-64 with HTTP and TLS in it.
 - Screens first rendered headlessly on Linux with `--snap`, which made layout work fast: change, build in 9 s, look at ten screens at two sizes.
-- **We got this address blocked from YouTube Music search.** Stress tests sent several hundred searches in under an hour, and Google started answering 403 "automated queries". Playback, visitor ids and lyrics kept working. We stopped searching, did not try to get around it, and moved screenshots and tests to a saved reply (`app/fixtures/songs.json`). Lesson: recorded replies first, live checks one at a time.
+- **We got this address blocked from YouTube Music search.** Stress tests sent several hundred searches in under an hour, and Google started answering 403 "automated queries". Playback, visitor ids and lyrics kept working. We stopped searching, did not try to get around it, and moved screenshots and tests to a saved reply (`app/fixtures/songs.json`). Search answered again about 40 minutes after we stopped. Lesson: recorded replies first, live checks one at a time.
 - Covers downloaded but never showed on the search screen. Waking the window isn't enough: Rune only rebuilds a screen when state says it changed. Fixed by reporting a change when a cover arrives.
 - Lists build only the rows in view, so a long history draws like a short one. With 5,000 plays saved (the cap), reading them takes 5 ms, a filtered search 2 to 4 ms and starting a song 6 ms on this PC.
 - `scripts/test_ui.py` taps the real buttons headlessly and checks the files Blood saved: 10 cases, a few seconds.
 - Blood size: 2.30 MB with the full HTTP client, 1.97 MB with the single-request one, 1.47 MB after `--opt z --lto full`.
 - Rune size: about 13 of the 16 MB of code on Linux is Rune's own runtime. Turning features off helps a little, but the famous 400 KB hello world uses a different, much smaller core without scrolling lists or text fields.
 - YouTube adds " - Topic" to artist names on about 1 in 10 replies, at random. We strip it.
-- One song took 17.9 s once. 360 later requests never did it again. Requests now give up after 20 s instead of 60.
+- One song took 17.9 s once. 360 later requests never did it again. Later a plain search failed because the connection itself hung for 10 s, which would explain it. A connection that isn't up in 3 s is now tried once more, and a request gives up after 20 s instead of 60.
 
 - A fresh reviewer found what we had missed: a damaged save file broke every button for good, a full disk looked like an empty library, and a double tap on the bin deleted an album. All fixed with a test that failed first.
 - Songs now enter the history after 5 seconds of listening, so skipping through a list doesn't fill it. This also took the biggest file write out of the tap that starts a song.

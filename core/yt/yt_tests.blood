@@ -177,3 +177,30 @@ test "clock text" {
     assert seconds("3:59") == .Some(239) && seconds("1:02:03") == .Some(3723)
     assert seconds("Album: Part 2") == .None && seconds("2024") == .None
 }
+
+/// The first connection hangs, the next ones work.
+layer FirstHangs: http.Client needs { http.Client, http.ClientStubCtrl } {
+    fn open(req: http.ClientRequest) -> http.OpenedResponse fails { http.ClientError } {
+        if asked("/hung") == 0 {
+            http.Client.open(http.ClientRequest.get("https://a.test/hung"))?.close()?
+            fail http.ClientError.Request { method: req.method, url: req.url.clone(), kind: http.RequestError.Timeout { phase: .Connect } }
+        }
+        http.Client.open(req)?
+    }
+    fn read_body(mut handle: http.BodyHandle, max_bytes: u64) -> http.ClientBodyChunk fails { http.ClientError } {
+        http.Client.read_body(mut handle, max_bytes)?
+    }
+    fn close_body(move handle: http.BodyHandle) fails { http.ClientError } { http.Client.close_body(move handle)? }
+    fn execute_all(reqs: [http.ClientRequest], max_in_flight: u64) -> Vec<Result<http.ClientResponse, http.ClientError>> {
+        http.Client.execute_all(reqs, max_in_flight)
+    }
+}
+
+test "a connection that hangs is tried once more" {
+    provide { http.Client.Stub(.empty()), FirstHangs } {
+        all_well()
+        http.ClientStubCtrl.on_get("/hung", 200, "")
+        assert search("feather")?.len() == 3
+        assert asked("/search") == 1
+    }
+}
