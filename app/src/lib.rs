@@ -72,7 +72,8 @@ pub struct App {
     /// Songs in a row that YouTube refused, so a queue of them can't loop forever.
     pub refused: usize,
     covers: ImageCache,
-    held: RefCell<HashMap<(String, u32), Image>>,
+    /// Covers by link and size, with when each was asked for.
+    held: RefCell<HashMap<(String, u32), (Image, Instant)>>,
     search_id: u64,
     tick: (u64, Option<usize>),
     /// The history search last run, so typing filters as you go.
@@ -250,12 +251,18 @@ impl App {
         let key = (song.art.clone(), px);
         let mut held = self.held.borrow_mut();
         if held.len() > COVERS_HELD { held.clear() }
-        let image = held.entry(key).or_insert_with(|| {
+        // A cover that didn't download gets another chance, but not on every frame.
+        if let Some((image, asked)) = held.get(&key) && image.error().is_some() && asked.elapsed() > RETRY {
+            self.covers.evict(image.id());
+            held.remove(&key);
+        }
+        let (image, _) = held.entry(key).or_insert_with(|| {
             let url = song.art.replace("=w544-h544", &format!("=w{px}-h{px}"));
             let id = rune::image::cache_key(&url);
-            self.covers.fetch_keyed_scaled(id, size, scale, move |max| {
+            let image = self.covers.fetch_keyed_scaled(id, size, scale, move |max| {
                 core::fetch(&url, max.min(4 << 20)).map(Into::into).map_err(rune::ImageError)
-            })
+            });
+            (image, Instant::now())
         });
         image.size().is_some().then(|| image.pixels().clone())
     }
@@ -264,6 +271,7 @@ impl App {
 const NOTICE: Duration = Duration::from_secs(4);
 /// Enough for every cover in sight. Ones scrolled past are fetched again when needed.
 const COVERS_HELD: usize = 200;
+const RETRY: Duration = Duration::from_secs(5);
 
 /// Runs before each frame. Moves on when a song ends and redraws once a second while playing.
 fn poll(s: &mut App, _: f64, tx: &mut Tx) -> bool {
