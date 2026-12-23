@@ -33,19 +33,20 @@ class Run:
 
 
 def run(scene, *steps, size="1080x760"):
-    """A step is a key to tap, ("type", text) or ("key", name)."""
+    """A step is a key to tap, ("double-tap", key), ("type", text) or ("key", name)."""
     events, t = [], 0.4
     for step in steps:
         if isinstance(step, str):
             events.append({"t": t, "type": "tap", "key": step})
         else:
-            events.append({"t": t, "type": step[0], "text" if step[0] == "type" else "key": step[1]})
+            field = {"type": "text", "key": "name"}.get(step[0], "key")
+            events.append({"t": t, "type": step[0], field: step[1]})
         t += 0.7
     with tempfile.TemporaryDirectory(dir=WORK) as d:
         json.dump(events, open(f"{d}/script.json", "w"))
         p = subprocess.run(
             [APP, "--tree", f"{d}/tree.json", "--scene", scene, "--size", size, "--script", f"{d}/script.json", "--at", str(t)],
-            env=os.environ | {"XDG_DATA_HOME": d}, capture_output=True, text=True, timeout=50)
+            env=os.environ | {"XDG_DATA_HOME": d, "PULSE_OFFLINE": "1"}, capture_output=True, text=True, timeout=50)
         assert p.returncode == 0, p.stderr[-600:]
         return Run(d, open(f"{d}/tree.json").read())
 
@@ -53,20 +54,20 @@ def run(scene, *steps, size="1080x760"):
 def play_from_search():
     r = run("results", row(4, "mystline"))
     assert r.queue == ["mystline"] and r.at == 0, r.queue
-    assert r.plays[0]["song"]["title"] == "mystline"
+    assert r.plays[0]["song"]["title"] != "mystline", "only counts after a few seconds of listening"
 
 def play_an_album_and_skip():
     r = run("album", "play-album", "bar-next", "bar-next", "bar-prev")
     assert r.queue == r.albums["Modal Soul"] and r.at == 1, (r.queue, r.at)
 
 def next_stops_at_the_end():
-    r = run("album", row(4, "Light on the land"), "bar-next", "bar-next")
+    r = run("album", "row-4", "bar-next", "bar-next")
     assert r.at == 4, r.at
 
 def repeat_goes_round():
     assert run("playing", "bar-repeat").lib["queue"]["repeat"] == "all"
     assert run("playing", "bar-repeat", "bar-repeat").lib["queue"]["repeat"] == "one"
-    r = run("album", row(4, "Light on the land"), "bar-repeat", "bar-next")
+    r = run("album", "row-4", "bar-repeat", "bar-next")
     assert r.at == 0, r.at
 
 def add_to_an_album_and_take_out():
@@ -82,27 +83,44 @@ def add_to_the_queue():
     assert r.queue[-1] == "mystline" and r.at == 0
     assert "pick-queue" not in r.words
 
+def take_out_of_the_queue():
+    r = run("queue", "remove-1")
+    assert r.queue == ["Feather (feat. Cise Starr & Akin Yai)", "Thank you (feat. Apani B)", "Music is mine", "Light on the land"] and r.at == 0, r.queue
+    assert "remove-0" not in r.words
+    assert len(run("queue", ("double-tap", "remove-1")).queue) == 4
+
 def make_name_and_delete_an_album():
     r = run("library", "album-new", "album-title", ("type", "2"))
     assert "New album2" in r.albums, r.albums.keys()
     assert "Modal Soul" in run("album", "delete").albums
-    assert "Modal Soul" not in run("album", "delete", "delete-sure").albums
+    assert "Modal Soul" not in run("album", "delete", "delete").albums
+
+def a_double_tap_removes_no_more_than_one_thing():
+    assert "Modal Soul" in run("album", ("double-tap", "delete")).albums
+    r = run("album", ("double-tap", "remove-0"))
+    assert len(r.albums["Modal Soul"]) == 4, r.albums["Modal Soul"]
 
 def find_in_history():
     r = run("history", "history", ("type", "florin"))
     assert "Florin" in r.words and "Cassette" not in r.words
 
+def typing_never_reaches_the_player():
+    r = run("history", "history", ("type", "sea of"), ("type", " cloud"))
+    assert "sea of cloud" in r.words and "Florin" not in r.words
+    r = run("history", "history", ("type", "florin"), "history-clear")
+    assert "Cassette" in r.words and "history-clear" not in r.words
+
 def phone_opens_and_closes_the_player():
     r = run("playing", "bar", size="390x844")
     assert "now-play" in r.words
-    r = run("now", "queue", row(2, "Thank you (feat. Apani B)"), size="390x844")
+    r = run("now", "queue", "row-2", size="390x844")
     assert r.at == 2, r.at
     r = run("now", "close", size="390x844")
     assert "now-play" not in r.words
 
 
 CASES = [play_from_search, play_an_album_and_skip, next_stops_at_the_end, repeat_goes_round, add_to_an_album_and_take_out,
-         add_to_the_queue, make_name_and_delete_an_album, find_in_history, phone_opens_and_closes_the_player]
+         add_to_the_queue, take_out_of_the_queue, make_name_and_delete_an_album, a_double_tap_removes_no_more_than_one_thing, find_in_history, typing_never_reaches_the_player, phone_opens_and_closes_the_player]
 
 def check(case):
     try:

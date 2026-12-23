@@ -1,6 +1,7 @@
 namespace pulse
 
-/// What is playing and what comes next. `at` is `.None` once playback has run out.
+/// What is playing and what comes next. `at` is `.None` until something has been played,
+/// and stays on the last song when playback runs out.
 @derive(std.Json, Eq, Show)
 pub struct Queue {
     pub songs: Vec<Song> = []
@@ -66,4 +67,12 @@ pub fn Queue.add(mut q: Queue, move song: Song) -> bool {
     if q.at.is_some() { return false }
     q.at = .Some(q.songs.len() - 1)
     true
+}
+
+/// Takes a waiting or finished song out. The one playing stays.
+pub fn Queue.drop(mut q: Queue, at: u64) {
+    let .Some(now) = q.at else { return }
+    if at >= q.songs.len() || at == now { return }
+    q.songs.remove(at) ?? return
+    if at < now { q.at = .Some(now - 1) }
 }

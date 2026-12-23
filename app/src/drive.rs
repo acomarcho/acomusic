@@ -1,0 +1,170 @@
+//! Runs a list of commands against the real app and logs what it does, for tests on a machine
+//! nobody may touch. Only in builds with `--features drive`, which also keep the player silent.
+//!
+//! `Pulse --drive SCRIPT --log FILE`, one command a line. See scripts/mac/*.txt.
+
+use crate::{App, Load, Page, Side, core::{self, Change, Repeat}, view};
+use rune::{AppHandle, Tx};
+use std::{fs::File, io::Write, sync::{Arc, Mutex, atomic::{AtomicBool, Ordering::Relaxed}}, thread::sleep, time::{Duration, Instant}};
+
+/// After the command `unranged`, asks for the song without its exact length, to compare.
+static UNRANGED: AtomicBool = AtomicBool::new(false);
+
+/// Stops the log's own looks at the app, which would count as its CPU use.
+static QUIET: AtomicBool = AtomicBool::new(false);
+
+pub fn link(url: String) -> String {
+    match url.split_once("&range=") {
+        Some((start, _)) if UNRANGED.load(Relaxed) => start.to_owned(),
+        _ => url,
+    }
+}
+
+/// What the script's thread needs to know about the app.
+#[derive(Default, Clone)]
+struct Seen { at: Option<usize>, playing: bool, loading: bool, pos: f64, lyrics: bool }
+
+fn arg(name: &str) -> Option<String> {
+    let args = rune::extra_args();
+    args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned()
+}
+
+pub fn attach(app: rune::App<App>, handle: AppHandle<App>) -> rune::App<App> {
+    let Some(script) = arg("--drive") else { return app };
+    let script = std::fs::read_to_string(script).expect("read the script");
+    let log = Arc::new(Mutex::new(File::create(arg("--log").expect("--log")).expect("create the log")));
+    let mut started = false;
+    app.on_ready(move |window| {
+        if std::mem::replace(&mut started, true) { return }
+        let (script, log, handle, window) = (script.clone(), log.clone(), handle.clone(), window.window_number());
+        let began = Instant::now();
+        let note = move |what: &str| {
+            writeln!(log.lock().unwrap(), "{:>6.2} {what}", began.elapsed().as_secs_f64()).ok();
+        };
+        let seen = Arc::new(Mutex::new(Seen::default()));
+        watch(handle.clone(), seen.clone(), note.clone());
+        std::thread::spawn(move || {
+            for line in script.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
+                note(&format!("> {line}"));
+                let (cmd, rest) = line.split_once(' ').unwrap_or((line, ""));
+                match cmd {
+                    "wait" => sleep(Duration::from_secs_f64(rest.parse().expect("seconds"))),
+                    "until" => if !until(&seen, rest) {
+                        note("TIMED OUT, quitting");
+                        return handle.update(|_, tx| tx.quit());
+                    },
+                    "usage" => note(&usage(rest.parse().expect("seconds"))),
+                    // What a Dock click does.
+                    "reopen" => {
+                        let exe = std::env::current_exe().unwrap();
+                        std::process::Command::new("open").arg("-g").arg(exe.ancestors().nth(3).unwrap()).status().ok();
+                    }
+                    _ => {
+                        let (cmd, rest, note) = (cmd.to_owned(), rest.to_owned(), note.clone());
+                        let app = handle.clone();
+                        handle.update(move |s, tx| act(s, tx, &app, window, &cmd, &rest, &note));
+                    }
+                }
+            }
+        });
+    })
+}
+
+/// Logs the player every half second, from the UI thread but not from `poll`, so the log also shows
+/// what still runs when the window is hidden.
+fn watch(handle: AppHandle<App>, seen: Arc<Mutex<Seen>>, note: impl Fn(&str) + Clone + Send + 'static) {
+    std::thread::spawn(move || for i in 0u64.. {
+        sleep(Duration::from_millis(100));
+        if QUIET.load(Relaxed) { sleep(Duration::from_secs(2)); continue }
+        let (seen, note) = (seen.clone(), note.clone());
+        // `update_if` with false: looking must not cause a redraw or a poll by itself.
+        handle.update_if(move |s, _| {
+            let p = &s.playback;
+            let now = Seen {
+                at: s.library.at, playing: p.is_playing() && !p.is_loading(), loading: p.is_loading(),
+                pos: p.time(), lyrics: matches!(s.lyrics, Load::Ready(_)),
+            };
+            if i % 5 == 0 {
+                let state = if p.has_failed() { "failed" } else if now.loading { "loading" } else if now.playing { "playing" } else { "still" };
+                let line = match (&s.lyrics, s.line()) {
+                    (Load::Ready(l), Some(n)) => format!("  line {n} due {:.1}s", l.lines[n].0 as f64 / 1000.0),
+                    _ => String::new(),
+                };
+                let id = s.song().map_or("-", |x| x.id.as_str());
+                note(&format!("song {:?} {id} {state} {:.2}/{:.2}{line}", now.at, now.pos, p.duration()));
+            }
+            *seen.lock().unwrap() = now;
+            false
+        });
+    });
+}
+
+/// `playing N`: song N plays and its position moves. `still`: nothing plays. `lyrics`: they arrived.
+fn until(seen: &Mutex<Seen>, what: &str) -> bool {
+    let limit = Instant::now() + Duration::from_secs(25);
+    while Instant::now() < limit {
+        let s = seen.lock().unwrap().clone();
+        let done = match what.split_once(' ') {
+            Some(("playing", n)) => s.playing && s.pos > 0.2 && s.at == n.parse().ok(),
+            _ if what == "still" => !s.playing && !s.loading,
+            _ => s.lyrics,
+        };
+        if done { return true }
+        sleep(Duration::from_millis(50));
+    }
+    false
+}
+
+fn usage(secs: u64) -> String {
+    QUIET.store(true, Relaxed);
+    let (cpu, wakes, _) = crate::shot::usage();
+    sleep(Duration::from_secs(secs));
+    let (cpu2, wakes2, memory) = crate::shot::usage();
+    QUIET.store(false, Relaxed);
+    let secs = secs as f64;
+    format!("usage {:.2}% CPU, {:.0} wakeups/s, {:.1} MB", (cpu2 - cpu) / secs * 100.0, (wakes2 - wakes) as f64 / secs, memory as f64 / 1e6)
+}
+
+fn act(s: &mut App, tx: &mut Tx, app: &AppHandle<App>, window: Option<u32>, cmd: &str, rest: &str, note: &dyn Fn(&str)) {
+    let n = || rest.parse::<usize>().expect("a number");
+    match cmd {
+        // The same calls the buttons make.
+        "album" => view::play_album(s, s.library.albums[0].id, n()),
+        "toggle" => s.toggle(),
+        "next" => s.change(Change::Next),
+        "prev" => s.previous(),
+        "seek" => s.playback.seek(rest.parse().expect("seconds")),
+        "seek-end" => s.playback.seek(s.playback.duration() - rest.parse::<f64>().expect("seconds")),
+        "repeat" => s.change(Change::Repeat(match rest { "one" => Repeat::One, "all" => Repeat::All, _ => Repeat::Off })),
+        "page" => {
+            let page = match rest {
+                "library" => Page::Library,
+                "album" => Page::Album(s.library.albums[0].id),
+                "history" => Page::History,
+                _ => Page::Search,
+            };
+            s.go(page);
+        }
+        "results" => {
+            s.query = rune::TextEdit::new("nujabes feather");
+            s.results = Load::Ready(core::read_songs(&std::fs::read_to_string(rest).expect("read songs")));
+        }
+        "open" => s.open = true,
+        "side" => {
+            let side = match rest { "lyrics" => Side::Lyrics, "queue" => Side::Queue, _ => Side::Cover };
+            if s.side != side { s.show(side) }
+        }
+        "unranged" => UNRANGED.store(true, Relaxed),
+        "hide" => app.hide(),
+        "close" => tx.close_window(),
+        "peek" => if let Some(w) = window { crate::shot::peek(w) },
+        "shot" => {
+            let shot = window.ok_or("no window".to_owned()).and_then(|w| crate::shot::window(w, rest));
+            note(&format!("shot {shot:?}"));
+        }
+        "key" => crate::shot::media_key(match rest { "play" => 0, "pause" => 1, "toggle" => 2, "next" => 4, _ => 5 }),
+        "cmd-q" => crate::shot::cmd_q(),
+        "quit" => tx.quit(),
+        _ => note("UNKNOWN COMMAND"),
+    }
+}

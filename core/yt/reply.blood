@@ -9,17 +9,31 @@ fn post(url: str, fields: str, client: str, ask: str) -> std.json.Value needs { 
     parse(r)?
 }
 
+/// Someone is waiting, so give up long before the default minute. A good connection takes well under a second.
+const WAIT: http.ClientTimeout = http.ClientTimeout { connect_ms: 3000, headers_ms: 12_000, total_ms: 20_000 }
+
 /// Sends as a browser and follows redirects, which audio links sometimes need. `range` can be "".
 fn send(move req: http.ClientRequest, range: str) -> http.ClientResponse needs { http.Client } fails { Error } {
     try {
-        // Someone is waiting, so give up long before the default minute.
-        let r = req.with_timeout(http.ClientTimeout { headers_ms: 12_000, total_ms: 20_000 }).with_header("user-agent", AGENT)?
+        let r = req.with_timeout(WAIT).with_header("user-agent", AGENT)?
         if !range.is_empty() { r = r.with_header("range", range)? }
-        http.execute_with_redirects(r, http.RedirectConfig {})?
+        let first = try http.execute_with_redirects(r.clone(), http.RedirectConfig {})
+        match move first {
+            .Ok(reply) => reply
+            // Now and then a connection just hangs. Nothing was sent yet, and a second try gets through.
+            .Err(e) => if hung(e) { http.execute_with_redirects(r, http.RedirectConfig {})? } else { fail e }
+        }
     } catch {
         http.ClientError.Request { kind, .. } => fail .Network { why: "$kind" }
         http.ClientError.Response { kind, .. } => fail .Network { why: "$kind" }
         _ => fail .Network { why: "bad header" }
+    }
+}
+
+fn hung(e: http.ClientError) -> bool {
+    match e {
+        .Request { kind, .. } => kind == .Timeout { phase: .Connect }
+        _ => false
     }
 }
 

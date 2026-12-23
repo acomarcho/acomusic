@@ -11,6 +11,8 @@ crate-type = ["rlib", "cdylib"]
 # Rune with its headless screenshot and test tools. Shipped builds use `--no-default-features`.
 default = ["dev"]
 dev = ["rune/default"]
+# Scripted test runs, silent: see src/drive.rs. Never ship it.
+drive = []
 
 [dependencies]
 # Only what the app draws and plays with. Everything else in Rune's defaults stays out of the binary.
@@ -20,6 +22,7 @@ rune = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b3409cd24
 rune-json = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a" }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+rune-objc = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a", features = ["foundation"] }
 rune = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a", default-features = false, features = [
     "embedded-sans", "macos-media", "direct-metal", "desktop-shell", "app-drag", "macos-standard-menus",
 ] }

@@ -1,0 +1,11 @@
+# Repeat one starts the same song again. Repeat all goes from the last song to the first.
+repeat one
+album 2
+until playing 2
+seek-end 3
+wait 7
+repeat all
+seek-end 3
+until playing 0
+wait 1
+quit

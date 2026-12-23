@@ -91,6 +91,7 @@ dependencies = [
  "rune",
  "rune-core",
  "rune-json",
+ "rune-objc",
 ]
 
 [[package]]
