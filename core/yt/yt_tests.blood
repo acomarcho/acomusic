@@ -74,6 +74,10 @@ test "stream picks the AAC file and keeps a visitor id that works" {
         let visitor = ""
         let s = stream("9RfVp-GhKfs", mut visitor)?
         assert s.url.contains("itag=140") && s.bytes == 3864998 && s.secs == 238
+        assert s.url.ends_with("&range=0-3864997")
+        let sent = http.ClientStubCtrl.requests()
+        let check = sent[sent.len() - 1].clone()
+        assert check.url == s.url && check.headers.get("range") == .Some("bytes=3864997-3864997")
         assert visitor == "test-visitor"
         let _ = stream("9RfVp-GhKfs", mut visitor)?
         assert asked("/visitor_id") == 1

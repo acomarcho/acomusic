@@ -110,7 +110,11 @@ fn audio(reply: std.json.Value) -> Option<Stream> {
     for i in 0..formats.len() {
         let f = formats.at_view(i)?
         if number(f, "itag") == .Some(140) {
-            return .Some(Stream { url: text(f, "url")?, bytes: number(f, "contentLength")?, secs: number(f, "approxDurationMs")? / 1000 })
+            let url = text(f, "url")?
+            let bytes = number(f, "contentLength")?
+            // Players read to the end without saying how far that is. YouTube then slows down to about
+            // 30 KB/s, or refuses on Android, unless the link itself says it. Seeking still works.
+            return .Some(Stream { url: "$url&range=0-${bytes - 1}", bytes, secs: number(f, "approxDurationMs")? / 1000 })
         }
     }
     .None
