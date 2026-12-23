@@ -22,6 +22,8 @@ Done means, on both targets:
 ## Decisions
 1. **Rune is a Rust framework; Blood is its own language.** Blood also ships its own `ui` package, but the ask was Rune. So: Blood owns everything that is not pixels or sound output (YouTube calls, library, history, lyrics, queue) and is built as a C library. A thin Rust layer draws with Rune and plays audio with Rune's native media player.
 2. **YouTube backend is written in Blood, not wrapped yt-dlp.** Evidence (2026-12-23): 8 of 8 songs gave full audio with two plain JSON calls, no JavaScript and no token. See "YouTube facts".
+3. **The core keeps nothing in memory.** Each call reads and writes small files, so killing the app loses nothing and the queue comes back after a restart. A call takes 0.1 to 0.2 ms.
+4. **One big reply buffer, never a retry.** Retrying a too-small reply would apply the change twice (two albums made).
 
 ## YouTube facts (measured 2026-12-23 from acobox)
 - Search: `POST music.youtube.com/youtubei/v1/search`, client `WEB_REMIX`.
@@ -31,9 +33,36 @@ Done means, on both targets:
 - Clients `ANDROID_VR` and `IOS` look fine but return 403 past the first ~1 MB. `ANDROID` gives no URLs. A test that only fetches the first bytes would miss this.
 - Links carry the caller's `ip=`, so they must be used from the device that asked.
 
-3. **The core keeps nothing in memory.** Each call reads and writes small files, so killing the app loses nothing and the queue comes back after a restart. A call takes 0.1 to 0.2 ms.
-4. **One big reply buffer, never a retry.** Retrying a too-small reply would apply the change twice (two albums made).
-
 ## Log
 - Core first (queue, albums, history): type-checked on the first try, 345 KB as a shared library.
 - YouTube in pure Blood, including TLS: search ~0.4 s, audio link ~0.2 s, lyrics ~0.2 s, four songs in parallel in 1.2 s. The library grows to 2.3 MB on Linux x86-64 with HTTP and TLS in it.
+- Screens first rendered headlessly on Linux with `--snap`, which made layout work fast: change, build in 9 s, look at ten screens at two sizes.
+- **We got this address blocked from YouTube Music search.** Stress tests sent several hundred searches in under an hour, and Google started answering 403 "automated queries". Playback, visitor ids and lyrics kept working. We stopped searching, did not try to get around it, and moved screenshots and tests to a saved reply (`app/fixtures/songs.json`). Lesson: recorded replies first, live checks one at a time.
+- Covers downloaded but never showed on the search screen. Waking the window isn't enough: Rune only rebuilds a screen when state says it changed. Fixed by reporting a change when a cover arrives.
+- Lists build only the rows in view, so a long history draws like a short one. With 5,000 plays saved (the cap), reading them takes 5 ms, a filtered search 2 to 4 ms and starting a song 6 ms on this PC.
+- `scripts/test_ui.py` taps the real buttons headlessly and checks the files Blood saved: 10 cases, a few seconds.
+- Blood size: 2.30 MB with the full HTTP client, 1.97 MB with the single-request one, 1.47 MB after `--opt z --lto full`.
+- Rune size: about 13 of the 16 MB of code on Linux is Rune's own runtime. Turning features off helps a little, but the famous 400 KB hello world uses a different, much smaller core without scrolling lists or text fields.
+- YouTube adds " - Topic" to artist names on about 1 in 10 replies, at random. We strip it.
+- One song took 17.9 s once. 360 later requests never did it again. Requests now give up after 20 s instead of 60.
+
+## Where Blood helped
+- `check` plus 22 tests runs in about 3 s, and `needs`/`fails` in a signature show exactly which functions touch the network or disk.
+- Faking the network takes 15 lines, so "first visitor id is bad, second works" is a plain test.
+- Most errors name the fix. One library file works from Rust through a two-function C interface, on Linux, macOS and Android.
+
+## Where Blood fought us
+- Returning something found inside a borrowed JSON document is refused; the owned `Value` type works.
+- `let x = list.get_view(i) ?? return` followed by using `x` fails with an internal "UseUninit" error. Looks like a compiler bug.
+- No Android static library and no x86-64 Android, so Android ships two `.so` files and needs an arm64 emulator.
+- DNS on Android is broken in 0.0.19: it reads the system's address record in the wrong field order. Worked around with 20 lines of C.
+- No decompression in the HTTP client. Asking YouTube for only the fields we use took a lyrics reply from 634 KB to 5 KB.
+- TLS is Blood's own, 1.3 only and not audited. IPv4 only.
+
+## Where Rune helped
+- Media playback, media keys, back gestures, virtual lists, fades and headless screenshots are built in.
+- Same screens on Linux, macOS and Android from one file.
+
+## Where Rune fought us
+- There is no text-changed event, so live filters compare the text before each frame.
+- A row inside a virtual list silently loses its own key to the list's key.

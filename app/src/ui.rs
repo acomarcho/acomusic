@@ -92,15 +92,22 @@ pub fn empty(t: Theme, i: &'static Icon) -> El {
     el().w_full().grow(1.0).center().child(icon(i, XL).color(t.faint))
 }
 
+/// A one-line text box with a button to empty it.
 pub fn field(
     t: Theme, key: &str, label: &str, i: &'static Icon, edit: &rune::TextEdit,
     get: fn(&mut App) -> &mut rune::TextEdit, submit: fn(&mut App, &mut Tx),
 ) -> El {
-    row().w_full().h(HIT).px(M).gap(M).center_y().radius(RADIUS).fill(t.raised)
+    let row = row().w_full().h(HIT).pl(M).gap(M).center_y().radius(RADIUS).fill(t.raised)
         .child(icon(i, ICON).color(t.dim))
         .child(
             rune::text_input(edit, BODY).key(key.to_owned()).label(label.to_owned()).single_line()
                 .color(t.text).grow(1.0).min_w(0.0)
                 .on_edit(get).on_submit(submit),
-        )
+        );
+    if edit.text.is_empty() { return row.pr(M) }
+    let name = key.to_owned();
+    row.child(button(t, &format!("{key}-clear"), "Clear", &icons::CLOSE, false).on_press(move |s: &mut App, tx: &mut Tx| {
+        *get(s) = rune::TextEdit::new("");
+        tx.focus(name.clone(), false);
+    }))
 }
