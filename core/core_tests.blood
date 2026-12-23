@@ -1,0 +1,83 @@
+namespace pulse
+
+fn song(id: str) -> Song {
+    Song { id: id.clone(), title: "Title $id", artist: "Nujabes", secs: 100 }
+}
+
+fn queue(n: u64, at: u64, repeat: Repeat) -> Queue {
+    Queue { songs: [song("s$i") for i in 0..n], at: .Some(at), repeat }
+}
+
+test "no repeat stops after the last song" {
+    let q = queue(2, 0, .Off)
+    assert q.ended() && q.at == .Some(1)
+    assert !q.ended() && q.at == .Some(1)
+}
+
+test "repeat all wraps both ways" {
+    let q = queue(3, 2, .All)
+    assert q.ended() && q.at == .Some(0)
+    assert q.prev(0) && q.at == .Some(2)
+}
+
+test "repeat one replays the song but the next button still moves on" {
+    let q = queue(2, 0, .One)
+    assert q.ended() && q.at == .Some(0)
+    assert q.next() && q.at == .Some(1)
+    assert !q.next()
+}
+
+test "previous restarts a song that is well underway" {
+    let q = queue(2, 1, .Off)
+    assert q.prev(5000) && q.at == .Some(1)
+    assert q.prev(500) && q.at == .Some(0)
+    assert q.prev(500) && q.at == .Some(0)
+}
+
+test "the queue always points at a real song" (seed: u64) {
+    let t = std.tape.fresh(seed)
+    let q = queue(1 + t.pick(4), 0, .Off)
+    for _ in 0..50 {
+        match t.pick(5) {
+            0 => { let _ = q.next() }
+            1 => { let _ = q.prev(t.pick(6000)) }
+            2 => { let _ = q.ended() }
+            3 => { let _ = q.jump(t.pick(8)) }
+            _ => q.repeat = [Repeat.Off, Repeat.All, Repeat.One][t.pick(3)]
+        }
+        assert q.current().is_some()
+    }
+}
+
+const NUJABES: str = r#"{"id":"a","title":"Feather","artist":"Nujabes","album":"Modal Soul","secs":175,"art":""}"#
+const QUEEN: str = r#"{"id":"b","title":"Bohemian Rhapsody","artist":"Queen"}"#
+
+test "albums, playback and history survive between calls" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        std.sys.Fs.make_dir_all("d")?
+        assert call("d", r#"{"op":"create_album","title":"Rain"}"#).contains("\"title\":\"Rain\"")
+        let _ = call("d", "{\"op\":\"add_song\",\"album\":1,\"song\":$NUJABES}")
+        let _ = call("d", "{\"op\":\"add_song\",\"album\":1,\"song\":$NUJABES}")
+        let _ = call("d", "{\"op\":\"add_song\",\"album\":1,\"song\":$QUEEN}")
+        let s = load_state("d")?
+        assert s.albums[0].songs.len() == 2
+        assert call("d", "{\"op\":\"play\",\"songs\":[$NUJABES,$QUEEN],\"at\":0}").contains("\"start\":true")
+        assert call("d", r#"{"op":"ended"}"#).contains("\"start\":true")
+        assert call("d", r#"{"op":"ended"}"#).contains("\"start\":false")
+        let all = load_history("d")?
+        assert all.len() == 2 && all[0].song.id == "b"
+        let found = call("d", r#"{"op":"history","query":"modal NUJ"}"#)
+        assert found.contains("Feather") && !found.contains("Queen")
+    }
+}
+
+test "bad input is an error reply, never a crash" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        std.sys.Fs.make_dir_all("d")?
+        assert call("d", "nope") == r#"{"err":"bad request"}"#
+        assert call("d", r#"{"op":"delete_album","id":9}"#) == r#"{"err":"not found"}"#
+        std.sys.write_text("d/library.json", "{broken")?
+        assert call("d", r#"{"op":"load"}"#) == r#"{"err":"library file is damaged"}"#
+        assert std.sys.Fs.read_text("d/library.json")? == "{broken"
+    }
+}

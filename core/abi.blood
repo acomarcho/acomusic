@@ -1,0 +1,14 @@
+namespace pulse
+
+/// The library's only entry point. Returns the bytes written to `out`, or minus the size needed
+/// when `out` is too small. Zero means the call trapped. Blocks, so call it off the UI thread.
+@export("pulse_call")
+pub fn pulse_call(dir: [u8], req: [u8], mut out: [u8]) -> i64 {
+    provide { std.sys.Host } {
+        let reply = call(std.text.from_utf8_slice(dir) ?? "", std.text.from_utf8_slice(req) ?? "")
+        let n = reply.len()
+        if n > out.len() { return -(n.to_i64()) }
+        for i in 0..n { out[i] = reply.byte(i) }
+        n.to_i64()
+    }
+}

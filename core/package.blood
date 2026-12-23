@@ -1,0 +1,5 @@
+/// Everything in pulse that isn't pixels or sound: queue, library, history, lyrics and YouTube.
+Package {
+    name: "pulse"
+    ffi: Ffi { symbols: ["pulse_call"] }
+}
