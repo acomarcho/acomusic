@@ -2,12 +2,17 @@
 
 use crate::{App, core::{self, Song}};
 use rune::{AppHandle, MediaSource, Player, PlayerState};
+use std::{sync::{Arc, atomic::{AtomicU64, Ordering::Relaxed}}, time::{Duration, Instant}};
+
+/// Songs skipped faster than this are never asked for.
+const SKIM: Duration = Duration::from_millis(400);
 
 #[derive(Default)]
 pub struct Playback {
     player: Option<Player>,
     /// Counts opened songs, so a slow answer for an old song is ignored.
-    id: u64,
+    id: Arc<AtomicU64>,
+    opened: Option<Instant>,
     loading: bool,
     failed: bool,
     /// Whether the user wants sound, which can change while the song is still loading.
@@ -23,25 +28,29 @@ impl Playback {
     /// Plays `song` from `at` seconds in.
     pub fn open(&mut self, song: &Song, at: f64, handle: &AppHandle<App>) {
         if let Some(old) = self.player.take() { old.pause() }
-        self.id += 1;
+        let id = self.id.fetch_add(1, Relaxed) + 1;
+        // Skipping through ten songs would ask YouTube for all ten, and too many questions get us blocked.
+        let hurried = self.opened.replace(Instant::now()).is_some_and(|last| last.elapsed() < SKIM);
         self.loading = true;
         self.failed = false;
         self.on = true;
         self.from = at;
         self.secs = song.secs as f64;
-        let (id, song, handle) = (self.id, song.id.clone(), handle.clone());
+        let (latest, song, handle) = (self.id.clone(), song.id.clone(), handle.clone());
         std::thread::spawn(move || {
+            if hurried { std::thread::sleep(SKIM) }
+            if latest.load(Relaxed) != id { return }
             let link = core::stream(&song);
             let wake = handle.clone();
             handle.update_if(move |s, _| {
                 let p = &mut s.playback;
-                if p.id != id { return false }
+                if latest.load(Relaxed) != id { return false }
                 p.loading = false;
                 match link {
                     Ok(url) => {
                         s.refused = 0;
                         let player = Player::audio(MediaSource::from(url));
-                        player.set_waker(std::sync::Arc::new(move || wake.wake()));
+                        player.set_waker(Arc::new(move || wake.wake()));
                         if p.from > 0.0 { player.seek(p.from) }
                         if p.on { player.play() }
                         p.player = Some(player);
