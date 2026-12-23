@@ -34,7 +34,8 @@ def shot(name):
     open(f"{SHOTS}/{name}.png", "wb").write(sh("screencap -p"))
 
 def nodes():
-    xml = text("uiautomator dump /data/local/tmp/w.xml > /dev/null; cat /data/local/tmp/w.xml")
+    """What is on screen. Android waits for a still screen first, so this fails while the clock runs."""
+    xml = text("rm -f /data/local/tmp/w.xml; uiautomator dump /data/local/tmp/w.xml > /dev/null; cat /data/local/tmp/w.xml")
     for n in re.findall(r"<node [^>]*>", xml):
         get = lambda k: re.search(rf' {k}="([^"]*)"', n)[1].replace("&amp;", "&").replace("&#10;", "\n")
         name = get("text") or get("content-desc")
@@ -50,12 +51,15 @@ def until(what, check, secs=12):
         assert time.time() < end, f"never happened: {what}"
         time.sleep(0.25)
 
-def find(name, last=False):
+def find(name):
     hits = [b for n, b in nodes() if n == name or n.startswith(name + "\n") or n.startswith(name + ",")]
-    return hits and hits[-1 if last else 0]
+    return hits and hits[0]
 
-def tap(name, last=False):
-    x0, y0, x1, y1 = until(f"{name!r} on screen", lambda: find(name, last))
+def tap(name):
+    press(until(f"{name!r} on screen", lambda: find(name)))
+
+def press(box):
+    x0, y0, x1, y1 = box
     sh(f"input tap {(x0 + x1) // 2} {(y0 + y1) // 2}")
 
 def key(name): sh(f"input keyevent KEYCODE_{name}")
@@ -85,46 +89,61 @@ def playing(title=None):
 
 def seek(part):
     """Drags along the big player's position line."""
-    x0, y0, x1, y1 = until("the position line", lambda: find("Position", last=True))
+    x0, y0, x1, y1 = BIG["Position"]
     y, x = (y0 + y1) // 2, int(x0 + (x1 - x0) * part)
     sh(f"input swipe {x0 + 20} {y} {x} {y} 250")
 
-def fresh(at=None):
-    """Closes the app, puts the prepared library in and opens it."""
+def fresh(queue=""):
+    """Closes the app, puts the prepared library in and opens it, with that album paused in the player."""
     songs = json.load(open(f"{ROOT}/app/fixtures/songs.json"))
-    albums = [("Modal Soul", ["Modal Soul", ""]),
-              ("Champloo", ["samurai champloo music record departure", "samurai champloo music record impression"])]
-    lib = {"queue": {"songs": [], "at": None, "repeat": "off"}, "next_id": 3, "albums": [
-        {"id": i + 1, "title": t, "songs": [s for s in songs if s["album"] in a]} for i, (t, a) in enumerate(albums)]}
-    sh(f"am force-stop {APP}; logcat -c; run-as {APP} rm -f {DATA}/history.json")
+    albums = {"Modal Soul": ["Modal Soul", ""],
+              "Champloo": ["samurai champloo music record departure", "samurai champloo music record impression"]}
+    albums = {t: [s for s in songs if s["album"] in a] for t, a in albums.items()}
+    lib = {"queue": {"songs": albums.get(queue, []), "at": 0 if queue else None, "repeat": "off"}, "next_id": 3,
+           "albums": [{"id": i + 1, "title": t, "songs": s} for i, (t, s) in enumerate(albums.items())]}
     packed = base64.b64encode(json.dumps(lib).encode()).decode()
-    sh(f"echo {packed} | base64 -d | run-as {APP} sh -c 'cat > {DATA}/library.json'")
+    sh(f"am force-stop {APP}; run-as {APP} rm -f {DATA}/history.json; "
+       f"echo {packed} | base64 -d | run-as {APP} sh -c 'cat > {DATA}/library.json'")
     launch()
 
 def launch():
     sh(f"input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard; am start -W -n {APP}/.Screen")
-    until("the first screen", lambda: find("Library"))
+    time.sleep(1)
 
-def start_album(name="Champloo", title="mystline"):
-    fresh()
-    tap("Library")
-    tap(name)
-    tap("Play album")
-    until("sound", lambda: playing(title), 20)
+# Where the buttons are, learned once while nothing plays.
+SMALL, BIG = {}, {}
+
+def learn():
+    fresh("Champloo")
+    until("the first screen", lambda: find("Library"))
+    SMALL.update(nodes())
+    press(SMALL["Now playing"])
+    until("the big player", lambda: find("Close"))
+    BIG.update(nodes())
+
+def start(album="Champloo", title="mystline", big=True):
+    """The song at the top of the album, playing."""
+    fresh(album)
+    if big: press(SMALL["Now playing"]); time.sleep(0.7)
+    press((BIG if big else SMALL)["Play"])
+    until("sound", lambda: playing(title), 15)
 
 
 def play_from_library():
-    start_album()
+    fresh()
+    tap("Library")
+    tap("Champloo")
+    tap("Play album")
+    until("sound", lambda: playing("mystline"), 15)
+    time.sleep(1)
     shot("20-album-playing")
     assert library()["queue"]["at"] == 0
-    tap("Now playing")
-    until("the big player", lambda: find("Close"))
-    time.sleep(1)
+    press(SMALL["Now playing"])
+    time.sleep(1.5)
     shot("21-now-playing")
 
 def next_song_with_the_screen_off():
-    start_album()
-    tap("Now playing")
+    start()
     seek(0.96)
     until("the jump", lambda: session()[1] > 200)
     key("SLEEP")
@@ -137,7 +156,7 @@ def next_song_with_the_screen_off():
     assert library()["queue"]["at"] == 1
 
 def plays_on_after_home():
-    start_album()
+    start(big=False)
     key("HOME")
     time.sleep(4)
     assert playing("mystline"), session()
@@ -147,7 +166,7 @@ def plays_on_after_home():
     sh("cmd statusbar collapse")
 
 def lock_screen_buttons():
-    start_album()
+    start(big=False)
     key("HOME")
     key("MEDIA_NEXT")
     until("next", lambda: playing("silver morning"), 20)
@@ -159,49 +178,51 @@ def lock_screen_buttons():
     until("back to the start or the song before", lambda: playing() and session()[1] < 5)
 
 def lyrics():
-    start_album("Modal Soul", "Feather")
-    tap("Lyrics")
-    until("lyrics or the reason there are none", lambda: len(names()) > 12)
-    time.sleep(2)
+    start("Modal Soul", "Feather")
+    press(BIG["Lyrics"])
+    time.sleep(5)
     shot("23-lyrics")
+    key("MEDIA_PAUSE")
+    until("lyrics", lambda: len(names()) > len(BIG) + 5)
 
 def back_closes_one_thing_at_a_time():
-    start_album()
-    tap("Now playing")
+    # The edge swipe sends the same Back. The emulator has the swipe itself switched off.
+    fresh("Champloo")
+    press(SMALL["Library"])
+    tap("Modal Soul")
+    until("the album", lambda: find("Play album"))
+    press(SMALL["Now playing"])
     until("the big player", lambda: find("Close"))
     key("BACK")
-    until("the album", lambda: find("Play album"))
-    sh("input swipe 2 1200 500 1200 150")
-    until("the library, by the edge swipe", lambda: find("Modal Soul"))
-    assert playing("mystline")
+    until("the album again", lambda: find("Play album"))
+    key("BACK")
+    until("the library", lambda: find("New album"))
 
 def turning_the_phone():
-    start_album()
-    tap("Now playing")
-    until("the big player", lambda: find("Close"))
+    start()
     sh("settings put system accelerometer_rotation 0; settings put system user_rotation 1")
     try:
         time.sleep(2.5)
         shot("24-turned")
-        assert playing("mystline") and find("Pause"), session()
+        assert playing("mystline"), session()
     finally:
         sh("settings put system user_rotation 0")
     time.sleep(2)
     assert playing("mystline")
 
 def comes_back_after_being_killed():
-    start_album()
+    start(big=False)
     sh(f"am force-stop {APP}")
     assert not sounding()
     launch()
-    until("the song", lambda: find("mystline") or find("Now playing"))
+    until("the player bar", lambda: find("Now playing"))
     shot("25-reopened")
     assert len(library()["queue"]["songs"]) == 4
-    tap("Play")
+    press(SMALL["Play"])
     until("sound", lambda: playing("mystline"), 20)
 
 def a_phone_call_pauses():
-    start_album()
+    start(big=False)
     emu("gsm call 5551234")
     try: until("silence", lambda: not sounding())
     finally: emu("gsm cancel 5551234")
@@ -217,6 +238,7 @@ if __name__ == "__main__":
     # One connection for everything, so each command doesn't have to log in again.
     line = subprocess.Popen([*SSH[:-1], "-NM", "-o", "ServerAliveInterval=5", HOST],
                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    learn()
     for case in CASES:
         if wanted and case.__name__ not in wanted: continue
         began = time.time()

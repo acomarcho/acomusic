@@ -10,12 +10,13 @@ import kotlin.concurrent.thread
 /** What is playing, as `phone.rs` writes it. */
 class Now(line: String) {
     private val parts = line.split("\n")
-    val on = parts[0] == "1"
-    val at = parts[1].toLong()
-    val length = parts[2].toLong()
-    val title = parts[3]
-    val artist = parts[4]
-    val art = parts[5]
+    val on = parts[0] == "true"
+    val loading = parts[1] == "true"
+    val at = parts[2].toLong()
+    val length = parts[3].toLong()
+    val title = parts[4]
+    val artist = parts[5]
+    val art = parts[6]
 }
 
 class Screen : RuneActivity() {

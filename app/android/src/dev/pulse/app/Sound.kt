@@ -11,7 +11,9 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.media.AudioAttributes
 import android.media.AudioManager
+import android.media.AudioPlaybackConfiguration
 import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
@@ -32,6 +34,18 @@ class Sound : Service() {
     private lateinit var awake: PowerManager.WakeLock
     private var art = ""
     private var cover: Bitmap? = null
+
+    /**
+     * A phone call or another music app took the sound. Rune then goes quiet but still says it is
+     * playing. Android tells which players are making sound, and Rune's are the "movie" ones.
+     */
+    private val others = object : AudioManager.AudioPlaybackCallback() {
+        override fun onPlaybackConfigChanged(configs: List<AudioPlaybackConfiguration>) {
+            main.removeCallbacks(quiet)
+            if (configs.none { it.audioAttributes.contentType == AudioAttributes.CONTENT_TYPE_MOVIE }) main.postDelayed(quiet, 500)
+        }
+    }
+    private val quiet = Runnable { if (now?.loading == false) press(PAUSE, 0) }
 
     /** Headphones were pulled out. */
     private val unplugged = object : BroadcastReceiver() {
@@ -56,6 +70,7 @@ class Sound : Service() {
             override fun onSeekTo(ms: Long) = press(SEEK, ms)
         })
         session.isActive = true
+        getSystemService(AudioManager::class.java).registerAudioPlaybackCallback(others, main)
         registerReceiver(unplugged, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY))
     }
 
@@ -70,7 +85,8 @@ class Sound : Service() {
 
     override fun onDestroy() {
         running = null
-        main.removeCallbacks(rest)
+        main.removeCallbacksAndMessages(null)
+        getSystemService(AudioManager::class.java).unregisterAudioPlaybackCallback(others)
         unregisterReceiver(unplugged)
         awake.release()
         session.release()

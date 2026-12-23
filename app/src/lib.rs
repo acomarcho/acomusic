@@ -310,7 +310,9 @@ fn poll(s: &mut App, _: f64, tx: &mut Tx) -> bool {
 
 fn on_key(s: &mut App, e: &KeyEvent, _: &mut Tx) -> bool {
     match &e.key {
-        Key::Media(MediaKey::PlayPause | MediaKey::Play | MediaKey::Pause) => s.toggle(),
+        Key::Media(MediaKey::PlayPause) => s.toggle(),
+        Key::Media(MediaKey::Play) => if !s.playback.is_on() { s.toggle() },
+        Key::Media(MediaKey::Pause) => if s.playback.is_on() { s.toggle() },
         Key::Media(MediaKey::Next) => s.change(Change::Next),
         Key::Media(MediaKey::Previous) => s.previous(),
         Key::Text(t) if t == " " => s.toggle(),

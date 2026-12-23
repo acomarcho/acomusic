@@ -63,7 +63,6 @@ impl Playback {
     }
 
     /// Playing, or about to.
-    #[cfg(target_os = "android")]
     pub fn is_on(&self) -> bool {
         !self.has_failed() && (self.is_playing() || self.is_loading())
     }
