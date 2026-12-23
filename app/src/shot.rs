@@ -48,6 +48,21 @@ pub fn cmd_q() {
     }
 }
 
+/// Sends a media key's command through macOS's media service, which picks the app that gets it.
+pub fn media_key(command: u32) {
+    unsafe extern "C" {
+        fn dlopen(path: *const i8, mode: i32) -> *const c_void;
+        fn dlsym(lib: *const c_void, name: *const i8) -> *const c_void;
+    }
+    // SAFETY: a private call with a long-known signature, in test builds only.
+    unsafe {
+        let lib = dlopen(c"/System/Library/PrivateFrameworks/MediaRemote.framework/MediaRemote".as_ptr().cast(), 1);
+        let send = dlsym(lib, c"MRMediaRemoteSendCommand".as_ptr().cast());
+        assert!(!send.is_null(), "no MediaRemote");
+        std::mem::transmute::<*const c_void, extern "C" fn(u32, *const c_void) -> bool>(send)(command, std::ptr::null());
+    }
+}
+
 /// CPU seconds used so far, times woken from idle, and memory as Activity Monitor counts it.
 pub fn usage() -> (f64, u64, u64) {
     unsafe extern "C" { fn proc_pid_rusage(pid: i32, flavor: i32, out: *mut u64) -> i32; }

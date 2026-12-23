@@ -49,7 +49,10 @@ pub fn attach(app: rune::App<App>, handle: AppHandle<App>) -> rune::App<App> {
                 let (cmd, rest) = line.split_once(' ').unwrap_or((line, ""));
                 match cmd {
                     "wait" => sleep(Duration::from_secs_f64(rest.parse().expect("seconds"))),
-                    "until" => if !until(&seen, rest) { note("TIMED OUT") },
+                    "until" => if !until(&seen, rest) {
+                        note("TIMED OUT, quitting");
+                        return handle.update(|_, tx| tx.quit());
+                    },
                     "usage" => note(&usage(rest.parse().expect("seconds"))),
                     // What a Dock click does.
                     "reopen" => {
@@ -159,6 +162,7 @@ fn act(s: &mut App, tx: &mut Tx, app: &AppHandle<App>, window: Option<u32>, cmd:
             let shot = window.ok_or("no window".to_owned()).and_then(|w| crate::shot::window(w, rest));
             note(&format!("shot {shot:?}"));
         }
+        "key" => crate::shot::media_key(match rest { "play" => 0, "pause" => 1, "toggle" => 2, "next" => 4, _ => 5 }),
         "cmd-q" => crate::shot::cmd_q(),
         "quit" => tx.quit(),
         _ => note("UNKNOWN COMMAND"),
