@@ -329,7 +329,7 @@ fn scrubber(s: &App, f: &Frame, key: &str) -> El {
 fn bar_wide(s: &App, f: &Frame) -> El {
     let Some(song) = s.song() else { return el() };
     let art = s.art(song, COVER, f.scale);
-    let left = row().key("bar-song").w(280.0).gap(M).center_y()
+    let left = row().key("bar-song").w((f.width * 0.26).min(280.0)).gap(M).center_y()
         .role("button").label("Now playing")
         .child(cover(f.t, art.as_ref(), COVER)).child(names(f.t, &song.title, &song.artist))
         .on_press(|s: &mut App| s.open = !s.open);
@@ -382,7 +382,8 @@ fn now_playing(s: &App, f: &Frame) -> El {
     let body = match words {
         // Wide windows have room for both. The pair stays centred.
         Some(words) if f.wide => {
-            let card = CARD.min((f.width - side * 2.0 - XL * 2.0) * 0.4);
+            // Never narrower than the five buttons under the cover.
+            let card = ((f.width - side * 2.0 - XL * 2.0) * 0.4).clamp(HIT * 5.0 + S * 4.0, CARD);
             row().w_full().max_w(CARD + XL * 2.0 + COLUMN).grow(1.0).min_h(0.0).gap(XL * 2.0).center_y()
                 .child(col().w(card).gap(L).child(art(card.min(free))).child(controls))
                 .child(col().grow(1.0).min_w(0.0).h_full().child(words))
