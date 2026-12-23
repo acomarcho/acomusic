@@ -27,9 +27,9 @@ rune = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b3409cd24
     "embedded-sans", "layer-effects", "macos-media", "direct-metal", "desktop-shell", "app-drag", "macos-standard-menus",
 ] }
 
-# Android draws with the phone's own font, and without layer effects the full shader set (1.5 MB) stays out.
+# Android draws with the phone's own font. Covers need the full shader set.
 [target.'cfg(target_os = "android")'.dependencies]
-rune = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a", default-features = false, features = ["accessibility", "direct-vulkan"] }
+rune = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a", default-features = false, features = ["accessibility", "direct-vulkan", "uber-shaders"] }
 rune-core = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a", default-features = false }
 
 [target.'cfg(target_os = "linux")'.dependencies]

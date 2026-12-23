@@ -19,8 +19,8 @@ pub fn tell(s: &App) {
     let ms = |secs: f64| (secs * 1000.0) as u64;
     let p = &s.playback;
     *NOW.lock().unwrap() = Some(format!(
-        "{}\n{}\n{}\n{}\n{}\n{}\n{}",
-        p.is_on(), p.is_loading(), ms(p.time()), ms(p.duration()), song.title, song.artist, song.art,
+        "{}\n{}\n{}\n{}\n{}\n{}",
+        p.is_on(), ms(p.time()), ms(p.duration()), song.title, song.artist, song.art,
     ));
     NEWS.notify_one();
 }
