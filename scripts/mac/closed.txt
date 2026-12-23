@@ -1,5 +1,4 @@
 # Music goes on with the window closed, a Dock click brings it back, Cmd+Q quits.
-menu
 album 0
 until playing 0
 close
