@@ -10,8 +10,12 @@ pub struct Playback {
     id: u64,
     loading: bool,
     failed: bool,
+    /// Whether the user wants sound right now.
+    on: bool,
     secs: f64,
-    seen: (bool, bool, bool),
+    /// Counts jumps, which the lock screen has to hear about.
+    jumps: u64,
+    seen: (u64, u64, bool, bool, bool),
 }
 
 impl Playback {
@@ -21,6 +25,7 @@ impl Playback {
         self.id += 1;
         self.loading = true;
         self.failed = false;
+        self.on = true;
         self.secs = song.secs as f64;
         let (id, song, handle) = (self.id, song.id.clone(), handle.clone());
         std::thread::spawn(move || {
@@ -34,7 +39,7 @@ impl Playback {
                     Ok(url) => {
                         s.refused = 0;
                         let player = Player::audio(MediaSource::from(url));
-                        player.set_waker(std::sync::Arc::new(move || wake.wake()));
+                        player.set_waker(std::sync::Arc::new(move || wake.update_if(|s, _| s.follow_sound())));
                         if at > 0.0 { player.seek(at) }
                         player.play();
                         p.player = Some(player);
@@ -57,6 +62,12 @@ impl Playback {
         self.player.as_ref().is_some_and(|p| p.is_playing())
     }
 
+    /// Playing, or about to.
+    #[cfg(target_os = "android")]
+    pub fn is_on(&self) -> bool {
+        !self.has_failed() && (self.is_playing() || self.is_loading())
+    }
+
     pub fn is_loading(&self) -> bool {
         self.loading || self.player.as_ref().is_some_and(|p| matches!(p.state(), PlayerState::Loading))
     }
@@ -74,10 +85,16 @@ impl Playback {
         self.player = None;
     }
 
-    pub fn toggle(&self) {
+    pub fn toggle(&mut self) {
         if let Some(p) = &self.player {
-            if p.is_playing() { p.pause() } else { p.play() }
+            self.on = !p.is_playing();
+            if self.on { p.play() } else { p.pause() }
         }
+    }
+
+    /// Rune pauses every player when an Android app leaves the screen. Music plays on.
+    pub fn keep_on(&self) {
+        if let Some(p) = &self.player && self.on && !p.is_playing() && !self.has_failed() { p.play() }
     }
 
     pub fn time(&self) -> f64 {
@@ -88,13 +105,14 @@ impl Playback {
         self.player.as_ref().and_then(|p| p.duration()).filter(|d| *d > 0.0).unwrap_or(self.secs)
     }
 
-    pub fn seek(&self, secs: f64) {
+    pub fn seek(&mut self, secs: f64) {
+        self.jumps += 1;
         if let Some(p) = &self.player { p.seek(secs) }
     }
 
-    /// True once after playing, loading or failing changes.
+    /// True once after the song, playing, loading or failing changes, or a jump.
     pub fn changed(&mut self) -> bool {
-        let now = (self.is_playing(), self.is_loading(), self.has_failed());
+        let now = (self.id, self.jumps, self.is_playing(), self.is_loading(), self.has_failed());
         std::mem::replace(&mut self.seen, now) != now
     }
 }

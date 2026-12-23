@@ -2,6 +2,8 @@
 
 mod core;
 mod icons;
+#[cfg(target_os = "android")]
+mod phone;
 mod player;
 #[cfg(debug_assertions)]
 mod scenes;
@@ -84,6 +86,8 @@ impl App {
         let dirs = rune::dirs::AppDirs::new("dev.pulse.app");
         core::set_data_dir(dirs.map(|d| d.data().to_path_buf()).unwrap_or_else(|| ".".into()));
         let wake = handle.clone();
+        #[cfg(target_os = "android")]
+        phone::attach(handle.clone());
         let mut app = App {
             covers: ImageCache::new(std::sync::Arc::new(move || wake.update_if(|_, _| true))),
             handle,
@@ -215,6 +219,20 @@ impl App {
         else { self.playback.toggle() }
     }
 
+    /// Moves on when a song ends. The player calls this too, because no frames run while the app is
+    /// hidden or the screen is off. True when there is something new to draw.
+    pub fn follow_sound(&mut self) -> bool {
+        if self.playback.ended() {
+            self.playback.settle();
+            self.change(Change::Ended);
+        }
+        self.playback.keep_on();
+        let news = self.playback.changed();
+        #[cfg(target_os = "android")]
+        if news { phone::tell(self) }
+        news
+    }
+
     pub fn show(&mut self, side: Side) {
         self.side = if self.side == side { Side::Cover } else { side };
         if self.side == Side::Lyrics && matches!(self.lyrics, Load::Idle) { self.find_lyrics() }
@@ -265,15 +283,10 @@ const NOTICE: Duration = Duration::from_secs(4);
 /// Enough for every cover in sight. Ones scrolled past are fetched again when needed.
 const COVERS_HELD: usize = 200;
 
-/// Runs before each frame. Moves on when a song ends and redraws once a second while playing.
+/// Runs before each frame. Redraws once a second while playing.
 fn poll(s: &mut App, _: f64, tx: &mut Tx) -> bool {
-    if s.playback.ended() {
-        s.playback.settle();
-        s.change(Change::Ended);
-        return true;
-    }
-    let mut news = s.follow_typing();
-    news |= s.playback.changed();
+    let mut news = s.follow_sound();
+    news |= s.follow_typing();
     if let Some((_, since)) = &s.notice {
         match NOTICE.checked_sub(since.elapsed()) {
             Some(left) => tx.wake_after(left),

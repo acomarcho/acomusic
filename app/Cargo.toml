@@ -8,8 +8,23 @@ license = "MIT"
 crate-type = ["rlib", "cdylib"]
 
 [dependencies]
-rune = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a" }
 rune-json = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a" }
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+rune = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a" }
+
+# Only what the app draws with, to keep the APK small.
+[target.'cfg(target_os = "android")'.dependencies]
+rune-core = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a", default-features = false }
+
+[target.'cfg(target_os = "android")'.dependencies.rune]
+git = "https://github.com/anomalyco/rune"
+rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a"
+default-features = false
+features = [
+    "accessibility", "direct-vulkan", "icons", "jpeg", "media", "png", "svg-raster", "text-edit", "text-full",
+    "virtual-list", "webp",
+]
 
 [profile.dev]
 debug = "line-tables-only"

@@ -89,6 +89,7 @@ name = "pulse"
 version = "0.1.0"
 dependencies = [
  "rune",
+ "rune-core",
  "rune-json",
 ]
 

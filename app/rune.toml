@@ -1,0 +1,6 @@
+[android]
+manifest = "android/AndroidManifest.xml"
+res = "android/res"
+sources = ["android/src"]
+abis = ["arm64-v8a"]
+compact = true
