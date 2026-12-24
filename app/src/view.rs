@@ -518,11 +518,17 @@ fn bar_small(s: &App, f: &Frame) -> El {
     el().w_full().px(S).child(
         row().key("bar").w_full().h(ROW).pl(S).pr(S).gap(M).center_y().radius(RADIUS).fill(f.t.raised)
             .role("button").label("Now playing")
-            .child(cover(f.t, art.as_ref(), COVER)).child(names(f.t, &song.title, &song.artist)).children(tune::summary(s, f.t))
+            .child(cover(f.t, art.as_ref(), COVER)).child(names(f.t, &song.title, &song.artist))
+            .children((s.library.tune != Tune::default()).then(|| icon(&icons::TUNE, M).color(f.t.dim)))
             .child(button(f.t, "bar-play", label, i, !s.playback.is_loading()).on_press(|s: &mut App| s.toggle()))
             .on_press(|s: &mut App| s.open = true),
     )
 }
+
+/// Lower than any window on a Mac.
+const LOW: f32 = 560.0;
+/// Where a phone has room to spare around the sliders.
+const TALL: f32 = 800.0;
 
 fn now_playing(s: &App, f: &Frame) -> El {
     let Some(song) = s.song() else { return el() };
@@ -539,19 +545,24 @@ fn now_playing(s: &App, f: &Frame) -> El {
             }));
     let art = |size: f32| cover(f.t, s.art(song, CARD, f.scale).as_ref(), size);
     let clock = |secs: f64| text(time(secs as u64)).font(SMALL).color(f.t.dim);
+    // Across from the artist. The page with the sliders shows the same already.
+    let changed = tune::summary(s, f.t).filter(|_| s.side != Side::Tune);
     let controls = col().w_full().max_w(CARD).gap(M)
-        .child(names(f.t, &song.title, &song.artist).grow(0.0))
+        .child(names_and(f.t, &song.title, &song.artist, changed).grow(0.0).w_full())
         .child(col().w_full()
             .child(scrubber(s, f, "seek"))
-            .child(row().w_full().justify_between().child(clock(position(s))).children(tune::summary(s, f.t)).child(clock(s.playback.duration().ceil()))))
+            .child(row().w_full().justify_between().child(clock(position(s))).child(clock(s.playback.duration().ceil()))))
         .child(transport(s, f, "now").w_full().justify_between());
     // What the header, controls and gaps leave for the cover.
     let free = (f.height - f.safe[0] - f.safe[2] - 320.0).clamp(120.0, CARD);
+    // Beside the cover the panel is short, so it starts level with it. A phone on its side is too low for that.
+    let level = f.wide && s.side == Side::Tune && f.height >= LOW;
     let words = match s.side {
         Side::Cover => None,
         // Beside the cover both start at the column's edge. On a phone they line up with the controls below.
         Side::Lyrics => Some(col().w_full().grow(1.0).min_h(0.0).px(if f.wide { 0.0 } else { side }).child(lyrics(s, f))),
-        Side::Tune => Some(col().w_full().grow(1.0).min_h(0.0).px(side).child(tune::page(s, f.t))),
+        Side::Tune if level => Some(tune::panel(s, f.t)),
+        Side::Tune => Some(col().w_full().grow(1.0).min_h(0.0).px(if f.wide { 0.0 } else { side }).child(tune::page(s, f.t, f.height >= TALL))),
         Side::Queue => {
             let mut list = songs(f, "queue-list", List::Queue, s.library.queue.len());
             // In line with the titles above it.
@@ -564,9 +575,15 @@ fn now_playing(s: &App, f: &Frame) -> El {
         Some(words) if f.wide => {
             // Never narrower than the five buttons under the cover.
             let card = ((f.width - side * 2.0 - XL * 2.0) * 0.4).clamp(HIT * 5.0 + S * 4.0, CARD);
-            row().w_full().max_w(CARD + XL * 2.0 + COLUMN + side * 2.0).px(side).grow(1.0).min_h(0.0).gap(XL * 2.0).center_y()
-                .child(col().w(card).gap(L).child(art(card.min(free))).child(controls))
-                .child(col().grow(1.0).min_w(0.0).h_full().child(words))
+            let left = col().w(card).gap(L).child(art(card.min(free))).child(controls);
+            let width = if s.side == Side::Tune { tune::PANEL } else { COLUMN };
+            let pair = row().w_full().max_w(CARD + XL * 2.0 + width + side * 2.0).px(side).gap(XL * 2.0);
+            if level {
+                let pair = pair.items_start().child(left).child(col().grow(1.0).min_w(0.0).child(words));
+                col().w_full().grow(1.0).min_h(0.0).center().child(pair)
+            } else {
+                pair.grow(1.0).min_h(0.0).center_y().child(left).child(col().grow(1.0).min_w(0.0).h_full().child(words))
+            }
         }
         // The words stay in the same place of the tree, or a text box in there loses the keyboard as soon as it shows.
         Some(words) => col().w_full().grow(1.0).min_h(0.0).gap(L).items_center().child(words)
