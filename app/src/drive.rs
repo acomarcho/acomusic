@@ -90,7 +90,7 @@ fn watch(handle: AppHandle<App>, seen: Arc<Mutex<Seen>>, note: impl Fn(&str) + C
                 };
                 let id = s.song().map_or("-", |x| x.id.as_str());
                 if let Some(why) = p.failure() { note(&format!("player says: {why}")) }
-                note(&format!("song {:?} {id} {state} {:.2}/{:.2} queue {}{line}", now.at, now.pos, p.duration(), s.library.queue.len()));
+                note(&format!("song {:?} {id} {state} {:.2}/{:.2} queue {}{line}{}", now.at, now.pos, p.duration(), s.library.queue.len(), p.by()));
             }
             *seen.lock().unwrap() = now;
             false
@@ -193,8 +193,13 @@ fn act(s: &mut App, tx: &mut Tx, app: &AppHandle<App>, window: Option<u32>, cmd:
         },
         "open" => s.open = true,
         "side" => {
-            let side = match rest { "lyrics" => Side::Lyrics, "queue" => Side::Queue, _ => Side::Cover };
+            let side = match rest { "lyrics" => Side::Lyrics, "queue" => Side::Queue, "tune" => Side::Tune, _ => Side::Cover };
             if s.side != side { s.show(side) }
+        }
+        // `tune -3 125`: semitones and percent.
+        "tune" => {
+            let (semitones, percent) = rest.split_once(' ').expect("two numbers");
+            s.change(Change::Tune(core::Tune { semitones: semitones.parse().expect("a number"), percent: percent.parse().expect("a number") }));
         }
         "network" => CUT.store(rest == "off", Relaxed),
         "close" => tx.close_window(),

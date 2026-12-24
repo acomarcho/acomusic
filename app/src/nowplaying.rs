@@ -13,6 +13,7 @@ unsafe extern "C" {
     static MPMediaItemPropertyArtist: Id;
     static MPMediaItemPropertyPlaybackDuration: Id;
     static MPNowPlayingInfoPropertyElapsedPlaybackTime: Id;
+    static MPNowPlayingInfoPropertyPlaybackRate: Id;
 }
 
 /// Call once, on the main thread.
@@ -44,7 +45,7 @@ pub fn listen(app: &AppHandle<App>) {
 }
 
 /// Fills the panel. macOS moves the time along by itself until the next call.
-pub fn show(song: &Song, at: f64, length: f64, playing: bool) {
+pub fn show(song: &Song, at: f64, length: f64, playing: bool, speed: f64) {
     let (title, artist) = (NSString::from_str(&song.title), NSString::from_str(&song.artist));
     // SAFETY: documented calls on the main thread; the dictionary retains what it is given.
     autoreleasepool(|| unsafe {
@@ -55,6 +56,7 @@ pub fn show(song: &Song, at: f64, length: f64, playing: bool) {
             (artist.as_objc_ptr(), MPMediaItemPropertyArtist),
             (number(length), MPMediaItemPropertyPlaybackDuration),
             (number(at), MPNowPlayingInfoPropertyElapsedPlaybackTime),
+            (number(speed), MPNowPlayingInfoPropertyPlaybackRate),
         ] {
             let _: () = msg_send![info, setObject: value, forKey: key];
         }

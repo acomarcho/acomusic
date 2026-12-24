@@ -8,6 +8,7 @@ The one case that does search, find_a_song_and_keep_it, only runs when named.
   scripts/android-emu.sh; ACOMUSIC_OPEN=1 scripts/build-android.sh --install; scripts/test_android.py [case ...]
 
 Cases share one emulator, so they run one after another. ACOMUSIC_EMU_PORT=5582,5592 deals them out over two.
+ACOMUSIC_TUNE=3,100 runs them three semitones up, so with the app's own player instead of Android's.
 All normal cases together have to stay under 5 minutes on two emulators, and the ones for a change under 2.
 Screenshots go to ~/bloodtube-work/android-shots.
 """
@@ -138,6 +139,7 @@ def fresh(queue="", at=0, repeat="off", heard=(), kept=(), searches=(), stocked=
     if not stocked: albums = {}
     lib = {"queue": {"songs": albums.get(queue, []), "at": at if queue else None, "repeat": repeat}, "next_id": 9,
            "kept": [s for s in songs if s["title"] in kept], "searches": list(searches),
+           "tune": dict(zip(("semitones", "percent"), map(int, os.environ.get("ACOMUSIC_TUNE", "0,100").split(",")))),
            "albums": [{"id": i + 1, "title": t, "songs": s} for i, (t, s) in enumerate(albums.items())]}
     sh(f"am force-stop {APP}; run-as {APP} mkdir -p {DATA}")
     for name, what in ("library", lib), ("history", plays):
@@ -429,6 +431,53 @@ def lock_screen_buttons():
     until("play", lambda: playing("silver morning"))
     key("MEDIA_PREVIOUS")
     until("back to the start or the song before", lambda: playing() and session()[1] < 5)
+
+def pitch_and_speed():
+    """Changed while a song plays, through a call and into the next song with the screen off, and back to normal."""
+    fresh("Two")
+    press(SMALL["Now playing"]); time.sleep(0.7)
+    tap("Pitch and speed")
+    page = dict(until("the sliders", lambda: (lambda n: n if any(x.startswith("Speed") for x, _ in n) else None)(list(nodes()))))
+    pitch, speed = (max((b for n, b in page.items() if n.startswith(name)), key=lambda b: b[2] - b[0]) for name in ("Pitch", "Speed"))
+    def drag(box, part):
+        x0, y0, x1, y1 = box
+        # Half a knob stays free on both sides.
+        y, x = (y0 + y1) // 2, int(x0 + (x1 - x0) * (0.022 + 0.956 * part))
+        sh(f"input swipe {(x0 + x1) // 2} {y} {x} {y} 250")
+    def clock():
+        """Seconds of music in one second."""
+        a, began = session()[1], time.time()
+        time.sleep(3)
+        b, ended = session()[1], time.time()
+        return (b - a) / (ended - began)
+
+    press(BIG["Play"])
+    until("sound", lambda: playing("dead season"), 15)
+    before, began = session()[1], time.time()
+    drag(pitch, 1.0)
+    until("the pitch", lambda: library()["tune"] == {"semitones": 7, "percent": 100})
+    time.sleep(2)
+    after, took = session()[1], time.time() - began
+    assert playing("dead season") and abs(after - before - took) < 1, f"lost its place: {before} {after} in {took:.1f} s"
+    drag(speed, 2 / 3)
+    until("the speed", lambda: library()["tune"] == {"semitones": 7, "percent": 150})
+    assert abs(clock() - 1.5) < 0.15, "the lock screen's clock has another speed"
+    shot("26-pitch-and-speed")
+    emu("gsm call 5551234")
+    try: until("a pause", lambda: session()[0] == "PAUSED" and not sounding())
+    finally: emu("gsm cancel 5551234")
+    until("the song going on", lambda: playing("dead season"))
+    time.sleep(3)
+    near_the_end(88)
+    key("SLEEP")
+    until("the next song", lambda: playing("nujabes"), 20)
+    assert abs(clock() - 1.5) < 0.15, "the next song has another speed"
+    key("WAKEUP"); sh("wm dismiss-keyguard"); time.sleep(1.5)
+    drag(pitch, 0.5)
+    drag(speed, 1 / 3)
+    until("normal", lambda: library()["tune"] == {"semitones": 0, "percent": 100})
+    time.sleep(3)
+    assert playing("nujabes") and abs(clock() - 1) < 0.1, "not back to normal"
 
 def lyrics():
     start("Modal Soul", "Feather")
@@ -784,7 +833,7 @@ def pictures():
 ASKED = [find_a_song_and_keep_it, pictures, blank_pages, rests_after_a_long_outage, rests_when_the_next_song_never_comes]
 # The long ones first, so neither emulator is left with one at the end.
 CASES = [an_album_changes_while_it_plays, keep_songs_while_the_offline_page_plays, network_lost_mid_song,
-         ends_and_replays_many_times, network_lost_and_back, saving_survives_a_kill_and_a_lost_network,
+         ends_and_replays_many_times, pitch_and_speed, network_lost_and_back, saving_survives_a_kill_and_a_lost_network,
          the_lock_screen_clock_stops_while_waiting, next_song_with_the_screen_off, saving_goes_on_after_home, lyrics,
          albums_move_to_a_fresh_install, back_closes_one_thing_at_a_time, play_from_library, paused_stays_paused, letting_go_deletes,
          pauses_for_a_phone_call, repeat_one_twice, turning_the_phone, comes_back_after_being_killed,

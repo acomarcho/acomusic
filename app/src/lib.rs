@@ -6,6 +6,8 @@ mod core;
 #[cfg(feature = "drive")]
 mod drive;
 mod icons;
+mod index;
+mod music;
 #[cfg(target_os = "macos")]
 mod nowplaying;
 #[cfg(target_os = "android")]
@@ -19,6 +21,8 @@ mod scenes;
 #[cfg(feature = "drive")]
 mod shot;
 mod sound;
+mod tune;
+mod tuned;
 mod ui;
 mod view;
 
@@ -67,6 +71,7 @@ pub enum Side {
     Cover,
     Lyrics,
     Queue,
+    Tune,
 }
 
 pub struct App {
@@ -96,6 +101,9 @@ pub struct App {
     pub saver: Saver,
     /// Where a finger is holding the position line, in seconds.
     pub drag: Option<f64>,
+    /// The exact value being typed, and what it is for.
+    pub typed: TextEdit,
+    pub typing: Option<tune::Dial>,
     /// A short message that goes away by itself.
     pub notice: Option<(String, Instant)>,
     /// The first press on an album's delete button, waiting for the second.
@@ -107,9 +115,9 @@ pub struct App {
     held: RefCell<HashMap<(String, u32), (Image, Instant)>>,
     pub search_id: u64,
     tick: (u64, Option<usize>),
-    /// What macOS was last told: song, playing, length, position, and when.
+    /// What macOS was last told: song, playing, length, speed, position, and when.
     #[cfg(target_os = "macos")]
-    told: Option<(String, bool, f64, f64, Instant)>,
+    told: Option<(String, bool, f64, f64, f64, Instant)>,
     /// The history search last run, so typing filters as you go.
     history_seen: String,
 }
@@ -132,6 +140,8 @@ impl App {
             history_query: TextEdit::new(""),
             history: vec![],
             album_title: TextEdit::new(""),
+            typed: TextEdit::new(""),
+            typing: None,
             picked: vec![],
             sheet: Sheet::None,
             open: false,
@@ -172,6 +182,8 @@ impl App {
         // Nothing else can play. Going on would wake the saver before its time, on every try.
         if !start && matches!(change, Change::Missing) { return Ok(()) }
         self.library = library;
+        let core::Tune { semitones, percent } = self.library.tune;
+        self.playback.set_tune(acomusic_stretch::Tune { pitch: (semitones as f64 / 12.0).exp2(), speed: percent as f64 / 100.0 }, &self.handle);
         self.save_songs();
         if start { self.start() }
         else if self.playback.is_empty() { self.playback.secs = self.song().map_or(0.0, |x| x.secs as f64) }
@@ -452,7 +464,7 @@ impl App {
 
     /// Puts the current song in the history once enough of it was heard.
     fn note_play(&mut self) {
-        if self.noted || self.playback.time() < NOTED { return }
+        if self.noted || self.playback.time() < NOTED * self.playback.tune().speed { return }
         self.noted = true;
         if let Err(trouble) = core::played() { return self.say(trouble.why) }
         if self.page == Page::History { self.find_history() }
@@ -623,18 +635,19 @@ impl App {
         let Some(song) = self.song() else { return };
         if self.playback.is_empty() { return }
         let playing = self.playback.is_playing() && !self.playback.is_loading();
-        let (at, length) = (self.playback.time(), self.playback.duration());
-        let known = self.told.as_ref().is_some_and(|(id, was, len, then, when)| {
-            let expected = then + if playing { when.elapsed().as_secs_f64() } else { 0.0 };
-            *id == song.id && *was == playing && *len == length && (expected - at).abs() < 1.5
+        let (at, length, speed) = (self.playback.time(), self.playback.duration(), self.playback.tune().speed);
+        let known = self.told.as_ref().is_some_and(|(id, was, len, pace, then, when)| {
+            let expected = then + if playing { when.elapsed().as_secs_f64() * speed } else { 0.0 };
+            *id == song.id && *was == playing && *len == length && *pace == speed && (expected - at).abs() < 1.5
         });
         if known { return }
-        nowplaying::show(song, at, length, playing);
-        self.told = Some((song.id.clone(), playing, length, at, Instant::now()));
+        nowplaying::show(song, at, length, playing, speed);
+        self.told = Some((song.id.clone(), playing, length, speed, at, Instant::now()));
     }
 
     pub fn previous(&mut self) {
-        self.change(Change::Prev { position_ms: (self.playback.time() * 1000.0) as u64 });
+        // What counts is how long ago the song began, at any speed.
+        self.change(Change::Prev { position_ms: (self.playback.time() / self.playback.tune().speed * 1000.0) as u64 });
     }
 }
 

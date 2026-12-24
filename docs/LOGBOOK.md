@@ -374,3 +374,59 @@ Results, album, Offline and history with songs, the export page (it only opens w
 **Open: a song that stopped a second before its end.** `an_album_changes_while_it_plays` failed once in 6 runs. The song stood at 2:38 of 2:39 with the pause button showing, and the next one didn't start within 20 s. This round changes nothing in `player.rs` or the queue. The cause isn't known, and round 5 alone wasn't run often enough to say whether it happens there too.
 
 Not checked: a real phone, and hovering for a tooltip on a real Mac (only that every icon button has its text).
+
+# Round 7: another pitch and speed (2026-12-24)
+
+Branch `feat/transpose-and-speed`, on top of round 6.
+
+## Goal and constraints
+- Pitch from -7 to +7 semitones without changing the tempo, and speed without changing the pitch, both at once, on both platforms. Marchotridyo: "must be hq not chipmunk like".
+- "Chipmunk" has two causes. One is speed that drags the pitch along. The other is that a voice also has a character: resonances of the throat and mouth (formants), which stay where they are when a singer sings higher. Moving them along makes a small creature out of a grown-up.
+- At normal pitch and speed the sound takes the same path as before.
+- A panel that isn't cramped, for a thumb and for a mouse. The speed slider stops every 0.5, and any other value can be set too.
+
+## Which way to change the sound
+Seven ways on two real songs and one made-up mix, all with vocals, drums and bass, at -7, -3, +3, +7 semitones and 0.75, 1.25 and 1.5 times the speed. Means over those 21 cases, smaller is better:
+
+| | Pitch error, cents | Length error, ms | Timing drift, ms | Smeared drum hits, dB | Moved formants, semitones | Changed tone colour, dB | Clicks | Samples too loud | CPU, one PC core |
+|---|---|---|---|---|---|---|---|---|---|
+| Sonic, what Android's `PlaybackParams` uses | 0.97 | 8 | 1.2 | 2.5 | 2.83 | 4.3 | 312 | 3 | 0.3% |
+| SoundTouch (LGPL) | 0.12 | 0 | 10.4 | 4.5 | 2.85 | 3.6 | 9 | 1644 | 0.3% |
+| Signalsmith Stretch (MIT) | 1.34 | 0 | 1.1 | 5.9 | 0.11 | 2.9 | 0 | 7933 | 2% |
+| Rubber Band 2 (GPL), 14 cases | 0.66 | 0 | 5.7 | 6.7 | 1.33 | 2.7 | 0.2 | 3066 | 7% |
+| Rubber Band 3 (GPL) | 0.12 | 0 | 2.7 | 1.8 | 0.07 | 3.4 | 0.05 | 10991 | 16% |
+| Apple's `AVAudioUnitTimePitch` | 0.19 | 0 | 3.9 | 4.7 | 2.83 | 3.3 | 0 | 5124 | not measured |
+| **Our own, `app/stretch`** | **0.09** | **0** | **0.4** | **1.7** | **0.06** | **2.0** | **0.05** | **0** | **6%** |
+
+A made-up singer, where the right answer is known, says the same: 5.6 dB off for ours, 6.6 for Rubber Band 3, 8.0 for Signalsmith, 8.7 for Sonic.
+
+**Ours**, because it is best or level in every column, costs a third of Rubber Band 3, which is GPL besides, and is the same on both platforms. The measurements were also what it was tuned with, so the ears have the last word. Nobody has listened yet.
+
+How it works, in `app/stretch/src/lib.rs`: it cuts the music into overlapping pieces, takes each apart into its frequencies and puts them back closer together or further apart. Long pieces for bass, middle ones for voices, short ones for cymbals and drum hits. Neighbouring frequencies keep their timing to each other, or it sounds like a bathroom. A drum hit starts all of them afresh. For the pitch, the overall shape of the spectrum, which is the formants, is measured first and put back where it was. A limiter that looks ahead catches peaks.
+
+## Decisions
+1. **Two players.** The system's player at normal pitch and speed, ours for everything else. `AVPlayer` can't transpose, and Apple's audio taps don't work with the HLS playlist it plays here. Android's could, in the quality above.
+2. **Trading places without a gap.** When a setting changes, the other player starts silently, gets in step until both are within 8 ms, and one fades into the other in 60 ms. Going back waits for one second of rest, because dragging a slider passes the middle too. A change while ours plays is just played on with, from the next bit of sound.
+3. **Ours decodes the song itself** with `rune-audio` (MIT, part of Rune, pure Rust) from the same growing file. It knows to the packet what is here, fades out before a hole and goes on from the same sample.
+4. **Speed from 0.5 to 2**, exact to 0.01. Slower or faster than that isn't music any more.
+5. **Kept after a restart, and from song to song**, like repeat. The danger is wondering why everything sounds odd. So the values stand between the two clocks, and next to the song in the small player, whenever they aren't normal, and one tap on the page takes both back.
+6. **The history counts music, not minutes**: a song at double speed counts as played after half as many seconds, at the same place in the song.
+7. **A page in the place of the cover**, see below.
+
+## Four designs, all built in the app
+Pictures of the ones turned down: `docs/shots/tune-turned-down.webp`.
+
+| | Why not, or why |
+|---|---|
+| A card that comes up from the bottom | hides the song and its buttons, just when you want to hear and compare |
+| Two tapes to pull along under a fixed mark | pretty, but nobody sees the ends, and nothing else in the app works like that |
+| Rows of chips with fixed values | cramped on a phone, 15 semitones don't fit |
+| **A page with two sliders, where the lyrics and the queue go too** | covers nothing, song and buttons stay in reach, the sliders look like the position line |
+
+It starts with only the two sliders. A tap on a value turns it into a text box and brings minus and plus for small steps. Round by round: the dots of the stops got the track's own height, the fill starts at the normal value, the page keeps its layout when a box opens, the icon lights up while the page is open, the values went into the phone's small player, and a phone's keyboard now hides the transport instead of squashing the page.
+
+## Log of this round
+- Notes near the seams between long, middle and short pieces partly cancelled themselves out, which wobbled at 0.75. The pieces now share their timing there.
+- A lone note got 15 to 27 dB quieter when transposed, because the "shape of the spectrum" of one note is that note. A limit on how much quieter it may get brought that to 3.5 dB.
+- Very clean chords had side tones at -18 dB, now -42.
+- `ACOMUSIC_TUNE=3,100 scripts/test_android.py` runs any Android case with our player instead of Android's.
