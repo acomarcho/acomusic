@@ -45,7 +45,8 @@ class Run:
 
 def run(scene, *steps, size="1080x760", searches=()):
     """A step is a key to tap, ("double-tap", key), ("type", text), ("key", name), ("scroll", points) in
-    the results, ("drag", key, points) from its middle to the right, ("focus", key), ("file", path) to answer the system's file window with (None cancels), or ("wait", seconds).
+    the results, ("drag", key, points) from its middle to the right,
+    ("flick", key, other) pressing on one and letting go on the other without a move between, ("focus", key), ("file", path) to answer the system's file window with (None cancels), or ("wait", seconds).
     `searches` answers each search or page in turn."""
     events, t = [], 0.4
     for step in steps:
@@ -55,6 +56,8 @@ def run(scene, *steps, size="1080x760", searches=()):
             events.append({"t": t, "type": "scroll", "key": "results", "dy": -step[1]})
         elif step[0] == "drag":
             events.append({"t": t, "type": "drag", "key": step[1], "dx": step[2]})
+        elif step[0] == "flick":
+            events += [{"t": t, "type": "down", "key": step[1]}, {"t": t + 0.05, "type": "up", "key": step[2]}]
         elif step[0] == "focus":
             events.append({"t": t, "focus_key": step[1]})
         elif step[0] == "wait":
@@ -260,6 +263,8 @@ def sliders_stop_at_semitones_and_half_speeds():
     assert tune(r) == (-7, 200), tune(r)
     r = run("tune", ("drag", "speed-slider", -0.3 * HALF), size="390x844")
     assert tune(r) == (0, 100), "a tap or a drag that ends at 1 changes nothing"
+    r = run("tune", ("flick", "pitch-slider", "pitch-value"))
+    assert tune(r)[0] > 3, "a finger too quick for a move still sets where it lets go"
 
 def exact_values_can_be_typed_and_nonsense_changes_nothing():
     r = run("tune", "speed-value", ("type", "1.15"), ("key", "Enter"), "pitch-value", ("type", "-4"), ("key", "Enter"))

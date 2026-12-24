@@ -2,7 +2,7 @@
 //! value opens a text box for an exact one, with buttons for small steps.
 
 use crate::{App, core::{Change, Tune}, icons, ui::*};
-use rune::{Align, Drag, El, Icon, InputMode, Key, Phase, ScrollSpec, TextEdit, Tx, col, el, icon, row, text};
+use rune::{Align, Drag, El, Icon, InputMode, Key, ScrollSpec, TextEdit, Tx, col, el, icon, row, text};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Dial { Pitch, Speed }
@@ -92,7 +92,8 @@ fn dial(s: &App, t: Theme, d: Dial) -> El {
         .range_value(d.plain(now), d.plain(low), d.plain(high))
         .on_drag(move |s: &mut App, g: &mut Drag, tx: &mut Tx| {
             let at = slid(g.x, g.w) * ((high - low) / d.stop()) as f32;
-            if g.phase != Phase::Up { d.set(s, low + at.round() as i64 * d.stop()) }
+            // A quick finger can be gone before a move was told, so where it lets go counts too.
+            if !g.cancelled() { d.set(s, low + at.round() as i64 * d.stop()) }
             if s.typing == Some(d) { fill_in(s, d) }
             tx.instant();
         })
