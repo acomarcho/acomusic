@@ -616,6 +616,40 @@ def letting_go_deletes():
     time.sleep(3)
     assert kept() == [] and ".lyrics" not in folder() and ".m4a" not in folder(), folder()
 
+def albums_move_to_a_fresh_install():
+    """Out through Android's save screen and, in an app without any data, back in through its file list."""
+    file = "/sdcard/Download/acomusic-albums.json"
+    sh(f"rm -f /sdcard/Download/acomusic-albums*; content call --uri content://media --method scan_volume --arg external_primary")
+    fresh()
+    press(SMALL["Library"])
+    tap("Export albums")
+    tap("Select all")
+    until("four ticks", lambda: find("4 albums"))
+    shot("50-export")
+    tap("Export")
+    tap(until("Android's save button", lambda: [n for n in names() if n.lower() == "save"])[0])
+    until("the library again", lambda: find("New album"))
+    until("the file", lambda: '"version": 1' in text(f"cat {file}"))
+    out = library()["albums"]
+    made = text(f"cat {file}")
+    with open(f"{SHOTS}/acomusic-albums.json", "w") as f: f.write(made)
+    assert [a["title"] for a in json.loads(made)["albums"]] == [a["title"] for a in out]
+
+    sh(f"pm clear {APP}")
+    launch()
+    press(SMALL["Library"])
+    until("an empty library", lambda: find("New album") and not find("Two"))
+    for title in "after the first import", "after the second":
+        tap("Import albums")
+        until("Android's file list", lambda: find("acomusic-albums.json"))
+        shot("51-import")
+        tap("acomusic-albums.json")
+        until(f"the albums {title}", lambda: find("Two"))
+        time.sleep(1)
+        shot("52-imported")
+        strip = lambda albums: [(a["title"], a["songs"]) for a in albums]
+        assert strip(library()["albums"]) == strip(out), library()["albums"]
+
 def find_a_song_and_keep_it():
     """A first run of the app: search for real, play, keep the song in a new album, play the album.
 
@@ -668,6 +702,12 @@ def pictures():
     tap(until("the offline page", lambda: [n for n in names() if n.startswith("Offline")])[0])
     time.sleep(1)
     both("offline")
+    press(SMALL["Library"])
+    tap("Export albums")
+    tap("Modal Soul")
+    tap("Two")
+    time.sleep(0.7)
+    both("export")
     press(SMALL["Now playing"])
     time.sleep(1)
     seek(0.3)
@@ -682,7 +722,7 @@ ASKED = [find_a_song_and_keep_it, pictures, rests_after_a_long_outage, rests_whe
 CASES = [an_album_changes_while_it_plays, keep_songs_while_the_offline_page_plays, network_lost_mid_song,
          ends_and_replays_many_times, network_lost_and_back, saving_survives_a_kill_and_a_lost_network,
          the_lock_screen_clock_stops_while_waiting, next_song_with_the_screen_off, saving_goes_on_after_home, lyrics,
-         back_closes_one_thing_at_a_time, play_from_library, paused_stays_paused, letting_go_deletes,
+         albums_move_to_a_fresh_install, back_closes_one_thing_at_a_time, play_from_library, paused_stays_paused, letting_go_deletes,
          pauses_for_a_phone_call, repeat_one_twice, turning_the_phone, comes_back_after_being_killed,
          plays_on_after_home, lock_screen_buttons]
 

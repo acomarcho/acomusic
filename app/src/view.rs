@@ -1,9 +1,9 @@
 //! The screens. One layout that adapts: icons run down the side on wide windows and along the
 //! bottom on phones.
 
-use crate::core::{Change, Repeat, Song, Source};
+use crate::core::{Album, Change, Repeat, Song, Source};
 use crate::ui::*;
-use crate::{App, Load, Page, Sheet, Side, icons};
+use crate::{App, Load, Page, Sheet, Side, albums, icons};
 use rune::{BackGestureEvent, Cx, Drag, El, GrowthSpec, Icon, Phase, ScrollSpec, Tx, col, el, icon, row, text};
 
 const WIDE: f32 = 720.0;
@@ -40,6 +40,7 @@ pub fn root(s: &App, cx: &mut Cx<App>) -> El {
         Page::Library => library(s, &f),
         Page::Album(id) => album(s, &f, id),
         Page::Offline => offline(s, &f),
+        Page::Export => export(s, &f),
         Page::History => history(s, &f),
     };
     let page = col().key("page").grow(1.0).min_h(0.0).min_w(0.0).items_center().child(page);
@@ -59,7 +60,7 @@ pub fn root(s: &App, cx: &mut Cx<App>) -> El {
     if let Some((words, _)) = &s.notice { root = root.child(notice(&f, words, playing, s.open)) }
     root.on_back_gesture(|s: &mut App, e, _: &mut Tx| match e {
         BackGestureEvent::Committed => s.back(),
-        _ => s.open || s.sheet != Sheet::None || matches!(s.page, Page::Album(_) | Page::Offline),
+        _ => s.open || s.sheet != Sheet::None || matches!(s.page, Page::Album(_) | Page::Offline | Page::Export),
     })
 }
 
@@ -79,7 +80,7 @@ fn nav(s: &App, f: &Frame) -> El {
     };
     let tabs = [
         tab("nav-search", "Search", &icons::SEARCH, Page::Search, s.page == Page::Search),
-        tab("nav-library", "Library", &icons::LIBRARY, Page::Library, matches!(s.page, Page::Library | Page::Album(_) | Page::Offline)),
+        tab("nav-library", "Library", &icons::LIBRARY, Page::Library, matches!(s.page, Page::Library | Page::Album(_) | Page::Offline | Page::Export)),
         tab("nav-history", "History", &icons::HISTORY, Page::History, s.page == Page::History),
     ];
     if f.wide {
@@ -253,12 +254,36 @@ fn retry(f: &Frame, why: &str, again: fn(&mut App)) -> El {
         .child(text(why.to_owned()).font(SMALL).color(f.t.dim).wrap().max_w(CARD).align(rune::Align::Center))
 }
 
-fn library(s: &App, f: &Frame) -> El {
+/// The side of a square in the grid of albums.
+fn tile_size(f: &Frame) -> f32 {
     let side = if f.wide { XL } else { M };
     let columns = if f.wide { 4.0 } else { 2.0 };
-    let room = f.width.min(COLUMN + side * 2.0 + if f.wide { HIT + M * 2.0 } else { 0.0 }) - side * 2.0
-        - if f.wide { HIT + M * 2.0 } else { 0.0 };
-    let size = ((room - M * (columns - 1.0)) / columns).floor();
+    let nav = if f.wide { HIT + M * 2.0 } else { 0.0 };
+    let room = f.width.min(COLUMN + side * 2.0 + nav) - side * 2.0 - nav;
+    ((room - M * (columns - 1.0)) / columns).floor()
+}
+
+/// An album in the grid. `over` is drawn on its cover.
+fn tile(s: &App, f: &Frame, a: &Album, over: El) -> El {
+    let size = tile_size(f);
+    let art = a.songs.first().and_then(|x| s.art(x, size, f.scale));
+    col().key(format!("album-{}", a.id)).role("button").label(a.title.clone()).focusable(true).w(size).gap(S)
+        .child(cover(f.t, art.as_ref(), size).press_scale(0.98).child(over))
+        .child(names(f.t, &a.title, "").grow(0.0))
+}
+
+fn grid(tiles: impl IntoIterator<Item = El>) -> El {
+    scroll("albums").child(row().w_full().px(S).flex_wrap().gap(M).children(tiles))
+}
+
+fn library(s: &App, f: &Frame) -> El {
+    let size = tile_size(f);
+    let mut head = row().w_full().h(HIT).center_y().gap(S)
+        .child(text("Library").font(TITLE).color(f.t.text).grow(1.0));
+    if !s.library.albums.is_empty() {
+        head = head.child(button(f.t, "export", "Export albums", &icons::EXPORT, false).on_press(|s: &mut App| s.go(Page::Export)));
+    }
+    head = head.child(button(f.t, "import", "Import albums", &icons::IMPORT, false).mr(-EDGE).on_press(|s: &mut App, tx: &mut Tx| s.import(tx)));
     let offline = (!s.library.kept.is_empty()).then(|| {
         col().key("offline").role("button").label("Offline").focusable(true).w(size).gap(S)
             .child(el().size(size, size).radius(RADIUS).fill(f.t.raised).center().press_scale(0.98)
@@ -268,20 +293,36 @@ fn library(s: &App, f: &Frame) -> El {
     });
     let albums = s.library.albums.iter().map(|a| {
         let id = a.id;
-        let art = a.songs.first().and_then(|x| s.art(x, size, f.scale));
-        col().key(format!("album-{id}")).role("button").label(a.title.clone()).focusable(true).w(size).gap(S)
-            .child(cover(f.t, art.as_ref(), size).press_scale(0.98))
-            .child(names(f.t, &a.title, "").grow(0.0))
-            .on_press(move |s: &mut App| s.go(Page::Album(id)))
+        tile(s, f, a, el()).on_press(move |s: &mut App| s.go(Page::Album(id)))
     });
-    let mut tiles: Vec<El> = offline.into_iter().chain(albums).collect();
-    tiles.push(
-        el().key("album-new").role("button").label("New album").focusable(true).size(size, size).radius(RADIUS)
-            .border(1.0, f.t.line).hover_fill(f.t.raised).center().child(icon(&icons::PLUS, ICON).color(f.t.dim))
-            .on_press(|s: &mut App| new_album(s)),
-    );
-    let grid = row().w_full().px(S).flex_wrap().gap(M).children(tiles);
-    page(f, None, scroll("albums").child(grid))
+    let new = el().key("album-new").role("button").label("New album").focusable(true).size(size, size).radius(RADIUS)
+        .border(1.0, f.t.line).hover_fill(f.t.raised).center().child(icon(&icons::PLUS, ICON).color(f.t.dim))
+        .on_press(|s: &mut App| new_album(s));
+    page(f, Some(head), grid(offline.into_iter().chain(albums).chain([new])))
+}
+
+/// The library's albums to tick, all at once if need be, and then save to a file.
+fn export(s: &App, f: &Frame) -> El {
+    let count = s.picked.len();
+    let all = count == s.library.albums.len();
+    let title = if count == 0 { "Export albums".into() } else { albums(count) };
+    let head = row().w_full().h(HIT).center_y().gap(S)
+        .child(button(f.t, "back", "Back", &icons::BACK, true).ml(-EDGE).on_press(|s: &mut App| s.go(Page::Library)))
+        .child(text(title).font(TITLE).color(f.t.text).truncate().grow(1.0).min_w(0.0))
+        .child(toggle(f.t, "pick-all", if all { "Select none" } else { "Select all" }, &icons::ALL, all).on_press(move |s: &mut App| {
+            s.picked = if all { vec![] } else { s.library.albums.iter().map(|a| a.id).collect() };
+        }));
+    let done = primary(f.t, "export-picked", "Export", &icons::EXPORT);
+    let head = head.child(if count == 0 { done.opacity(0.3) } else { done.on_press(|s: &mut App, tx: &mut Tx| s.export(tx)) });
+    let tiles = s.library.albums.iter().map(|a| {
+        let (id, on) = (a.id, s.picked.contains(&a.id));
+        let size = tile_size(f);
+        let mark = row().absolute(0.0, 0.0).w(size).padding(S).justify_end().child(tick(f.t, on));
+        tile(s, f, a, mark).role("checkbox").on_press(move |s: &mut App| {
+            if on { s.picked.retain(|x| *x != id) } else { s.picked.push(id) }
+        })
+    });
+    page(f, Some(head), grid(tiles))
 }
 
 /// Makes an album and opens it with the title ready to be typed over.

@@ -23,6 +23,14 @@ Changes (`load`, `play`, `next`, `keep`, ...) answer `{"state","start","saved"}`
 
 `missing` says that the current song can't be fetched now. If the Offline page plays and a later song in the queue is on the device, that one becomes current. Otherwise nothing changes, and the app keeps trying.
 
+`export {albums: [ids]}` answers the text of an album file, and `import {text}` adds such a file to the library, answering like any change. The file, `acomusic-albums.json`, is plain JSON:
+
+```json
+{ "format": "acomusic-albums", "version": 1, "albums": [{ "title": "Late night", "songs": [Song, ...] }] }
+```
+
+Import goes by title. An album whose songs are all in one of that name here is left alone, so importing twice changes nothing. Another adds its songs at the end of an album of that name, unless that one already stands for a different album of the file; then it becomes a new album. A file with another `format` or `version`, or with a song id that isn't a YouTube id, is refused as a whole, as is one with more than 5,000 songs or that would make the library larger than 6 MB (the app reads it in one piece of up to 8). `version` goes up only when an older app would read the new file wrong.
+
 `fetch {id}` adds the next piece of a song to its file and answers `{"file","have","bytes"}`. Call it until `have` equals `bytes`, or stop at any point: the next call goes on from there, also after a restart. `save {song}` does the same for a song to keep, and with the last piece also saves its cover and lyrics.
 
 Files live in `dir/songs`: `ID.part` while a song grows, `ID.m4a` when it is whole, `ID.link` in between, `ID.jpg` and `ID.lyrics` for kept songs. Songs nobody keeps are a cache of at most 256 MB.

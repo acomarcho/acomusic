@@ -1,0 +1,66 @@
+namespace acomusic
+
+/// What a file of exported albums looks like. It is made to be read by people too, and holds nothing
+/// that only means something on one device, such as album ids or which songs are kept offline.
+@derive(std.Json)
+struct AlbumFile {
+    format: str
+    /// Goes up when a file changes so that an older app would read it wrong.
+    version: u64
+    albums: Vec<FileAlbum>
+}
+
+@derive(std.Json)
+struct FileAlbum { title: str, songs: Vec<Song> }
+
+const FORMAT: str = "acomusic-albums"
+const VERSION: u64 = 1
+
+/// The most songs in one file, so that reading it back stays quick. Hundreds of albums fit.
+const SONGS_MAX: u64 = 5_000
+/// The library is read in one piece, up to 8 MB. An import stops well before that.
+const LIBRARY_MAX: u64 = 6_000_000
+
+/// The file for these albums, in the order of the library.
+pub fn export_albums(s: State, ids: Vec<u64>) -> str fails { ApiError } {
+    let albums = [FileAlbum { title: a.title.clone(), songs: a.songs.clone() } for a in s.albums if ids.contains(a.id)]
+    if too_many(albums) { fail .TooManySongs }
+    std.json.encode_pretty(AlbumFile { format: FORMAT, version: VERSION, albums })
+}
+
+/// Adds the albums of a file. One whose songs are all in an album of that name already is left alone, so
+/// importing a file twice changes nothing. Another gives its songs to an album of that name, but not to
+/// one that stands for a different album of the file. Without such an album it becomes a new one.
+pub fn import_albums(mut s: State, text: str) fails { ApiError } {
+    let file = try { std.json.decode<AlbumFile>(text)? } catch { std.json.Bad { .. } => fail .BadFile }
+    if file.format != FORMAT || file.version != VERSION { fail .BadFile }
+    if file.albums.any({ a => a.songs.any({ x => !is_id(x.id) }) }) { fail .BadFile }
+    if too_many(file.albums) { fail .TooManySongs }
+
+    let missing = [a.clone() for a in file.albums if !s.albums.any({ x => holds(x, a) })]
+    let open = [x.clone() for x in s.albums if !file.albums.any({ a => holds(x, a) })]
+    for a in missing {
+        let new = s.next_id
+        let album = take(mut open, a.title) ?? new
+        if album == new { let _ = apply(mut s, .CreateAlbum { title: a.title.clone() })? }
+        for song in a.songs { let _ = apply(mut s, .AddSong { album, song: song.clone() })? }
+    }
+    if std.json.encode(s).len() > LIBRARY_MAX { fail .TooManySongs }
+}
+
+fn holds(here: Album, a: FileAlbum) -> bool {
+    here.title == a.title && !a.songs.any({ x => !here.songs.any({ y => y.id == x.id }) })
+}
+
+/// Takes the first album of this name out of `open` and answers its id.
+fn take(mut open: Vec<Album>, title: str) -> Option<u64> {
+    let i = open.find_index({ x => x.title == title }) ?? return .None
+    let a = open.remove(i) ?? return .None
+    .Some(a.id)
+}
+
+fn too_many(albums: Vec<FileAlbum>) -> bool {
+    let n = 0
+    for a in albums { n += a.songs.len() }
+    n > SONGS_MAX
+}

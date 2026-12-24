@@ -292,3 +292,44 @@ Albums, history and kept songs stay, and so does the queue. It only forgets whic
 ## Not done
 - No real phone, and nobody listened: the sound was off. The tests jump near the end of each song.
 - A full disk while the Offline page plays was only read in the code, not tried. If the disk fills in the middle of a song, the music still stops with an error where the downloaded part ends, as before.
+
+# Round 5: albums out to a file and back in (2026-12-24)
+
+Branch `feat/album-export`, on top of round 4.
+
+## Goal of this round
+Albums survive a new phone: pick one, some or all, save them to a file with the system's own save screen, and import that file on any device with acomusic, Android or Mac. Albums that are there already are not doubled.
+
+## Decisions
+1. **The file is JSON with everything the library knows about a song** (YouTube id, title, artist, album, length, cover link), indented so a person can read it. The id is what brings a song back; the names still say what it was if YouTube ever drops it. CSV was the other candidate: no good place for a song list inside an album.
+2. **Left out: album ids and which songs are kept offline.** Both mean something on one device only.
+3. **Import goes by title.** Same title is the same album: it gets the songs it misses at its end and keeps its own. Two albums may share a title ("New album" is the default), so first every album of the file whose songs are all in one of that name is done. The others go to an album of that name that holds none of the file's, or become new. Looked at instead: a lasting id in every album. It would survive a rename, but albums made so far don't have one.
+4. **Import takes the same steps as a person** (create album, add song), so it follows every rule those have. For example, songs imported into the album that plays join the queue.
+5. **Picking has its own page**, with the library's grid and a tick on every cover. One button ticks all. Nothing is ticked at first, so a tap on an album always adds it: one, some and all are each three taps. An extra export button on the album page would have saved one tap for a single album, but on a phone that header has no room left.
+6. **Save and open, not share.** Android's save screen offers the phone's folders, and the Mac has its own window. Rune has both (`pick_save_file`, `pick_file`).
+7. **At most 5,000 songs in a file, and an import stops before the library is larger than 6 MB.** The app takes the library in one piece of up to 8 MB, so one bigger file could have locked it for good. Found by the reviewer.
+
+## Log of this round
+- The Mac needs Rune's `native-file-dialog` feature for its save and open windows. Without it Rune answers with an error text.
+- In one of three runs Android's file list showed the new file as "0 B". The file itself was whole each time. Rune tells Android the file is finished before writing it. With a pause of 2 s before the write it stays "0 B" every time. Reported: https://github.com/anomalyco/rune/issues/11963.
+- A script can't press Save in the Mac's window: its inside belongs to another process, and a picture of it comes out blank. So `mac-drive.sh transfer` opens the real window and then answers it with a path. On Android the test taps the real buttons.
+- The first rule for albums with one name matched identical ones first and then took any with that title. A reviewer broke it: export two called "New album", delete one, add a song to the other, import. The deleted one's song landed in the wrong album and another was doubled. The rule in decision 3 replaced it. A random test now changes albums between export and import, and checks that nothing of the file is missing, nothing here is lost, no album is doubled, and a second import changes nothing (300 random runs).
+
+## Results of this round
+| | Result |
+|---|---|
+| Core tests | 80 of 80, 11 new |
+| Button tests, headless | 29 of 29, 4 new |
+| Android, real app, two emulators | 7 of 7 in 280 s, 1 new: tap through Android's own save screen, wipe the app, import, import again |
+| Mac, real app, new `transfer` script, light and dark | export, delete both albums, import, import again |
+| Android to Mac | the file the Android app wrote gave the Mac app the same 4 albums, song for song |
+| Mac playback, `album` and `offline` scripts | ran through |
+
+The other 15 Android cases ran afterwards: 15 of 15 in 171 s.
+
+## Not done
+- No real phone, and Google Drive as a place to save was not tried: the emulator has no account. Because of https://github.com/anomalyco/rune/issues/11963 it could take the file while it is still empty, so save into Downloads and copy it from there.
+- An album renamed after the export comes back under its old name, next to the renamed one.
+- An album that is deleted, while another of the same name has all its songs, does not come back: every song is still there.
+- From reading Rune, not tried: if Android closes the app while its save screen is open, the file stays empty and the app doesn't say so. "Exported" doesn't show either.
+- A cover link in a file is taken as it is, so a file made by someone else could point one at their own server.

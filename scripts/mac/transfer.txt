@@ -1,0 +1,42 @@
+# Exports every album through the system's save window, deletes them, and imports the file again.
+peek
+click 38 130
+wait 1.5
+shot 1-library.png
+click 876 78
+wait 0.8
+click 864 78
+wait 0.8
+shot 2-picked.png
+click 916 78
+wait 2.5
+choose RUN/albums.json
+wait 3
+shot 4-exported.png
+albums
+click 285 200
+wait 0.8
+click 812 78
+wait 0.8
+click 812 78
+wait 0.8
+click 285 200
+wait 0.8
+click 812 78
+wait 0.8
+click 812 78
+wait 0.8
+albums
+shot 5-gone.png
+click 928 78
+wait 2.5
+choose RUN/albums.json
+wait 4
+albums
+shot 7-back.png
+click 928 78
+wait 2.5
+choose RUN/albums.json
+wait 4
+albums
+quit

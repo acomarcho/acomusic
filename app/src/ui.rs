@@ -43,7 +43,7 @@ pub fn theme<S>(cx: &Cx<S>) -> Theme {
 
 /// A 44-point icon button. `label` is for screen readers and tooltips, never drawn.
 pub fn button(t: Theme, key: &str, label: &str, i: &'static Icon, on: bool) -> El {
-    el().key(key.to_owned()).role("button").label(label.to_owned()).focusable(true)
+    el().key(key.to_owned()).role("button").label(label.to_owned()).help(label.to_owned()).focusable(true)
         .size(HIT, HIT).center().radius(RADIUS).hover_fill(t.hover)
         .child(icon(i, ICON).color(if on { t.text } else { t.dim }))
 }
@@ -62,7 +62,7 @@ pub const EDGE: f32 = (HIT - ICON) / 2.0;
 
 /// The one filled button on a screen.
 pub fn primary(t: Theme, key: &str, label: &str, i: &'static Icon) -> El {
-    el().key(key.to_owned()).role("button").label(label.to_owned()).focusable(true)
+    el().key(key.to_owned()).role("button").label(label.to_owned()).help(label.to_owned()).focusable(true)
         .size(HIT, HIT).center().radius(RADIUS).fill(t.text).press_scale(0.96)
         .child(icon(i, ICON).color(t.bg))
 }
@@ -75,6 +75,12 @@ pub fn cover(t: Theme, art: Option<&Pixels>, size: f32) -> El {
             .child(el().absolute(0.0, 0.0).size(size, size).radius(RADIUS).border(1.0, t.line)),
         None => frame.child(icon(&icons::DISC, (size * 0.4).min(XL)).color(t.faint)),
     }
+}
+
+/// The round tick on something that can be picked.
+pub fn tick(t: Theme, on: bool) -> El {
+    let ring = el().size(L, L).radius(L / 2.0).center();
+    if on { ring.fill(t.text).child(icon(&icons::CHECK, M).color(t.bg)) } else { ring.fill(t.bg).border(1.0, t.dim) }
 }
 
 /// Title over a dimmer second line, both cut to one line.

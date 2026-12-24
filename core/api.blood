@@ -24,6 +24,9 @@ pub enum Request {
     DeleteAlbum { id: u64 }
     AddSong { album: u64, song: Song }
     RemoveSong { album: u64, song: str }
+    /// Answers with the text of a file that `Import` takes back, on this device or another.
+    Export { albums: Vec<u64> }
+    Import { text: str }
     History { query: str }
     Search { query: str }
     /// The next page of a search, without the songs whose ids are in `have`.
@@ -47,6 +50,8 @@ struct View { state: State, start: bool, saved: Vec<str> }
 pub enum ApiError {
     BadRequest
     NotFound
+    BadFile
+    TooManySongs
     Store { why: StoreError }
     YouTube { why: acomusic.yt.Error }
     Song { why: SongError }
@@ -61,6 +66,8 @@ pub fn call(dir: str, body: str) -> str needs { std.sys.Fs, std.sys.Clock, http.
     } catch {
         ApiError.BadRequest => "{\"err\":\"bad request\"}"
         ApiError.NotFound => "{\"err\":\"not found\"}"
+        ApiError.BadFile => "{\"err\":\"this isn't an acomusic album file\"}"
+        ApiError.TooManySongs => "{\"err\":\"too many songs for one file\"}"
         ApiError.Store { why } => match why {
             .Io => "{\"err\":\"can't save on this device\"}"
             .Damaged => "{\"err\":\"a saved file was damaged, starting a new one\"}"
@@ -100,6 +107,7 @@ fn handle(dir: str, move req: Request) -> str needs { std.sys.Fs, std.sys.Clock,
             }
             return "null"
         }
+        .Export { albums } => return std.json.encode(export_albums(stored(try load_state(dir))?, albums)?)
         .Search { query } => return std.json.encode(online(try acomusic.yt.search(query))?)
         .More { next, have } => return std.json.encode(online(try acomusic.yt.more(next, have))?)
         .Fetch { id } => return std.json.encode(got(try fetch(dir, id))?)
@@ -148,7 +156,7 @@ fn stored<T>(move r: Result<T, StoreError>) -> T fails { ApiError } {
 /// Changes the state and says whether the current song should start from the top.
 fn apply(mut s: State, move req: Request) -> bool fails { ApiError } {
     match move req {
-        .Load | .Played | .Missing | .History { .. } | .Search { .. } | .More { .. } | .Fetch { .. } | .Save { .. } | .Lyrics { .. } => false
+        .Load | .Played | .Missing | .Export { .. } | .History { .. } | .Search { .. } | .More { .. } | .Fetch { .. } | .Save { .. } | .Lyrics { .. } => false
         .Play { songs, at } => s.queue.play(move songs, at, .None)
         .PlayList { list, at } => {
             let songs = match list {
@@ -206,6 +214,7 @@ fn apply(mut s: State, move req: Request) -> bool fails { ApiError } {
             s.queue.leave(.Album { id: album }, song)
             false
         }
+        .Import { text } => { import_albums(mut s, text)?; false }
     }
 }
 

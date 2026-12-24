@@ -28,7 +28,8 @@ class Run:
     def __init__(self, folder, words):
         self.words = words
         load = lambda name: json.load(open(f"{folder}/dev.acomusic.app/{name}"))
-        self.lib, self.plays = load("library.json"), load("history.json")
+        self.lib = load("library.json")
+        self.plays = load("history.json") if os.path.exists(f"{folder}/dev.acomusic.app/history.json") else []
         self.queue = [s["title"] for s in self.lib["queue"]["songs"]]
         self.at = self.lib["queue"]["at"]
         self.albums = {a["title"]: [s["title"] for s in a["songs"]] for a in self.lib["albums"]}
@@ -43,7 +44,8 @@ class Run:
 
 def run(scene, *steps, size="1080x760", searches=()):
     """A step is a key to tap, ("double-tap", key), ("type", text), ("key", name), ("scroll", points) in
-    the results, or ("wait", seconds). `searches` answers each search or page in turn."""
+    the results, ("file", path) to answer the system's file window with (None cancels), or ("wait", seconds).
+    `searches` answers each search or page in turn."""
     events, t = [], 0.4
     for step in steps:
         if isinstance(step, str):
@@ -52,6 +54,8 @@ def run(scene, *steps, size="1080x760", searches=()):
             events.append({"t": t, "type": "scroll", "key": "results", "dy": -step[1]})
         elif step[0] == "wait":
             t += step[1] - 0.7
+        elif step[0] == "file":
+            events.append({"t": t, "type": "file-dialog", "path": step[1]} if step[1] else {"t": t, "type": "file-dialog-cancel"})
         else:
             field = {"type": "text", "key": "name"}.get(step[0], "key")
             events.append({"t": t, "type": step[0], field: step[1]})
@@ -62,7 +66,7 @@ def run(scene, *steps, size="1080x760", searches=()):
         for i, reply in enumerate(searches, 1):
             json.dump(reply, open(f"{d}/searches/{i}.json", "w"))
         p = subprocess.run(
-            [APP, "--tree", f"{d}/tree.json", "--scene", scene, "--size", size, "--script", f"{d}/script.json", "--at", str(t)] + ["--realtime"] * bool(searches),
+            [APP, "--tree", f"{d}/tree.json", "--scene", scene, "--size", size, "--script", f"{d}/script.json", "--at", str(t)] + ["--realtime"] * (bool(searches) or any(s[0] == "file" for s in steps)),
             env=os.environ | {"RUNE_DIRS_ROOT": d, "ACOMUSIC_OFFLINE": "1", "ACOMUSIC_SEARCHES": f"{d}/searches"}, capture_output=True, text=True, timeout=50)
         assert p.returncode == 0, p.stderr[-600:]
         return Run(f"{d}/data", open(f"{d}/tree.json").read())
@@ -187,6 +191,56 @@ def songs_let_go_while_the_offline_page_plays_leave_it():
     r = run("offline", "play-offline", "nav-library", "album-1", "keep-album")
     assert len(r.queue) == 1 and r.lib["kept"] == [] and len(r.albums["Modal Soul"]) == 5, r.queue
 
+def exported(*picks, size="1080x760"):
+    """Exports these albums from the library and returns the path of the file, its content and the run."""
+    path = tempfile.mktemp(".json", dir=FILES)
+    r = run("library", "export", *picks, "export-picked", ("file", path), size=size)
+    return path, json.load(open(path)), r
+
+def export_one_some_or_all_albums():
+    titles = lambda picks: [a["title"] for a in exported(*picks)[1]["albums"]]
+    assert titles(["album-2"]) == ["Champloo"]
+    assert titles(["album-3", "album-1"]) == ["Modal Soul", "Late night"]
+    assert titles(["pick-all"]) == ["Modal Soul", "Champloo", "Late night"]
+    assert titles(["pick-all", "album-1"]) == ["Champloo", "Late night"]
+    # Nothing ticked: no file window opens, so the next tick still lands.
+    assert "1 album" in run("library", "export", "pick-all", "pick-all", "export-picked", "album-1").words
+
+def albums_move_to_a_fresh_install():
+    for size in ["1080x760", "390x844"]:
+        path, file, old = exported("pick-all", size=size)
+        assert "Exported 3 albums" in old.words and "pick-all" not in old.words
+        new = run("empty", "nav-library", "import", ("file", path), size=size)
+        assert "Added 3 albums" in new.words
+        content = lambda r: [(a["title"], a["songs"]) for a in r.lib["albums"]]
+        assert content(new) == content(old) == [(a["title"], a["songs"]) for a in file["albums"]]
+        assert "export" in new.words and len(new.albums["Modal Soul"]) == 5
+
+# An app without data that just got the albums of a file. Nothing plays there, so no other notice gets in the way.
+def moved(path, *steps): return run("empty", "nav-library", "import", ("file", path), *steps)
+
+def importing_again_doubles_nothing():
+    path, _, old = exported("pick-all")
+    assert run("library", "import", ("file", path)).lib == old.lib
+    r = moved(path, "import", ("file", path))
+    assert "Nothing new in this file" in r.words and len(r.albums) == len(r.lib["albums"]) == 3
+    # One album is gone and one lacks a song.
+    r = moved(path, "album-2", "delete", "delete", "album-1", "remove-0", "back", "import", ("file", path))
+    assert "Added 1 album, updated 1" in r.words
+    assert {t: sorted(s) for t, s in r.albums.items()} == {t: sorted(s) for t, s in old.albums.items()}, r.albums
+
+def a_wrong_file_or_none_changes_nothing():
+    path, _, _ = exported("pick-all")
+    before = moved(path).lib
+    r = moved(path, "import", ("file", f"{ROOT}/app/fixtures/songs.json"))
+    assert "this isn't an acomusic album file" in r.words and r.lib == before
+    r = moved(path, "import", ("file", f"{ROOT}/app/fixtures/song-head.m4a"))
+    assert "couldn't read the file" in r.words and r.lib == before
+    assert moved(path, "import", ("file", None)).lib == before
+    r = moved(path, "export", "album-1", "export-picked", ("file", "/nowhere/albums.json"))
+    assert "couldn't save the file" in r.words and "1 album" in r.words, "the ticks stay, to try again"
+    assert "1 album" in moved(path, "export", "album-1", "export-picked", ("file", None)).words
+
 def phone_opens_and_closes_the_player():
     r = run("playing", "bar", size="390x844")
     assert "now-play" in r.words
@@ -265,7 +319,8 @@ CASES = [scrolling_loads_more_before_the_end, rows_keep_their_place_when_more_ar
          play_from_search, play_an_album_and_skip, next_stops_at_the_end, repeat_goes_round, add_to_an_album_and_take_out,
          songs_added_while_an_album_plays_join_it, songs_taken_out_while_an_album_plays_leave_it,
          add_to_the_queue, take_out_of_the_queue, make_name_and_delete_an_album, a_double_tap_removes_no_more_than_one_thing, find_in_history, typing_never_reaches_the_player, keep_songs_offline, the_offline_page,
-         songs_kept_while_the_offline_page_plays_join_it, songs_let_go_while_the_offline_page_plays_leave_it, phone_opens_and_closes_the_player]
+         songs_kept_while_the_offline_page_plays_join_it, songs_let_go_while_the_offline_page_plays_leave_it,
+         export_one_some_or_all_albums, albums_move_to_a_fresh_install, importing_again_doubles_nothing, a_wrong_file_or_none_changes_nothing, phone_opens_and_closes_the_player]
 
 def check(case):
     try:
@@ -276,7 +331,7 @@ def check(case):
 
 if __name__ == "__main__":
     os.makedirs(WORK, exist_ok=True)
-    with ThreadPoolExecutor(6) as pool:
+    with tempfile.TemporaryDirectory(dir=WORK) as FILES, ThreadPoolExecutor(6) as pool:
         out = list(pool.map(check, [c for c in CASES if not sys.argv[1:] or c.__name__ in sys.argv[1:]]))
     print("\n".join(line for line, _ in out))
     sys.exit(not all(ok for _, ok in out))
