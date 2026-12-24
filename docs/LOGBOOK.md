@@ -71,7 +71,7 @@ Done means, on both targets:
 - Nobody has listened to it. Tests read the player's clock and Android's mixer, with the sound off.
 - No real phone. Android ran only in an arm64 emulator on the Mac.
 - VoiceOver, physical media keys and the edge swipe back were not tried.
-- After a network cut mid-song, the clock on Android's lock screen runs ahead by about the length of the cut.
+- After a network cut mid-song, the clock on Android's lock screen ran ahead by about the length of the cut. (Fixed in round 2.)
 - Songs didn't start when the disk was full, because the queue is saved first. (Fixed in round 2.)
 - The Mac app has no Apple developer signature and the APK uses a debug key.
 - It all rests on YouTube's private API, which can change any day.
@@ -140,3 +140,8 @@ Sizes to beat (v0.1.1): Mac binary 14,787,584, `.app` 14,817,817, zip 9,279,186,
 - **Blood 0.0.21** replaces 0.0.19. Its fix for Android's name lookups let us drop 20 lines of C and a Blood file. It shares the connect time between a server's addresses, and YouTube has 8, so our 3 s became 375 ms each. Servers 360 ms away connected in 3 of 3 tries on 0.0.19, 0 of 3 on 0.0.21, and 3 of 3 once the second try may take 8 s (blood#3254). Cost: a dead network is noticed after 11 s instead of 6, the zip grew 32 KB and the APK 45 KB.
 - Review, first round. Fixed: a full disk left no room to save the library, so nothing would play (the unfinished song now goes); jumping back during an outage stayed silent on Android, because Rune's thread waits for bytes and hears nothing (it gets a new player); bytes without their link could mix two files (they start over); a cover that failed on a lost network was never tried again; one song YouTube changed held up the rest of an album; a phone waiting to play for hours could not sleep (after about 5 minutes the music is paused, and the fetching goes on).
 - Not changed: letting go of an album also lets go of its songs in other albums. A song is on the device or it isn't, and every row shows which.
+- Review, second to fourth round. Fixed: the lock screen kept saying "playing" after the app had given up, and the phone stayed awake; a song without a cover held up every download behind it; a busy YouTube server (429, 503) counted as a refused song, so good songs were skipped; the next song was fetched ahead only once, so a queue built by hand had gaps; pressing play after a long outage could do nothing for a minute; a song without lyrics showed an error offline.
+- The long outage test then found that Rune's Android player tells an old position right after play, and the lock screen kept it. The app now corrects the lock screen when it strays by more than 1.5 s, and says "buffering" while the music waits, which stops Android's clock.
+- Six minutes without network: Android pauses after about 5 minutes and lets the phone sleep, and the next press of play goes on at once. On the Mac Apple's player gives up after 4.5 minutes of waiting, gets a successor, and goes on from the same second.
+- Not changed: "Saving songs" shows no notification on Android 13 and later unless the user allows notifications, because the app doesn't ask. The songs are saved anyway and the app shows the progress.
+- Not changed: after the app was swiped away during a download, saving goes on, but Android may stop it when the app is left again before the next song is done. It goes on when the app is opened.
