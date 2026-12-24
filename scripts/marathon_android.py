@@ -70,7 +70,7 @@ def watch(songs):
 
 def judge(file, since, songs):
     """A song is whole when it ran for its length before the next one began, with no wait or pause."""
-    form = r"^(\d\d-\d\d [\d:.]+).*state=(\w+).*position=(\d+).*speed=([\d.]+)"
+    form = r"^(\d\d-\d\d [\d:.]+).*state=(\w+)\(\d\), position=(\d+).*speed=([\d.]+)"
     seen = [m.groups() for m in map(lambda l: re.search(form, l), sorted(set(open(file)))) if m and m[1] >= since]
     seen = [(datetime.datetime.strptime("2000-" + t, "%Y-%m-%d %H:%M:%S.%f"), state, int(at), float(speed)) for t, state, at, speed in seen]
     # A song's news comes in a burst: loading, then running from 0.
@@ -78,15 +78,17 @@ def judge(file, since, songs):
     for now in seen:
         if bursts and now[2] == 0 and (now[0] - bursts[-1][-1][0]).total_seconds() < 4: bursts[-1].append(now)
         elif now[2] == 0 and now[1] == "PLAYING": bursts.append([now])
-        else: bursts[-1].append(now)
+        elif bursts: bursts[-1].append(now)
     good = 0
     for song, burst, after in zip(songs, bursts, bursts[1:] + [None]):
         began = next(n[0] for n in burst if n[3] == 1)
-        ended = after[0][0] if after else burst[-1][0] if burst[-1][1] == "PAUSED" else None
+        paused = next((n[0] for n in burst if n[1] == "PAUSED"), None)
+        ended = paused or after and after[0][0]
         if not ended: print(f"playing {song['title'][:40]}"); break
         ran = (ended - began).total_seconds()
+        if paused and song != songs[-1]: ran = 0
         # YouTube rounds lengths up, by up to a second.
-        breaks = sum(n[2] > 0 for n in burst[:-1])
+        breaks = sum(n[2] > 0 and n[1] != "PAUSED" for n in burst)
         ok = song["secs"] - 1.5 < ran < song["secs"] + 1.5 and not breaks
         good += ok
         print(f"{'ok ' if ok else 'BAD'} {song['id']} loaded in {(began - burst[0][0]).total_seconds():.1f} s, ran {ran:7.1f} s, listed {song['secs']:4}, breaks {breaks}  {song['title'][:40]}")
