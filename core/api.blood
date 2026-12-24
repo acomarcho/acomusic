@@ -78,7 +78,8 @@ fn trouble(why: acomusic.yt.Error) -> str {
             "{\"err\":\"can't reach YouTube\"}"
         }
         .Refused { why } => "{\"err\":${std.json.encode(why)},\"refused\":true}"
-        .Changed { .. } => "{\"err\":\"YouTube changed something\"}"
+        // For this song at least, so the rest of an album goes on.
+        .Changed { .. } => "{\"err\":\"YouTube changed something\",\"refused\":true}"
     }
 }
 
@@ -105,8 +106,9 @@ fn handle(dir: str, move req: Request) -> str needs { std.sys.Fs, std.sys.Clock,
     let gone: Vec<str> = match req { .LetGo { ids } => ids.clone(), _ => [] }
     let s = stored(try load_state(dir))?
     let start = apply(mut s, move req)?
-    stored(try save_state(dir, s))?
+    // First, because on a full disk this is what makes room to save.
     for id in gone { if !(s.queue.current() is .Some(now) && now.id == id) { drop_files(dir, id) } }
+    stored(try save_state(dir, s))?
     std.json.encode(view_of(dir, move s, start))
 }
 

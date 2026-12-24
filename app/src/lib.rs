@@ -327,10 +327,10 @@ impl App {
     fn save_songs(&mut self) {
         if self.saver.full { return }
         let missing = |x: &&Song| !self.library.saved.contains(&x.id) && !self.saver.refused.contains(&x.id);
-        let todo = self.library.kept.iter().filter(missing).cloned().collect();
-        self.saver.follow(todo, &self.handle);
+        let todo: Vec<Song> = self.library.kept.iter().filter(missing).cloned().collect();
         #[cfg(target_os = "android")]
-        phone::tell_saving(self.saver.left);
+        phone::tell_saving(todo.len());
+        self.saver.follow(todo, &self.handle);
     }
 
     /// News about a song to keep: how much of it is here, from 0 to 1.
@@ -352,7 +352,6 @@ impl App {
             self.save_songs();
         } else {
             self.saver.full = true;
-            self.saver.left = 0;
             #[cfg(target_os = "android")]
             phone::tell_saving(0);
         }

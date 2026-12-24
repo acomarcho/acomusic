@@ -3,7 +3,7 @@
 
 Several silent copies of a `--features drive` build run side by side, each with its own data folder.
 Streamed songs come from YouTube while they play. For `saved`, a first run keeps them offline, then they
-play in a process macOS denies all network.
+play in a process that macOS keeps away from the network.
 
   OUT=drive scripts/build-mac.sh --features drive
   scripts/marathon.py streamed|saved [copies]     start it, about 45 minutes with 5 copies
@@ -15,6 +15,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HOST = os.environ.get("MAC", "macbook")
 SONGS = json.load(open(f"{ROOT}/app/fixtures/marathon.json"))
 BASE = "acomusic-build/drive"
+# The app may only talk to itself, which it does to hand songs to Apple's player.
+SANDBOX = """sandbox-exec -p '(version 1)(allow default)(deny network*)(allow network* (local ip "localhost:*"))(allow network* (remote ip "localhost:*"))'"""
 
 
 def ssh(command, stdin=None):
@@ -41,7 +43,7 @@ def start(kind, copies):
                   f"printf 'keep\\nuntil saved\\nquit\\n' > {run}/keep.txt",
                   f"printf 'play\\nuntil over\\nwait 2\\nquit\\n' > {run}/play.txt"]
         app = f"env RUNE_OPEN_INACTIVE=1 RUNE_DIRS_ROOT=$PWD/{run}/root %s acomusic.app/Contents/MacOS/acomusic --drive {run}/%s.txt --log {run}/%s.txt 2>>{run}/stderr.txt"
-        play = app % ("sandbox-exec -p '(version 1)(allow default)(deny network*)'" if kind == "saved" else "", "play", "log")
+        play = app % (SANDBOX if kind == "saved" else "", "play", "log")
         keep = app % ("", "keep", "keep-log")
         lines.append(f"nohup sh -c {json.dumps((keep + '; ' if kind == 'saved' else '') + play)} > /dev/null 2>&1 < /dev/null &")
     ssh("sh -s", "\n".join(lines) + "\n")

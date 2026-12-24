@@ -48,7 +48,7 @@ fn answer(mut to: &TcpStream) -> io::Result<bool> {
         }
     }
     if path.is_empty() { return Ok(false) }
-    let (id, kind) = path[1..].split_once('.').unwrap_or_default();
+    let (id, kind) = path.trim_start_matches('/').split_once('.').unwrap_or_default();
     let song = SONGS.lock().unwrap().as_ref().and_then(|s| s.get(&id.parse().ok()?)?.upgrade());
     let Some(song) = song else {
         to.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n")?;

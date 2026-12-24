@@ -46,7 +46,7 @@ pub fn save_state(dir: str, s: State) needs { std.sys.Fs } fails { StoreError } 
     let path = std.path.join(dir, "library.json")
     try { save(path, s)? } catch {
         // Likely a full disk, and cached songs can go.
-        StoreError.Io => { if make_room(dir, "") > 0 { save(path, s)? } else { fail .Io } }
+        StoreError.Io => { if tidy(dir, s, "", 0) > 0 { save(path, s)? } else { fail .Io } }
         _ => ?
     }
 }

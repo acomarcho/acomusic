@@ -14,8 +14,8 @@ const SKIM: Duration = Duration::from_millis(400);
 /// Pauses between tries when a piece doesn't come. The last one repeats.
 const WAITS: [Duration; 3] = [Duration::from_secs(1), Duration::from_secs(3), Duration::from_secs(10)];
 
-/// Tries before a song that never began is given up, about five minutes. Music that starts by itself
-/// much later would only startle.
+/// Tries before the music is paused, about five minutes. Much later it would only startle, and a phone
+/// that waits to play can't sleep.
 const PATIENCE: usize = 30;
 
 pub fn wait(tries: usize) -> Duration { WAITS[tries.min(WAITS.len() - 1)] }
@@ -197,6 +197,13 @@ impl Playback {
         }
     }
 
+    /// Nothing came for minutes. Pauses, unless there is still music left to hear.
+    fn rest(&mut self) {
+        if self.deck.is_some() && !self.is_starved() { return }
+        self.on = false;
+        if let Some(d) = &self.deck { d.player.pause() }
+    }
+
     /// Rune pauses every player when an Android app leaves the screen. Music plays on.
     pub fn keep_on(&self) {
         if cfg!(target_os = "android") && self.on && !self.has_failed()
@@ -218,7 +225,8 @@ impl Playback {
     pub fn seek(&mut self, secs: f64, handle: &AppHandle<App>) {
         self.jumps += 1;
         self.from = secs;
-        if self.over && let Some(sound) = self.sound.clone() { self.put_on(&sound, handle) }
+        // Rune's Android player doesn't hear about a jump while it waits for bytes, so it gets a successor.
+        if (self.over || self.is_starved()) && let Some(sound) = self.sound.clone() { self.put_on(&sound, handle) }
         else if let Some(d) = &self.deck { d.player.seek(secs) }
     }
 
@@ -261,10 +269,11 @@ fn get(song: &str, wanted: &Wanted, handle: &AppHandle<App>) {
         let piece = match core::piece(song) {
             Ok(piece) => piece,
             // A lost network is only a wait, so an album plays on after a tunnel.
-            Err(t) if !t.full && !t.refused && (sound.is_some() || tries < PATIENCE) => {
+            Err(t) if !t.full && !t.refused => {
                 if tries == 1 && sound.is_none() { tell(wanted, handle, |s| s.say(t.why)) }
                 wanted.pause(tries);
                 tries += 1;
+                if tries % PATIENCE == 0 { tell(wanted, handle, |s| s.playback.rest()) }
                 continue;
             }
             Err(t) => return tell(wanted, handle, move |s| s.stuck(t)),

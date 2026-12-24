@@ -139,6 +139,10 @@ test "a song that was only cached gets its cover and lyrics when it is kept" {
         while fetch("d", ID)?.have < BYTES {}
         let keep = "{\"op\":\"keep\",\"songs\":[${json(ID)}]}"
         assert call("d", keep).ends_with("\"saved\":[]}}")
+        // Nothing answers for the cover yet, so the song isn't done.
+        assert call("d", "{\"op\":\"save\",\"song\":${json(ID)}}") == r#"{"err":"can't reach YouTube"}"#
+        assert call("d", keep).ends_with("\"saved\":[]}}")
+        http.ClientStubCtrl.on_get("/cover", 200, "a picture")
         let _ = call("d", "{\"op\":\"save\",\"song\":${json(ID)}}")
         assert call("d", keep).ends_with("\"saved\":[\"$ID\"]}}")
     }
@@ -165,10 +169,20 @@ test "the oldest cached songs go first, kept ones and the one in use never" {
             std.sys.Fs.write("d/songs/$id.m4a", bytes_of(0, 1000))?
             std.sys.Clock.sleep(std.time.seconds(5))
         }
-        assert tidy("d", "busy0000000", 1500) == 2000
+        assert trim_cache("d", "busy0000000", 1500) == 2000
         let left = [f.name.clone() for f in std.sys.Fs.list("d/songs")?]
         assert left.len() == 4 && !left.contains("old00000000.m4a") && !left.contains("mid00000000.m4a")
-        assert make_room("d", "busy0000000") == 1000
+        assert trim_cache("d", "busy0000000", 0) == 1000
+    }
+}
+
+test "bytes from an unknown file are not kept" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()), OneSong } {
+        acomusic.yt.all_well()
+        std.sys.Fs.make_dir_all("d/songs")?
+        std.sys.Fs.write("d/songs/$ID.part", bytes_of(5, 300_005))?
+        while fetch("d", ID)?.have < BYTES {}
+        assert std.sys.Fs.read("d/songs/$ID.m4a")? == bytes_of(0, BYTES)
     }
 }
 
@@ -181,7 +195,9 @@ test "a full disk makes cached songs go, and says so when there are none" {
         assert fetch("d", ID)?.have == 262144
         assert !std.sys.Fs.exists("d/songs/cached00000.m4a")?
         assert call("d", "{\"op\":\"fetch\",\"id\":\"$ID\"}") == r#"{"err":"no space left","full":true}"#
+        // The library can still be saved.
+        assert call("d", "{\"op\":\"play\",\"songs\":[${json(ID)}],\"at\":0}").contains("\"start\":true")
         std.sim.Disk.faults(std.sim.SimFsFaults { eio_at: 0, space: 0 })
-        assert fetch("d", ID)?.have == 524288
+        assert fetch("d", ID)?.have == 262144
     }
 }

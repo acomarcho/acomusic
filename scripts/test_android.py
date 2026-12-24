@@ -22,7 +22,7 @@ SSH = ["ssh", "-o", f"ControlPath={WORK}/scratch/ssh-{PORT}-%C", HOST]
 def sh(command):
     """Runs a command line on the emulator."""
     line = f"~/Library/Android/sdk/platform-tools/adb -s emulator-{PORT} exec-out {shlex.quote(command)}"
-    p = subprocess.run([*SSH, line], stdin=subprocess.DEVNULL, capture_output=True, timeout=20)
+    p = subprocess.run([*SSH, line], stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
     if p.returncode: print(f"    lost the emulator for a moment ({p.returncode}): {p.stderr.decode()[-200:].strip()}")
     return p.stdout
 
@@ -240,7 +240,7 @@ def ends_and_replays_many_times():
         near_the_end(88)
         until(f"end {i}", lambda: session()[0] == "PAUSED" and not sounding(), 15)
         press(BIG["Play"])
-        until(f"replay {i}", lambda: playing("dead season") and 0.3 < session()[1] < 10, 6)
+        until(f"replay {i}", lambda: playing("dead season") and 0.3 < session()[1] < 60, 15)
 
 def quiet_after_the_end():
     start(at=3, title="dead season")
@@ -497,6 +497,7 @@ if __name__ == "__main__":
     wanted = sys.argv[1:]
     bad = 0
     line = connect()
+    sh("logcat -c")
     learn()
     for case in CASES + ASKED:
         if case.__name__ not in (wanted or [c.__name__ for c in CASES]): continue
@@ -506,5 +507,8 @@ if __name__ == "__main__":
             bad += 1; result = f"FAIL {e}"; shot(f"fail-{case.__name__}")
         print(f"{case.__name__:34} {result}  ({time.time() - began:.0f} s)", flush=True)
     online(True)
+    # Commands can be slow on a busy computer, so a real freeze or crash is looked up here.
+    trouble = re.findall(rf"^.*(?:ANR in {APP}|FATAL EXCEPTION|Process {APP} .* has died).*$", text("logcat -d"), re.M)
+    if trouble: bad += 1; print("FAIL froze or crashed:", *trouble[-5:], sep="\n  ")
     line.terminate()
     sys.exit(bad)

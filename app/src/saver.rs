@@ -16,8 +16,6 @@ pub struct Saver {
     work: Arc<(Mutex<Work>, Condvar)>,
     /// The song being fetched and how much of it is here, from 0 to 1.
     pub now: Option<(String, f32)>,
-    /// How many songs are still to come.
-    pub left: usize,
     /// The disk is full. Saving waits until someone keeps or lets go of a song.
     pub full: bool,
     /// Songs YouTube refuses. Asked again when the app starts or someone presses the button.
@@ -28,7 +26,6 @@ impl Saver {
     /// Works on exactly these songs from now on. Also ends a wait for the network early.
     pub fn follow(&mut self, todo: Vec<Song>, handle: &AppHandle<App>) {
         if todo.is_empty() { self.now = None }
-        self.left = todo.len();
         let (lock, news) = &*self.work;
         let mut work = lock.lock().unwrap();
         let idle = !work.running && !todo.is_empty();

@@ -5,7 +5,7 @@
 /// where the file ends, also after the app was killed. `ID.link` holds the audio link in between.
 ///
 /// Files of kept songs stay until they are let go. The rest are only a cache, so hearing a song again
-/// costs nothing, and [[tidy]] removes the oldest.
+/// costs nothing, and [[trim_cache]] removes the oldest.
 namespace acomusic
 
 /// The first piece is small so sound starts soon. After that a piece is as long as what is there
@@ -46,12 +46,16 @@ pub fn fetch(dir: str, id: str) -> Piece needs { std.sys.Fs, http.Client } fails
     let got = try { grow(dir, id)? } catch {
         SongError.Disk { full } if full => {
             // Songs that are only here to save a download make way.
-            if make_room(dir, id) == 0 { fail .Disk { full } }
+            if trim_cache(dir, id, 0) == 0 {
+                // Without a little room the library can't be saved either, and no song would play.
+                for ending in ["part", "link"] { std.sys.Fs.remove(song_file(dir, id, ending)) ?? () }
+                fail .Disk { full }
+            }
             grow(dir, id)?
         }
         _ => ?
     }
-    if got.have == got.bytes { let _ = tidy(dir, id, CACHE_MAX) }
+    if got.have == got.bytes { let _ = trim_cache(dir, id, CACHE_MAX) }
     got
 }
 
@@ -75,7 +79,12 @@ fn grow(dir: str, id: str) -> Piece needs { std.sys.Fs, http.Client } fails { So
             if have == 0 { std.sys.Fs.remove(file)? }
             return done
         }
-        let link = saved_link(dir, id) ?? new_link(dir, id)?
+        let link = saved_link(dir, id) ?? {
+            // Nothing says which file these bytes are from.
+            if have > 0 { std.sys.Fs.truncate(part, 0)? }
+            have = 0
+            new_link(dir, id)?
+        }
         if have < link.bytes {
             let got = try piece(link, have)
             if link_died(got) {
@@ -132,9 +141,12 @@ fn piece(link: acomusic.yt.Stream, from: u64) -> Vec<u8> needs { http.Client } f
 
 /// Removes the oldest song files nobody asked to keep until the rest fits in `room` bytes. Returns the
 /// bytes freed. `busy` is a song in use.
-fn tidy(dir: str, busy: str, room: u64) -> u64 needs { std.sys.Fs } {
+fn trim_cache(dir: str, busy: str, room: u64) -> u64 needs { std.sys.Fs } {
     // Without knowing what is kept, nothing is safe to remove.
-    let state = load_state(dir) ?? return 0
+    tidy(dir, load_state(dir) ?? return 0, busy, room)
+}
+
+fn tidy(dir: str, state: State, busy: str, room: u64) -> u64 needs { std.sys.Fs } {
     let now = match state.queue.current() { .Some(s) => s.id, .None => "" }
     let old: Vec<(i64, u64, str)> = []
     let total: u64 = 0
@@ -157,19 +169,21 @@ fn tidy(dir: str, busy: str, room: u64) -> u64 needs { std.sys.Fs } {
     freed
 }
 
-fn make_room(dir: str, busy: str) -> u64 needs { std.sys.Fs } { tidy(dir, busy, 0) }
-
 /// One step of getting a song to keep: its next piece, and with the last one its cover and lyrics.
 pub fn save_song(dir: str, song: Song) -> Piece needs { std.sys.Fs, http.Client } fails { SongError } {
     let got = fetch(dir, song.id)?
-    if got.have == got.bytes && !exists(song_file(dir, song.id, "lyrics")) { save_extras(dir, song) }
+    if got.have == got.bytes && !exists(song_file(dir, song.id, "lyrics")) { save_extras(dir, song)? }
     got
 }
 
-/// A cover or lyrics that don't come never hold up the music. The empty file says it was tried.
-fn save_extras(dir: str, song: Song) needs { std.sys.Fs, http.Client } {
-    if (try acomusic.yt.send(http.ClientRequest.get(song.art), "")).ok() is .Some(r) && r.is_ok() {
-        std.sys.Fs.write(song_file(dir, song.id, "jpg"), r.body) ?? ()
+/// The cover is worth another try when the network is back. Lyrics that don't come are not, and the
+/// empty file says so: opening them online fills it later.
+fn save_extras(dir: str, song: Song) needs { std.sys.Fs, http.Client } fails { SongError } {
+    let cover = try acomusic.yt.send(http.ClientRequest.get(song.art), "")
+    match cover {
+        .Ok(r) => { if r.is_ok() { std.sys.Fs.write(song_file(dir, song.id, "jpg"), r.body) ?? () } }
+        .Err(.Network { why }) => fail .YouTube { why: .Network { why: why.clone() } }
+        .Err(_) => {}
     }
     let found = (try acomusic.yt.lyrics(song)).ok()
     std.sys.write_text(song_file(dir, song.id, "lyrics"), match found { .Some(l) => std.json.encode(l), .None => "" }) ?? ()
