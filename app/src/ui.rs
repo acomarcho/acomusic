@@ -24,6 +24,8 @@ pub const COLUMN: f32 = 720.0;
 pub const TITLE: TextStyle = TextStyle::new(22.0, 600.0);
 pub const BODY: TextStyle = TextStyle::new(15.0, 500.0);
 pub const SMALL: TextStyle = TextStyle::new(13.0, 400.0);
+/// Digits of one width, so a number doesn't wobble while it changes.
+pub const fn digits(style: TextStyle) -> TextStyle { TextStyle { features: "'tnum' 1", ..style } }
 
 #[derive(Clone, Copy)]
 pub struct Theme {
@@ -77,27 +79,47 @@ pub fn primary(t: Theme, key: &str, label: &str, i: &'static Icon) -> El {
 
 /// Thickness of a line to drag.
 pub const LINE: f32 = 4.0;
-/// The knob on a slider.
-pub const KNOB: f32 = M;
 
 pub fn track(t: Theme) -> El { row().w_full().h(LINE).radius(LINE / 2.0).fill(t.line) }
 
-/// The look of a slider with stops: a track, a dot at each of `stops`, and a knob at `at`. It fills from `from`, the
-/// value that changes nothing. All of these go from 0 to 1.
-pub fn slider(t: Theme, stops: impl Iterator<Item = f32>, from: f32, at: f32) -> El {
-    let (low, high) = (from.min(at), from.max(at));
-    let layer = |side: f32| row().absolute(0.0, 0.0).w_full().h(HIT).px(side).center_y();
+/// The look of a slider that stops at every one of `marks` marks, like the scale on a radio. A longer mark where
+/// `long` says so. From `rest`, the value that changes nothing, to the needle at `at` they are lit. Both go from 0 to 1.
+pub fn scale(t: Theme, marks: usize, long: impl Fn(usize) -> bool, rest: f32, at: f32) -> El {
+    let (low, high) = (rest.min(at) - 0.001, rest.max(at) + 0.001);
+    let layer = || row().absolute(0.0, 0.0).w_full().h(HIT).center_y();
+    let mark = |i: usize| {
+        let lit = rest != at && (low..=high).contains(&(i as f32 / (marks - 1) as f32));
+        el().size(HAIR, if long(i) { M } else { S }).fill(if lit { t.text } else if long(i) { t.dim } else { t.faint }).group_fill(if lit { t.text } else { t.dim })
+    };
     let gap = |share: f32| el().grow(share).min_w(0.0);
-    let dots = stops.map(|x| el().size(LINE, LINE).radius(LINE / 2.0).fill(if (low..=high).contains(&x) { t.text } else { t.faint }));
-    el().w_full().h(HIT)
-        .child(layer(0.0).child(track(t)))
-        .child(layer(KNOB / 2.0).child(gap(low)).child(gap(high - low).h(LINE).fill(t.text)).child(gap(1.0 - high)))
-        .child(layer((KNOB - LINE) / 2.0).justify_between().children(dots))
-        .child(layer(0.0).child(gap(at)).child(el().size(KNOB, KNOB).radius(KNOB / 2.0).fill(t.text)).child(gap(1.0 - at)))
+    el().w_full().h(HIT).hover_group()
+        .child(layer().px((LINE - HAIR) / 2.0).justify_between().children((0..marks).map(mark)))
+        .child(layer().child(gap(at)).child(el().size(LINE, L).radius(LINE / 2.0).fill(t.text)).child(gap(1.0 - at)))
 }
 
-/// Where on a slider `w` wide a finger at `x` is, from 0 to 1.
-pub fn slid(x: f32, w: f32) -> f32 { ((x - KNOB / 2.0) / (w - KNOB).max(1.0)).clamp(0.0, 1.0) }
+/// The thinnest line.
+const HAIR: f32 = 1.0;
+
+/// Where on a scale `w` wide a finger at `x` is, from 0 to 1.
+pub fn slid(x: f32, w: f32) -> f32 { ((x - LINE / 2.0) / (w - LINE).max(1.0)).clamp(0.0, 1.0) }
+
+/// Corners of something that sits `S / 2` inside a frame with the usual ones.
+pub const INNER: f32 = RADIUS - S / 2.0;
+
+/// A thin frame around a value and the buttons at both of its sides. It looks smaller than what a thumb can hit.
+pub fn stepper(t: Theme, less: El, value: El, more: El, typing: bool) -> El {
+    row().h(HIT).center_y()
+        .child(col().absolute(0.0, 0.0).w_full().h(HIT).py(S / 2.0)
+            .child(el().w_full().grow(1.0).radius(RADIUS).border(1.0, if typing { t.dim } else { t.line })))
+        .child(less).child(value).child(more)
+}
+
+/// One of the buttons in a `stepper`.
+pub fn step(t: Theme, key: &str, label: &str, i: &'static Icon) -> El {
+    el().key(key.to_owned()).role("button").label(label.to_owned()).help(label.to_owned()).focusable(true)
+        .size(HIT, HIT).center().hover_group()
+        .child(el().size(HIT - M, HIT - M).center().radius(INNER).fill(t.hover.alpha(0.0)).group_fill(t.hover).child(icon(i, M).color(t.dim).group_color(t.text)))
+}
 
 /// The thin edge keeps a white cover from melting into a white page.
 pub fn cover(t: Theme, art: Option<&Pixels>, size: f32) -> El {
@@ -116,9 +138,14 @@ pub fn tick(t: Theme, on: bool) -> El {
 }
 
 /// Title over a dimmer second line, both cut to one line.
-pub fn names(t: Theme, title: &str, under: &str) -> El {
+pub fn names(t: Theme, title: &str, under: &str) -> El { names_and(t, title, under, None) }
+
+/// The same, with something small at the end of the second line.
+pub fn names_and(t: Theme, title: &str, under: &str, end: Option<El>) -> El {
     let lines = col().grow(1.0).min_w(0.0).gap(2.0).child(text(title.to_owned()).font(BODY).color(t.text).truncate());
-    if under.is_empty() { lines } else { lines.child(text(under.to_owned()).font(SMALL).color(t.dim).truncate()) }
+    if under.is_empty() && end.is_none() { return lines }
+    let under = text(under.to_owned()).font(SMALL).color(t.dim).truncate();
+    lines.child(match end { None => under, Some(end) => row().w_full().center_y().gap(M).child(under.grow(1.0).min_w(0.0)).child(end) })
 }
 
 /// One song. `end` is whatever sits at the right edge.

@@ -492,3 +492,21 @@ The Mac runs Rectangle. It plays no part: the app never asked macOS to move, and
 | Button tests, headless | 37 of 37 |
 
 Not checked: the last bit with a real hand, which is the window following the pointer, and the look of the pointer at the edges. The Mac was in use.
+
+# Round 8: the pitch and speed page, restyled (2026-12-24)
+
+Branch `feat/pitch-speed-polish`, on top of round 7.
+
+Marchotridyo, after using it on the Mac: the speed slider should move by 0.05; the values between the clocks look random, cramped and too loud; the sliders look too basic. "ui needs to be vercel-grade professional."
+
+## Decisions
+1. **The sliders are scales now**, like on a radio: one mark for every value they stop at, longer marks where a number stands, and a thin needle. The marks between normal and now are lit. The step is visible that way: 31 marks for speed, 15 for pitch. The old round knob with dots is gone.
+2. **Minus, value and plus always show**, in one thin frame. Before, a tap on the value brought them, and everything next to it moved. A tap on the value still opens the text box, now in the same place.
+3. **One frame around both**, with a line between. Next to the cover it starts level with the cover, and the two stand in the middle of the window together.
+4. **What is changed stands across from the artist**, not above the play button: a small icon and the value for each, in the grey of the artist. The page with the sliders doesn't show it, as it says the same.
+5. **The phone's small player only shows the sliders icon** when something is changed. The values took the space of the song's name.
+6. **Three greys carry the order**: what you set is the brightest, then names and numbers, then marks nobody needs to read.
+
+## Log of this round
+- Numbers have digits of one width (`digits`), or the value wobbles while it is dragged.
+- On a phone on its side the panel ran under the header. Below 560 points of height it scrolls now. From 800 points on it stands in the middle, below that it starts higher, so all of it fits on a 360 by 740 phone.

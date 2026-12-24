@@ -435,7 +435,7 @@ def repeat_one_at_another_pitch_and_speed():
     exact = next(b for n, b in page.items() if n.startswith("Speed") and "exact" in n)
     def drag(box, part):
         x0, y0, x1, y1 = box
-        # Half a knob stays free on both sides.
+        # Not quite to the edge, where a finger would miss.
         y, x = (y0 + y1) // 2, int(x0 + (x1 - x0) * (0.022 + 0.956 * part))
         sh(f"input swipe {(x0 + x1) // 2} {y} {x} {y} 250")
     def goes(pace):

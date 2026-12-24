@@ -249,19 +249,18 @@ def a_wrong_file_or_none_changes_nothing():
     assert "couldn't save the file" in r.words and "1 album" in r.words, "the ticks stay, to try again"
     assert "1 album" in moved(path, "export", "album-1", "export-picked", ("file", None)).words
 
-# The sliders are 400 points wide on a desktop, with half a knob of 8 points on each side.
-SEMITONE, HALF = 384 / 14, 384 / 3
+# From end to end the needle has 428 points on a desktop, and 290 on a phone.
+SEMITONE, STEP, PHONE_STEP = 428 / 14, 428 / 30, 290 / 30
 
 def tune(r): return r.lib["tune"]["semitones"], r.lib["tune"]["percent"]
 
-def sliders_stop_at_semitones_and_half_speeds():
-    r = run("playing", "bar-tune", ("drag", "pitch-slider", 3.3 * SEMITONE), ("drag", "speed-slider", 0.8 * HALF))
-    assert tune(r) == (3, 150), tune(r)
-    assert "+3  1.5\u00d7" in r.words or "+3  1.5×" in r.words, "shown beside the clock"
+def sliders_stop_at_semitones_and_twentieths():
+    r = run("playing", "bar-tune", ("drag", "pitch-slider", 3.3 * SEMITONE), ("drag", "speed-slider", 3.2 * STEP))
+    assert tune(r) == (3, 140), tune(r)
     # As far as the hand goes, and further.
     r = run("tune", ("drag", "pitch-slider", -500), ("drag", "speed-slider", 500))
     assert tune(r) == (-7, 200), tune(r)
-    r = run("tune", ("drag", "speed-slider", -0.3 * HALF), size="390x844")
+    r = run("tune", ("drag", "speed-slider", -4.8 * PHONE_STEP), size="390x844")
     assert tune(r) == (0, 100), "a tap or a drag that ends at 1 changes nothing"
     r = run("tune", ("flick", "pitch-slider", "pitch-value"))
     assert tune(r)[0] > 3, "a finger too quick for a move still sets where it lets go"
@@ -276,7 +275,13 @@ def exact_values_can_be_typed_and_nonsense_changes_nothing():
         r = run("tune-on", "speed-value", ("type", typed), ("key", "Enter"))
         assert tune(r) == (3, percent), (typed, tune(r))
 
+def what_is_changed_shows_beside_the_artist():
+    shown = lambda *steps: [w in run("tune-cover", *steps).words.replace("\\u00d7", "×") for w in ("+3", "1.25×")]
+    assert shown() == [True, True]
+    assert shown("tune", "tune-reset", "tune") == [False, False]
+
 def small_steps_and_keys():
+    assert tune(run("tune", "speed-up", "speed-up", "pitch-down")) == (-1, 110), "without opening a text box"
     r = run("tune", "speed-value", "speed-up", "speed-up", "speed-down", "speed-up", "pitch-value", "pitch-down")
     assert tune(r) == (-1, 110), tune(r)
     r = run("tune", ("focus", "speed-slider"), ("key", "ArrowRight"), ("focus", "pitch-slider"), ("key", "ArrowLeft"), ("key", "ArrowDown"))
@@ -404,7 +409,7 @@ CASES = [scrolling_loads_more_before_the_end, rows_keep_their_place_when_more_ar
          add_to_the_queue, take_out_of_the_queue, make_name_and_delete_an_album, a_double_tap_removes_no_more_than_one_thing, find_in_history, typing_never_reaches_the_player, keep_songs_offline, the_offline_page,
          songs_kept_while_the_offline_page_plays_join_it, songs_let_go_while_the_offline_page_plays_leave_it,
          export_one_some_or_all_albums, albums_move_to_a_fresh_install, importing_again_doubles_nothing, a_wrong_file_or_none_changes_nothing,
-         sliders_stop_at_semitones_and_half_speeds, exact_values_can_be_typed_and_nonsense_changes_nothing, small_steps_and_keys, back_to_normal_and_kept_for_the_next_song, phone_opens_and_closes_the_player]
+         sliders_stop_at_semitones_and_twentieths, what_is_changed_shows_beside_the_artist, exact_values_can_be_typed_and_nonsense_changes_nothing, small_steps_and_keys, back_to_normal_and_kept_for_the_next_song, phone_opens_and_closes_the_player]
 
 def check(case):
     try:
