@@ -177,7 +177,11 @@ fn tidy(dir: str, state: State, busy: str, room: u64) -> u64 needs { std.sys.Fs 
 /// One step of getting a song to keep: its next piece, and with the last one its cover and lyrics.
 pub fn save_song(dir: str, song: Song) -> Piece needs { std.sys.Fs, http.Client } fails { SongError } {
     let got = fetch(dir, song.id)?
-    if got.have == got.bytes && !exists(song_file(dir, song.id, "lyrics")) { save_extras(dir, song)? }
+    if got.have == got.bytes && !exists(song_file(dir, song.id, "lyrics")) {
+        save_extras(dir, song)?
+        // Someone let go of it meanwhile.
+        if !exists(got.file) { for ending in ["jpg", "lyrics"] { std.sys.Fs.remove(song_file(dir, song.id, ending)) ?? () } }
+    }
     got
 }
 
