@@ -161,7 +161,7 @@ fn song(s: &App, f: &Frame, list: List, i: usize, song: &Song) -> El {
     };
     let side = |words: String| text(words).font(SMALL).color(f.t.dim);
     let length = side(if song.secs > 0 { time(song.secs) } else { String::new() });
-    let end = row().center_y().gap(S).child(saved_mark(s, f, song));
+    let end = row().center_y().gap(S).child(saved_mark(s, f, list, song));
     let end = match list {
         List::Results => end.child(length).child(add_button(f, i, song)),
         List::History => end.child(side(ago(s.history[i].at_ms))).child(add_button(f, i, song)),
@@ -193,10 +193,10 @@ fn song(s: &App, f: &Frame, list: List, i: usize, song: &Song) -> El {
 }
 
 /// Says that a song is on this device, or how far along it is.
-fn saved_mark(s: &App, f: &Frame, song: &Song) -> El {
+fn saved_mark(s: &App, f: &Frame, list: List, song: &Song) -> El {
     match &s.saver.now {
         _ if !s.is_kept(&song.id) => el(),
-        _ if s.library.saved.contains(&song.id) => icon(&icons::DOWNLOAD, M).color(f.t.dim),
+        _ if s.library.saved.contains(&song.id) => if matches!(list, List::Offline) { el() } else { icon(&icons::DOWNLOAD, M).color(f.t.dim) },
         Some((id, part)) if *id == song.id => text(format!("{:.0}%", part * 100.0)).font(SMALL).color(f.t.dim),
         _ => icon(&icons::DOWNLOAD, M).color(f.t.faint),
     }

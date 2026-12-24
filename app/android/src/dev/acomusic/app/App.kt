@@ -32,6 +32,7 @@ class App : Application() {
         System.loadLibrary("acomusic")
         val main = Handler(Looper.getMainLooper())
         thread(isDaemon = true) { while (true) { val now = Now(Sound.next()); main.post { hear(now) } } }
+        thread(isDaemon = true) { while (true) { val left = Saving.next(); main.post { Saving.hear(this, left) } } }
     }
 
     /**

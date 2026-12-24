@@ -54,6 +54,15 @@ fn playing(s: &mut App) {
     }
 }
 
+/// The first album kept offline: two songs are there, the third is on its way.
+fn saved(s: &mut App) {
+    playing(s);
+    let Some(a) = s.library.albums.first() else { return };
+    s.change(Change::Keep(a.songs.clone()));
+    s.library.saved.extend(s.library.kept.iter().take(2).map(|x| x.id.clone()));
+    s.saver.now = s.library.kept.get(2).map(|x| (x.id.clone(), 0.43));
+}
+
 fn now(s: &mut App) {
     playing(s);
     s.open = true;
@@ -83,6 +92,22 @@ pub const ALL: &[(&str, fn(&mut App))] = &[
     ("album", |s| {
         playing(s);
         if let Some(id) = s.library.albums.first().map(|a| a.id) { s.go(Page::Album(id)) }
+    }),
+    ("offline", |s| {
+        saved(s);
+        s.go(Page::Offline);
+    }),
+    ("offline-album", |s| {
+        saved(s);
+        if let Some(id) = s.library.albums.first().map(|a| a.id) { s.go(Page::Album(id)) }
+    }),
+    ("offline-library", |s| {
+        saved(s);
+        s.go(Page::Library);
+    }),
+    ("offline-now", |s| {
+        saved(s);
+        s.open = true;
     }),
     ("history", |s| {
         playing(s);

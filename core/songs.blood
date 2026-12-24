@@ -89,7 +89,6 @@ fn grow(dir: str, id: str) -> Piece needs { std.sys.Fs, http.Client } fails { So
                 got = try piece(link, have)
             }
             let bytes = match move got { .Ok(b) => b, .Err(why) => fail .YouTube { why } }
-            if have == 0 { trust_the_fragments(mut bytes) }
             have += std.sys.Fs.write_at(part, have, bytes)?
         }
         if have < link.bytes { return Piece { file, have, bytes: link.bytes } }
@@ -129,36 +128,6 @@ fn new_link(dir: str, id: str) -> acomusic.yt.Stream needs { std.sys.Fs, http.Cl
 fn piece(link: acomusic.yt.Stream, from: u64) -> Vec<u8> needs { http.Client } fails { acomusic.yt.Error } {
     let size = std.num.clamp(from, PIECE_MIN, PIECE_MAX)
     acomusic.yt.part(link, from, std.num.min(from + size, link.bytes))?
-}
-
-/// YouTube's files give their length up front and again piece by piece. Apple's player adds the two
-/// up and plays silence for the second half, so the lengths up front become 0.
-fn trust_the_fragments(mut file: Vec<u8>) {
-    let end = file.len()
-    clear_lengths(mut file, 0, end)
-}
-
-fn clear_lengths(mut file: Vec<u8>, from: u64, to: u64) {
-    let at = from
-    while at + 8 <= to {
-        let size = number_at(file, at)
-        let name = std.text.from_utf8_slice(file.view_of()[at + 4..at + 8]) ?? ""
-        // Files that aren't cut into fragments have no other length.
-        if size < 8 || at + size > to || name == "sidx" { return }
-        // Where the length sits in each kind of box, in its short form.
-        let length: u64 = match name { "mvhd" | "mdhd" => 24, "tkhd" => 28, _ => 0 }
-        if length > 0 && size >= length + 4 && file[at + 8] == 0 {
-            for i in 0..4 { file[at + length + i] = 0 }
-        }
-        if name == "moov" || name == "trak" || name == "mdia" { clear_lengths(mut file, at + 8, at + size) }
-        at += size
-    }
-}
-
-fn number_at(b: Vec<u8>, at: u64) -> u64 {
-    let n: u64 = 0
-    for i in 0..4 { n = n * 256 + b[at + i].to_u64() }
-    n
 }
 
 /// Removes the oldest song files nobody asked to keep until the rest fits in `room` bytes. Returns the

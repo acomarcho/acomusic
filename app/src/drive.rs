@@ -10,6 +10,9 @@ use std::{fs::File, io::Write, sync::{Arc, Mutex, atomic::{AtomicBool, Ordering:
 /// Stops the log's own looks at the app, which would count as its CPU use.
 static QUIET: AtomicBool = AtomicBool::new(false);
 
+/// After `network off`, no piece of a song arrives.
+pub static CUT: AtomicBool = AtomicBool::new(false);
+
 /// What the script's thread needs to know about the app.
 #[derive(Default, Clone)]
 struct Seen { at: Option<usize>, playing: bool, loading: bool, over: bool, pos: f64, lyrics: bool, found: bool, unsaved: usize }
@@ -182,6 +185,7 @@ fn act(s: &mut App, tx: &mut Tx, app: &AppHandle<App>, window: Option<u32>, cmd:
             let side = match rest { "lyrics" => Side::Lyrics, "queue" => Side::Queue, _ => Side::Cover };
             if s.side != side { s.show(side) }
         }
+        "network" => CUT.store(rest == "off", Relaxed),
         "close" => tx.close_window(),
         "menu" => note(&crate::shot::menu().join(", ")),
         "hide" => app.hide(),

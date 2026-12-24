@@ -9,6 +9,8 @@ mod nowplaying;
 #[cfg(target_os = "android")]
 mod phone;
 mod player;
+#[cfg(any(target_os = "macos", test))]
+mod playlist;
 mod saver;
 #[cfg(feature = "dev")]
 mod scenes;
@@ -323,6 +325,8 @@ impl App {
         let missing = |x: &&Song| !self.library.saved.contains(&x.id) && !self.saver.refused.contains(&x.id);
         let todo = self.library.kept.iter().filter(missing).cloned().collect();
         self.saver.follow(todo, &self.handle);
+        #[cfg(target_os = "android")]
+        phone::tell_saving(self.saver.left);
     }
 
     /// News about a song to keep: how much of it is here, from 0 to 1.
@@ -333,12 +337,20 @@ impl App {
         else {
             self.saver.now = None;
             self.library.saved.insert(id.to_owned());
+            self.save_songs();
         }
     }
 
     pub fn not_saved(&mut self, song: &Song, trouble: core::Trouble) {
         self.saver.now = None;
-        if trouble.refused { self.saver.refused.push(song.id.clone()) }
+        if trouble.refused {
+            self.saver.refused.push(song.id.clone());
+            self.save_songs();
+        } else {
+            self.saver.left = 0;
+            #[cfg(target_os = "android")]
+            phone::tell_saving(0);
+        }
         self.say(format!("{}: {}", song.title, trouble.why));
     }
 

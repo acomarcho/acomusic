@@ -320,6 +320,81 @@ def pauses_for_a_phone_call():
     finally: emu("gsm cancel 5551234")
     until("the song going on", lambda: playing("mystline"))
 
+def folder(): return text(f"run-as {APP} ls -l {DATA}/songs")
+
+def kept(): return [s["title"] for s in library().get("kept", [])]
+
+def keep_an_album_and_play_it_without_network():
+    fresh()
+    sh(f"run-as {APP} rm -rf {DATA}/songs")
+    press(SMALL["Library"])
+    tap("Champloo")
+    tap("Keep offline")
+    until("four songs", lambda: folder().count(".lyrics") == 4, 60)
+    shot("30-album-kept")
+    try:
+        online(False)
+        sh(f"am force-stop {APP}")
+        launch()
+        shot("31-library-offline")
+        press(SMALL["Library"])
+        tap("Offline")
+        until("the kept songs", lambda: find("Play all"))
+        shot("32-offline")
+        tap("Play all")
+        until("sound without network", lambda: playing("mystline"), 6)
+        press(SMALL["Now playing"])
+        time.sleep(1.5)
+        assert colours((200, 700, 900, 1400)) > 100, "no cover without network"
+        press(BIG["Next"])
+        until("the next song", lambda: playing("silver morning"), 6)
+        near_the_end(218)
+        until("the one after", lambda: playing("1st samurai"), 20)
+    finally: online(True)
+    key("MEDIA_PAUSE")
+
+def saving_goes_on_after_home():
+    fresh()
+    sh(f"run-as {APP} rm -rf {DATA}/songs")
+    press(SMALL["Library"])
+    tap("Modal Soul")
+    tap("Keep offline")
+    key("HOME")
+    key("SLEEP")
+    until("five songs with the screen off", lambda: folder().count(".lyrics") == 5, 90)
+    until("the service to stop", lambda: ".Saving" not in text(f"dumpsys activity services {APP}"))
+    sh("input keyevent KEYCODE_WAKEUP")
+
+def saving_survives_a_kill_and_a_lost_network():
+    fresh()
+    sh(f"run-as {APP} rm -rf {DATA}/songs")
+    press(SMALL["Library"])
+    tap("Modal Soul")
+    tap("Keep offline")
+    try:
+        until("a first song", lambda: ".m4a" in folder(), 40)
+        online(False)
+        time.sleep(3)
+        have = folder()
+        sh(f"am force-stop {APP}")
+        launch()
+        time.sleep(3)
+        assert len(folder().split("\n")) >= len(have.split("\n")), "lost files"
+    finally: online(True)
+    until("the rest", lambda: folder().count(".lyrics") == 5, 90)
+    assert ".part" not in folder(), folder()
+
+def letting_go_deletes():
+    fresh()
+    sh(f"run-as {APP} rm -rf {DATA}/songs")
+    press(SMALL["Library"])
+    tap("Champloo")
+    tap("Keep offline")
+    until("a song on its way", lambda: ".part" in folder(), 20)
+    tap("Remove from this device")
+    time.sleep(3)
+    assert kept() == [] and ".lyrics" not in folder(), folder()
+
 def find_a_song_and_keep_it():
     """A first run of the app: search for real, play, keep the song in a new album, play the album.
 
@@ -380,7 +455,9 @@ ASKED = [find_a_song_and_keep_it, pictures]
 CASES = [play_from_library, next_song_by_itself, repeat_one_twice, repeat_all_goes_round, stops_after_the_last_song,
          paused_stays_paused, next_song_with_the_screen_off, plays_on_after_home, lock_screen_buttons, lyrics,
          back_closes_one_thing_at_a_time, turning_the_phone, comes_back_after_being_killed,
-         network_lost_and_back, network_lost_mid_song, pauses_for_a_phone_call]
+         network_lost_and_back, network_lost_mid_song, pauses_for_a_phone_call,
+         keep_an_album_and_play_it_without_network, saving_goes_on_after_home, saving_survives_a_kill_and_a_lost_network,
+         letting_go_deletes]
 
 if __name__ == "__main__":
     os.makedirs(SHOTS, exist_ok=True)

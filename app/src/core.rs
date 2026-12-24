@@ -269,6 +269,8 @@ pub fn history(query: &str) -> Result<Vec<Play>, Trouble> {
 
 /// Test runs set `ACOMUSIC_OFFLINE` so they never ask YouTube for songs or searches.
 fn offline() -> Result<(), Trouble> {
+    #[cfg(feature = "drive")]
+    if crate::drive::CUT.load(std::sync::atomic::Ordering::Relaxed) { return Err("can't reach YouTube".into()) }
     if cfg!(feature = "dev") && std::env::var_os("ACOMUSIC_OFFLINE").is_some() { return Err("offline".into()) }
     Ok(())
 }

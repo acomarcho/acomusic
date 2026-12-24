@@ -1,0 +1,8 @@
+# No network for 100 seconds, soon after a song began. It waits and goes on by itself.
+album 0
+until playing 0
+network off
+wait 100
+network on
+wait 20
+quit

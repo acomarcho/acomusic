@@ -39,7 +39,7 @@ pub struct Playback {
     failed: bool,
     /// Whether the user wants sound right now, which can change while the song is still loading.
     on: bool,
-    /// The end of this song has been acted on.
+    /// The song reached its end and its player is gone.
     over: bool,
     /// Where to start once there is a player.
     from: f64,
@@ -100,8 +100,7 @@ impl Playback {
         });
     }
 
-    /// A new player on the file, at `from`. A player that reached the end is never used again: on
-    /// Android it can go on saying it ended after a jump back.
+    /// A new player on the file, at `from`.
     fn put_on(&mut self, sound: &Arc<Sound>, handle: &AppHandle<App>) {
         self.deck = None;
         let reader = Reader::new(sound.clone());
@@ -121,11 +120,11 @@ impl Playback {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.deck.is_none() && !self.loading
+        self.deck.is_none() && !self.loading && !self.over
     }
 
     pub fn is_playing(&self) -> bool {
-        self.deck.as_ref().is_some_and(|d| d.player.is_playing()) && !self.at_end()
+        self.deck.as_ref().is_some_and(|d| d.player.is_playing())
     }
 
     pub fn is_loading(&self) -> bool {
@@ -149,15 +148,18 @@ impl Playback {
         true
     }
 
-    pub fn at_end(&self) -> bool {
-        matches!(self.state(), Some(PlayerState::Ended))
-    }
+    /// The song played to its end, and nothing has started since.
+    pub fn at_end(&self) -> bool { self.over }
 
-    /// True once each time a song reaches its end. Sound stops there until something else plays.
+    /// True once each time a song reaches its end. Its player goes, because Rune's Android player keeps
+    /// a processor core busy after the end (rune#11947) and can report the same end again after a jump.
     pub fn ended(&mut self) -> bool {
-        if !self.at_end() || std::mem::replace(&mut self.over, true) { return false }
+        if !matches!(self.state(), Some(PlayerState::Ended)) { return false }
+        self.secs = self.duration();
+        self.from = self.secs;
         self.on = false;
-        if let Some(d) = &self.deck { d.player.pause() }
+        self.over = true;
+        self.deck = None;
         true
     }
 
@@ -168,7 +170,7 @@ impl Playback {
 
     pub fn toggle(&mut self, handle: &AppHandle<App>) {
         self.on = !self.is_on();
-        if self.at_end() { return self.seek(0.0, handle) }
+        if self.over { return self.seek(0.0, handle) }
         if let Some(d) = &self.deck {
             if self.on { d.player.play() } else { d.player.pause() }
         }
@@ -176,7 +178,7 @@ impl Playback {
 
     /// Rune pauses every player when an Android app leaves the screen. Music plays on.
     pub fn keep_on(&self) {
-        if cfg!(target_os = "android") && self.on && !self.at_end() && !self.has_failed()
+        if cfg!(target_os = "android") && self.on && !self.has_failed()
             && let Some(d) = &self.deck && !d.player.is_playing() {
             // Rune skips a play that changes nothing, and it doesn't count its own pause as a change.
             d.player.pause();
@@ -195,7 +197,7 @@ impl Playback {
     pub fn seek(&mut self, secs: f64, handle: &AppHandle<App>) {
         self.jumps += 1;
         self.from = secs;
-        if self.at_end() && let Some(sound) = self.sound.clone() { self.put_on(&sound, handle) }
+        if self.over && let Some(sound) = self.sound.clone() { self.put_on(&sound, handle) }
         else if let Some(d) = &self.deck { d.player.seek(secs) }
     }
 

@@ -127,6 +127,25 @@ def typing_never_reaches_the_player():
     r = run("history", "history", ("type", "florin"), "history-clear")
     assert "Cassette" in r.words and "history-clear" not in r.words
 
+def keep_songs_offline():
+    kept = lambda r: [s["title"] for s in r.lib["kept"]]
+    r = run("add", "pick-offline")
+    assert kept(r) == ["mystline"], kept(r)
+    assert kept(run("add", "pick-offline", "pick-offline")) == []
+    r = run("album", "keep-album")
+    assert kept(r) == r.albums["Modal Soul"], kept(r)
+    assert kept(run("album", "keep-album", "keep-album")) == []
+    assert kept(run("now", "keep")) == ["Feather (feat. Cise Starr & Akin Yai)"]
+
+def the_offline_page():
+    assert "Offline" not in run("library").words
+    r = run("offline-library", "offline", "play-offline")
+    assert len(r.queue) == 5 and r.at == 0, r.queue
+    r = run("offline", ("double-tap", "remove-0"))
+    assert len(r.lib["kept"]) == 4 and len(r.albums["Modal Soul"]) == 5, "only its file goes, not its place in the album"
+    r = run("offline", "row-2", size="390x844")
+    assert r.at == 2, r.at
+
 def phone_opens_and_closes_the_player():
     r = run("playing", "bar", size="390x844")
     assert "now-play" in r.words
@@ -203,7 +222,7 @@ def clearing_the_field_keeps_one_list():
 CASES = [scrolling_loads_more_before_the_end, rows_keep_their_place_when_more_arrive, the_list_ends, a_failed_page_waits_for_a_tap,
          nothing_new_can_be_asked_again, a_new_search_never_mixes_with_a_late_page, clearing_the_field_keeps_one_list,
          play_from_search, play_an_album_and_skip, next_stops_at_the_end, repeat_goes_round, add_to_an_album_and_take_out,
-         add_to_the_queue, take_out_of_the_queue, make_name_and_delete_an_album, a_double_tap_removes_no_more_than_one_thing, find_in_history, typing_never_reaches_the_player, phone_opens_and_closes_the_player]
+         add_to_the_queue, take_out_of_the_queue, make_name_and_delete_an_album, a_double_tap_removes_no_more_than_one_thing, find_in_history, typing_never_reaches_the_player, keep_songs_offline, the_offline_page, phone_opens_and_closes_the_player]
 
 def check(case):
     try:

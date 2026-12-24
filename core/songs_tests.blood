@@ -3,9 +3,6 @@ namespace acomusic
 const ID: str = "9RfVp-GhKfs"
 const BYTES: u64 = 3864998
 
-/// The first 1100 bytes of a real song: its header and the start of the first fragment.
-const HEADER: str = "AAAAGGZ0eXBkYXNoAAAAAGlzbzZtcDQxAAAC321vb3YAAABsbXZoZAAAAADmEmgE5hJoBAAArEQAdgCAAAEAAAEAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIAAAAobXZleAAAACB0cmV4AAAAAAAAAAEAAAABAAAAAAAAAAAAAAAAAAAB6HRyYWsAAABcdGtoZAAAAAPmEmgE5hJoBAAAAAEAAAAAAHYAgAAAAAAAAAAAAAAAAAEAAAAAAQAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAACRlZHRzAAAAHGVsc3QAAAAAAAAAAQB2AIAAAAZAAAEAAAAAAWBtZGlhAAAAIG1kaGQAAAAA5hJoBOYSaAQAAKxEAHYAgFXEAAAAAABHaGRscgAAAAAAAAAAc291bgAAAAAAAAAAAAAAAElTTyBNZWRpYSBmaWxlIHByb2R1Y2VkIGJ5IEdvb2dsZSBJbmMuAAAAAPFtaW5mAAAAJGRpbmYAAAAcZHJlZgAAAAAAAAABAAAADHVybCAAAAABAAAAtXN0YmwAAABpc3RzZAAAAAAAAAABAAAAWW1wNGEAAAAAAAAAAQAAAAAAAAAAAAIAEAAAAACsRAAAAAAANWVzZHMAAAAAAycAAQAEH0AVAAAAAAAAAAAAAAAFEBIQAAAAAAAAAAAAAAAAAAAGAQIAAAAQc3R0cwAAAAAAAAAAAAAAEHN0c2MAAAAAAAAAAAAAABBzdGNvAAAAAAAAAAAAAAAUc3RzegAAAAAAAAAAAAAAAAAAABBzbWhkAAAAAAAAAAAAAABbdWR0YQAAAFNtZXRhAAAAAAAAACFoZGxyAAAAAAAAAABtZGlyYXBwbAAAAAAAAAAAAAAAACZpbHN0AAAAHql0b28AAAAWZGF0YQAAAAEAAAAAR29vZ2xlAAAA+HNpZHgAAAAAAAAAAQAArEQAAAAAAAAAAAAAABIAAnjQAAaxwJAAAAAAAncCAAa4AJAAAAAAAnbmAAa4AJAAAAAAAnfiAAa4AJAAAAAAAnZoAAa4AJAAAAAAAnb9AAa4AJAAAAAAAndWAAa4AJAAAAAAAnceAAa4AJAAAAAAAnbWAAa4AJAAAAAAAndnAAa4AJAAAAAAAncfAAa4AJAAAAAAAncrAAa4AJAAAAAAAnc+AAa4AJAAAAAAAnexAAa4AJAAAAAAAnZ4AAa4AJAAAAAAAndcAAa4AJAAAAAAAncnAAa4AJAAAAAAAWj4AAPOwJAAAAAAAAcYbW9vZgAAABBtZmhkAAAAAAAAAAEAAAcAdHJhZgAAABx0ZmhkAAIAKgAAAAEAAAABAAAEAAAAAAAAAAAQdGZkdAAAAAAAAAAAAAAGzHRydW4AAAIBAAABrgA="
-
 fn byte_at(i: u64) -> u8 { ((i * 7 + i / 253) % 251).to_u8() }
 
 fn bytes_of(from: u64, to: u64) -> Vec<u8> {
@@ -109,22 +106,6 @@ test "an id can't reach outside its folder" {
             assert (try fetch("d", id)).err() == .Some(.BadId)
         }
     }
-}
-
-test "the length up front goes and nothing else changes" {
-    let real = std.Vec.zeroed_u8(1100)
-    let _ = std.enc.base64_decode_into(std.bytes.of_str(HEADER), .Standard, mut real)?
-    let file = real.clone()
-    trust_the_fragments(mut file)
-    // The three lengths of 7733376 ticks. The edit list keeps its own.
-    let changed = [i for i in 0..real.len() if real[i] != file[i]]
-    assert changed.len() == 6 && file.len() == real.len()
-    let again = file.clone()
-    trust_the_fragments(mut again)
-    assert again == file
-    let junk = bytes_of(0, 5000)
-    trust_the_fragments(mut junk)
-    assert junk == bytes_of(0, 5000)
 }
 
 fn json(id: str) -> str { "{\"id\":\"$id\",\"title\":\"Creep\",\"artist\":\"Radiohead\",\"secs\":238,\"art\":\"https://a.test/cover\"}" }

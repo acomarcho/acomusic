@@ -50,6 +50,8 @@ impl Reader {
     }
 
     pub fn source(self: &Arc<Reader>) -> MediaSource {
+        #[cfg(target_os = "macos")]
+        if let Some(link) = crate::playlist::link(self) { return MediaSource::Url(link) }
         MediaSource::Stream(MediaStream::new(self.clone()))
     }
 
