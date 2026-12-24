@@ -156,6 +156,10 @@ pub const ALL: &[(&str, fn(&mut App))] = &[
         playing(s);
         s.sheet = Sheet::AddTo(songs()[4].clone());
     }),
+    ("message", |s| {
+        playing(s);
+        s.say("a message as long as they get, because a song's title comes first: can't reach YouTube".into());
+    }),
     // What someone sees before there is anything to show, and when nothing comes back.
     ("first-library", |s| s.go(Page::Library)),
     ("first-album", |s| {

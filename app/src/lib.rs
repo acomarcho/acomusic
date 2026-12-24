@@ -106,6 +106,10 @@ pub struct App {
     pub typing: Option<tune::Dial>,
     /// A short message that goes away by itself.
     pub notice: Option<(String, Instant)>,
+    /// How many things lay over the page in the last frame.
+    layers: usize,
+    /// One of them was just closed, and until this second presses do nothing.
+    pub closing: Option<f64>,
     /// The first press on an album's delete button, waiting for the second.
     pub sure: bool,
     /// Songs in a row that YouTube refused, so a queue of them can't loop forever.
@@ -153,6 +157,8 @@ impl App {
             saver: Saver::default(),
             drag: None,
             notice: None,
+            layers: 0,
+            closing: None,
             sure: false,
             refused: 0,
             held: RefCell::default(),
@@ -575,10 +581,24 @@ const COVERS_HELD: usize = 100;
 /// Seconds of listening before a song counts as played.
 const NOTED: f64 = 5.0;
 const RETRY: Duration = Duration::from_secs(5);
+/// The longest time between the two halves of a double press.
+const DOUBLE: f64 = 0.3;
 
 /// Runs before each frame. Redraws once a second while playing.
-fn poll(s: &mut App, _: f64, tx: &mut Tx) -> bool {
+fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
     let mut news = s.follow_sound();
+    // The first half of a double press may have closed what lay on top. The second must not reach what that covered.
+    if s.layers() < s.layers {
+        s.closing = Some(now + DOUBLE);
+        news = true;
+    }
+    if let Some(end) = s.closing {
+        if now < end { tx.wake_after(Duration::from_secs_f64(end - now)) }
+        else {
+            s.closing = None;
+            news = true;
+        }
+    }
     news |= s.follow_typing();
     if let Some((_, since)) = &s.notice {
         match NOTICE.checked_sub(since.elapsed()) {
@@ -602,6 +622,8 @@ fn poll(s: &mut App, _: f64, tx: &mut Tx) -> bool {
         tx.scroll_center(format!("line-{i}"));
     }
     s.tick = tick;
+    // After a message ran out by itself, which is no press.
+    s.layers = s.layers();
     news || moved
 }
 
@@ -620,6 +642,8 @@ fn on_key(s: &mut App, e: &KeyEvent, _: &mut Tx) -> bool {
 }
 
 impl App {
+    fn layers(&self) -> usize { [self.open, self.sheet != Sheet::None, self.notice.is_some()].into_iter().filter(|x| *x).count() }
+
     /// Closes the topmost thing. False when there is nothing left to close.
     pub fn back(&mut self) -> bool {
         if self.sheet != Sheet::None { self.sheet = Sheet::None }

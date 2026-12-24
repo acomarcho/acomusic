@@ -49,6 +49,8 @@ pub fn attach(app: rune::App<App>, handle: AppHandle<App>) -> rune::App<App> {
                         note("TIMED OUT, quitting");
                         return handle.update(|_, tx| tx.quit());
                     },
+                    // What a screen reader finds in the window.
+                    "heard" => if let Some(w) = window { note(&format!("heard {:?}", crate::shot::heard(w))) },
                     "usage" => note(&usage(rest.parse().expect("seconds"))),
                     // What a Dock click does.
                     "reopen" => {
@@ -205,9 +207,14 @@ fn act(s: &mut App, tx: &mut Tx, app: &AppHandle<App>, window: Option<u32>, cmd:
         "close" => tx.close_window(),
         "menu" => note(&crate::shot::menu().join(", ")),
         "hide" => app.hide(),
-        // `click X Y`, in points from the window's top left.
-        "click" => if let (Some(w), Some((x, y))) = (window, rest.split_once(' ')) {
-            crate::shot::click(w, x.parse().expect("a number"), y.parse().expect("a number"));
+        // `click X Y`, in points from the window's top left, and `wheel X Y BY`, where less than zero goes down a list.
+        "click" | "double-click" | "right-click" | "move" | "wheel" => if let Some(w) = window {
+            use crate::shot::{CLICK, DOUBLE, MOVE, RIGHT};
+            let at: Vec<f64> = rest.split(' ').map(|n| n.parse().expect("a number")).collect();
+            match cmd {
+                "wheel" => crate::shot::wheel(w, at[0], at[1], at[2] as i32),
+                _ => crate::shot::mouse(w, at[0], at[1], match cmd { "click" => CLICK, "double-click" => DOUBLE, "right-click" => RIGHT, _ => MOVE }),
+            }
         },
         // `drag X Y DX DY` and `double X Y`, with the same points but from the right or bottom when negative.
         "drag" | "double" => if let Some(w) = window {

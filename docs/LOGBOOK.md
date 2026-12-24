@@ -527,3 +527,50 @@ Marchotridyo, after using it on the Mac: the speed slider should move by 0.05; t
 In two of the runs the other emulator gave up before its first case ("'Library' on screen"). Android's log shows the app open and idle there. The emulator's own Google services were busy after the start, one look at the screen took about 11 s, and the test waits 12.
 
 The sound code is untouched, so the full sound tests weren't run again. Not tried: a real phone.
+
+# Presses went through the big player (2026-12-24)
+
+## Goal
+With the big player open, a press on an empty place played a song of the page behind it. Nothing behind a layer that covers it may be reached: no press, drag, scroll, hover, keyboard or screen reader. All that lies on top must still work.
+
+## Cause
+Ours, not Rune's, and the same code on the Mac and on Android. Rune gives a press to the topmost element that listens for one. `now_playing` fills the window with a colour, but a colour doesn't listen (Rune's docs say so), so its empty parts passed everything on to the page. The wheel, hover and Tab went the same way.
+
+In the real Mac app, three clicks on empty places changed the song three times in 2 s, opened History behind the player and closed the player. On Android a tap behind the cover did the same.
+
+## Two rules
+1. **What is covered stops listening.** `root` makes the page `.inert()` while the player is open.
+2. **Inert isn't enough for a screen reader.** On the Mac and on Android it still reads what is inert, so the page is `.a11y_hidden()` too. I had this wrong at first, and only the look at the real Mac app (`heard`) showed it. Rune's web page export does leave inert things out, so a headless run can't see the difference.
+
+## Looked at instead
+| | Why not |
+|---|---|
+| `.modal()` on the player, like the sheet | puts the keyboard on its first button, so the space bar would close the player and not pause |
+| A player that swallows presses | hover, Tab and the screen reader still reach the page, and it would take the drag that moves the Mac window |
+| Not drawing the page | it loses its place in the list |
+
+## Other layers
+- **The "Add to" sheet** held while it was open. But the second half of a double press beside it, or on Close, landed on what had just been uncovered and played it. Rune counts presses per element, so a row can't know. Now everything ignores presses for 0.3 s after a layer closes (`closing` in lib.rs), in one place for all layers.
+- **Short messages** let presses through to the row or button under them. On a phone one lies over the player's Close. Now a press sends the message away.
+- Two older button tests pressed "Load more" while a message lay exactly over it. They now start without that message.
+- **Over the sheet, the strip that moves a Mac's window** (the round before last) keeps its presses, so the sheet stays open there. Nothing behind it is reached.
+
+## Tests
+- `scripts/test_ui.py`: nine new cases use nine kinds of mouse and finger input and the keyboard on every control that lies hidden, for all four sides of the player, every page, the sheet and messages, wide and on a phone. Eight of them fail on the code from before. The ninth checks that all that lies on top still works.
+- `scripts/mac-drive.sh covered`: clicks, double and right clicks, the wheel and hover in the real app. `heard` lists what a screen reader finds. These events only go to the app's own window.
+- `nothing_behind_the_player_or_the_sheet_can_be_reached` in `scripts/test_android.py`: taps, holds, swipes, a double tap and the screen reader's list.
+
+## Results
+With the window strip and the new pitch and speed page in.
+
+| Check | Result |
+|---|---|
+| Button tests, headless | 47 of 47, 54 s |
+| Rust tests, with the one for the window strip | 15 of 15 |
+| Mac, `mac-drive.sh covered` | the song stays until the last click, on a page that is open again. `heard` lists only the player or only the sheet, 21 s |
+| Mac, `mac-drive.sh window` | 56 of 56 |
+| Android: the new case, back, lyrics, playing from the library, lock screen buttons | 5 of 5, 72 s |
+
+**Runs that failed on the way:** an emulator was too slow to show the app, or was still shutting down from the run before, three times. When that happens, the test's own `sleep` stays behind and `all.sh` hangs until it is stopped. Once, with the old pitch and speed page, the app saved its file during the taps with nothing changed in it. Not explained, and it didn't happen again with the new page.
+
+Not checked: a real phone, a real hand on the Mac, and VoiceOver or TalkBack themselves. The tests read the lists that these two read. A headless test can't guard the screen reader part, only the Mac and Android ones do.

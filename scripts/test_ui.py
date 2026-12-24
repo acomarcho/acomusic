@@ -7,7 +7,7 @@ data folder. No sound is involved, and searches are answered from saved replies.
 
   cargo build --manifest-path app/Cargo.toml && scripts/test_ui.py
 """
-import json, os, subprocess, sys, tempfile
+import json, os, re, subprocess, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -41,17 +41,34 @@ class Run:
         self.rows = {k[5:]: r[1] for k, r in found.items() if k.count("/") == 1 and r[1] + r[3] > box[1] and r[1] < box[1] + box[3]}
         self.count = found["rows"][3] / ROW if found else 0
         self.loading = "more" in self.rows and "load-more" not in words
+        self.all = json.loads(words)["elements"]
+
+    def box(self, key):
+        """Where the element with this key is, or None."""
+        return next((e["rect"] for e in self.all if e.get("key") == key), None)
+
+    def inside(self, layer):
+        """Tells whether a path belongs to the layer with this key."""
+        top = next((e["path"] for e in self.all if e.get("key") == layer), None)
+        return lambda path: top is not None and (path + "/").startswith(top + "/")
+
+    def controls(self):
+        """All that can be pressed, dragged or typed in, as {path: rect}."""
+        return {e["path"]: e["rect"] for e in self.all if e["focusable"] or e.get("role") in ("button", "checkbox", "slider", "textbox")}
 
 
 def run(scene, *steps, size="1080x760", searches=()):
     """A step is a key to tap, ("double-tap", key), ("type", text), ("key", name), ("scroll", points) in
     the results, ("drag", key, points) from its middle to the right,
-    ("flick", key, other) pressing on one and letting go on the other without a move between, ("focus", key), ("file", path) to answer the system's file window with (None cancels), or ("wait", seconds).
+    ("flick", key, other) pressing on one and letting go on the other without a move between, ("focus", key), ("file", path) to answer the system's file window with (None cancels), ("wait", seconds), or a dict: an event as
+    Rune's scripts have it.
     `searches` answers each search or page in turn."""
     events, t = [], 0.4
     for step in steps:
         if isinstance(step, str):
             events.append({"t": t, "type": "tap", "key": step})
+        elif isinstance(step, dict):
+            events.append({"t": t} | step)
         elif step[0] == "scroll":
             events.append({"t": t, "type": "scroll", "key": "results", "dy": -step[1]})
         elif step[0] == "drag":
@@ -74,7 +91,7 @@ def run(scene, *steps, size="1080x760", searches=()):
         for i, reply in enumerate(searches, 1):
             json.dump(reply, open(f"{d}/searches/{i}.json", "w"))
         p = subprocess.run(
-            [APP, "--tree", f"{d}/tree.json", "--scene", scene, "--size", size, "--script", f"{d}/script.json", "--at", str(t)] + ["--realtime"] * (bool(searches) or any(s[0] == "file" for s in steps)),
+            [APP, "--tree", f"{d}/tree.json", "--scene", scene, "--size", size, "--script", f"{d}/script.json", "--at", str(t)] + ["--realtime"] * (bool(searches) or any(s[0] == "file" for s in steps if not isinstance(s, dict))),
             env=os.environ | {"RUNE_DIRS_ROOT": d, "ACOMUSIC_OFFLINE": "1", "ACOMUSIC_SEARCHES": f"{d}/searches"}, capture_output=True, text=True, timeout=50)
         assert p.returncode == 0, p.stderr[-600:]
         return Run(f"{d}/data", open(f"{d}/tree.json").read())
@@ -305,12 +322,142 @@ def phone_opens_and_closes_the_player():
     r = run("now", "close", size="390x844")
     assert "now-play" not in r.words
 
+WIDE, PHONE = "1080x760", "390x844"
+
+def holes(r, layer):
+    """A point on every control under the layer, where the layer has no control of its own."""
+    inside, all = r.inside(layer), r.controls()
+    over = lambda rect, x, y: rect[0] <= x < rect[0] + rect[2] and rect[1] <= y < rect[1] + rect[3]
+    points = []
+    for path, (x, y, w, h) in all.items():
+        if inside(path): continue
+        spots = [(x + w * i / 8, y + h * j / 8) for j in range(1, 8) for i in range(1, 8)]
+        points += [{"x": px, "y": py} for px, py in spots if over(r.all[0]["rect"], px, py) and not any(inside(p) and over(o, px, py) for p, o in all.items())][:1]
+    return points
+
+def same(a, b, layer, what):
+    """Both runs ended with the same music, library and history, and with the same picture under the layer."""
+    assert a.lib == b.lib and [p["song"] for p in a.plays] == [p["song"] for p in b.plays], f"{what} changed what is saved"
+    # Without what changes by itself: covers arrive, the clock runs, and the app says that it is offline.
+    under = lambda r: [(e["path"], e["rect"], e.get("text")) for e in r.all if (e["path"] in r.controls() or e.get("text")) and not a.inside(layer)(e["path"])
+                       and "/notice" not in e["path"] and not e["path"].endswith("seek") and not re.fullmatch(r"\d+:\d\d", e.get("text", ""))]
+    assert under(a) == under(b), f"{what} changed what is under {layer}"
+
+def untouched(r, layer, what):
+    """The pointer and the keyboard are on nothing under the layer."""
+    for e in r.all:
+        if not r.inside(layer)(e["path"]) and (e.get("hover") or e.get("press") or e["focused"] or "cursor" in e):
+            raise AssertionError(f"{what} reached {e['path']}")
+
+# Every way to use a mouse or a finger. A press can also open a tooltip or a menu.
+WAYS = {"a press": {}, "a double press": {"type": "double-tap"}, "a right press": {"type": "secondary-click"}, "a middle press": {"button": "middle"}, "a long press": {"hold": 0.6},
+        "a drag": {"type": "drag", "dx": 30, "dy": -120}, "a swipe": {"type": "scroll", "dy": -200}, "a wheel": {"type": "wheel", "dy": -200, "precise": False}, "the pointer": {"type": "move"}}
+KEYS = ["Tab"], ["Shift+Tab"], ["PageDown"], ["End"], ["ArrowDown"]
+
+def key(name): return {"type": "key", "name": name.split("+")[-1], "shift": "+" in name}
+
+def nothing_gets_through(layer, size, scene, *steps, ways=WAYS, keys=KEYS, closes=False):
+    """Uses the mouse in these ways on all that lies hidden under the layer, and then the keyboard. With `closes` only on a
+    few places, each in its own run, because the layer goes away."""
+    r = run(scene, *steps, size=size)
+    points = holes(r, layer)
+    if closes:
+        # A press on the card doesn't close it, and neither does one on the strip above it that moves a Mac's window.
+        kept = [e["rect"] for e in r.all if e["path"].endswith("/scrim/handle")] + [r.box("sheet")]
+        points = [p for p in points if not any(x <= p["x"] < x + w and y <= p["y"] < y + h for x, y, w, h in kept)]
+    assert points, f"{scene} {steps} {size}: nothing to reach, so this tests nothing"
+    for what in ways:
+        name = f"{what} on {scene} {steps} {size}"
+        for some in [[p] for p in points[::5]] if closes else [points]:
+            after = run(scene, *steps, *[p | WAYS[what] for p in some], ("wait", 1), size=size)
+            same(r, after, layer, f"{name} {some}")
+            assert closes != bool(after.box(layer)), f"{name} {some}: is {layer} there?"
+            if not closes: untouched(after, layer, name)
+    for some in [*keys, ["Tab"] * (sum(map(r.inside(layer), r.controls())) + 1)] if keys else []:
+        after = run(scene, *steps, *map(key, some), size=size)
+        same(r, after, layer, f"{some} on {scene} {steps} {size}")
+        untouched(after, layer, f"{some} on {scene} {steps} {size}")
+
+def nothing_behind_the_cover_can_be_reached():
+    for size in WIDE, PHONE: nothing_gets_through("now", size, "now")
+
+def nothing_behind_the_lyrics_can_be_reached():
+    for size in WIDE, PHONE: nothing_gets_through("now", size, "now", "now-lyrics")
+
+def nothing_behind_the_queue_can_be_reached():
+    for size in WIDE, PHONE: nothing_gets_through("now", size, "now", "queue")
+
+def nothing_behind_pitch_and_speed_can_be_reached():
+    for size in WIDE, PHONE: nothing_gets_through("now", size, "now", "tune")
+
+def no_page_can_be_reached_behind_the_player():
+    for scene in "results", "library", "album", "offline", "export", "history":
+        for size, bar in (WIDE, ["bar-tune", "tune"]), (PHONE, ["bar"]):
+            # Offline has songs that are still on their way, and their progress stands in the page.
+            nothing_gets_through("now", size, scene, *bar, ways=["a press", "a swipe"], keys=[["Shift+Tab"], ["End"]])
+
+def nothing_behind_the_sheet_can_be_reached():
+    for size in WIDE, PHONE:
+        for scene, steps in ("add", []), ("now", ["queue", "add"]):
+            nothing_gets_through("scrim", size, scene, *steps, ways=["a swipe", "a wheel", "the pointer", "a middle press"])
+            # These close it, and do no more than that.
+            nothing_gets_through("scrim", size, scene, *steps, ways=["a press", "a double press", "a right press", "a long press"], keys=None, closes=True)
+
+def nothing_behind_a_message_can_be_reached():
+    # Over the page, over the top of the big player, and over the sheet and what that covers.
+    for size, opens in (WIDE, "bar-lyrics"), (PHONE, "bar"):
+        for steps in [], [opens], ["add-3"]:
+            r = run("message", *steps, size=size)
+            x, y, w, h = r.box("notice-words")
+            for part in 0.05, 0.5, 0.95:
+                for what, how in WAYS.items():
+                    after = run("message", *steps, {"x": x + w * part, "y": y + h / 2} | how, ("wait", 1), size=size)
+                    same(r, after, "notice", f"{what} on a message over {steps} {size}")
+                    gone = what in ("a press", "a double press", "a long press")
+                    assert gone != bool(after.box("notice-words")), f"{what} on a message over {steps} {size}: is it there?"
+
+def closing_with_a_double_press_reaches_nothing():
+    # Of the player and of the sheet, by its own buttons. The second half lands on what lay behind.
+    before = run("library", size=PHONE)
+    # The two halves are 0.15 s apart.
+    twice = lambda box: {"type": "double-tap", "x": box[0] + box[2] / 2, "y": box[1] + box[3] / 2}
+    same(before, run("library", "bar", twice(run("now", size=PHONE).box("close")), size=PHONE), "now", "a double press on Close")
+    r = run("add", twice(run("add").box("pick-queue")))
+    assert len(r.queue) == 6 and r.at == 0 and not r.box("sheet"), (r.queue, r.at)
+
+def what_lies_on_top_still_works():
+    for size, bar in (WIDE, "bar-lyrics"), (PHONE, "bar"):
+        # The page is where it was after the player, and can be used again.
+        down = run("results", ("scroll", 300), size=size)
+        for close in "close", ("key", "Escape"):
+            r = run("playing", ("scroll", 300), bar, {"x": 200, "y": 300}, close, size=size)
+            assert not r.box("now") and list(r.rows) and r.at == 0, (size, close)
+            # The player's bar takes some of the page's height, so fewer rows are in view.
+            assert r.rows.items() <= down.rows.items(), (size, close, r.rows, down.rows)
+        r = run("playing", ("scroll", 300), bar, "close", row(9, SONGS[9]["title"]), size=size)
+        assert r.queue == [SONGS[9]["title"]], r.queue
+        # Its own controls, and the keys that always work.
+        assert run("now", "now-next", "now-next", "now-prev", size=size).at == 1
+        assert run("now", ("key", "MediaTrackNext"), size=size).at == 1
+        label = lambda *steps: next(e["label"] for e in run("now", *steps, size=size).all if e.get("key") == "now-play")
+        assert label() != label(("key", " ")) == label(("key", "MediaPlayPause")) == label("now-play")
+        assert "0:00" in run("now", size=size).words and "0:00" not in run("now", ("drag", "seek", 100), size=size).words
+        # Escape closes one thing at a time, and so does a press beside the sheet.
+        for close in ("key", "Escape"), {"x": 20, "y": 700}:
+            r = run("now", "add", close, size=size)
+            assert r.box("now") and not r.box("sheet"), (size, close)
+    # The queue scrolls where it doesn't fit.
+    top = lambda *steps: next(rect[1] for p, rect in run("now", "queue", *steps, size="360x560").controls().items() if p.endswith("/row-0"))
+    assert top({"type": "scroll", "key": "queue-list", "dy": -100}) < top() - 50
+
 def found(songs, next=None, wait_ms=0):
     return {"ok": {"songs": songs, "next": next}, "wait_ms": wait_ms}
 
 DOWN = {"err": "can't reach YouTube"}
 # Types nothing new, just searches again for what the scene has in the field.
 SEARCH = ["search", ("key", "Enter")]
+# The same with no song around, which would say "offline" right over the button at the end of the list.
+FIRST_SEARCH = ["search", ("type", "nujabes"), ("key", "Enter")]
 FOUR_PAGES = [found(SONGS, "2"), found(MORE[0], "3"), found(MORE[1], "4"), found(MORE[2])]
 
 def scrolling_loads_more_before_the_end():
@@ -340,20 +487,20 @@ def the_list_ends():
 
 def a_failed_page_waits_for_a_tap():
     pages = [found(SONGS, "2"), DOWN, found(MORE[0], "3")]
-    steps = [*SEARCH, ("scroll", 3000), ("scroll", -900), ("scroll", 3000)]
-    r = run("results", *steps, searches=pages)
+    steps = [*FIRST_SEARCH, ("scroll", 3000), ("scroll", -900), ("scroll", 3000)]
+    r = run("empty", *steps, searches=pages)
     assert len(r.asked) == 2 and "can't reach YouTube" in r.words, (len(r.asked), r.rows)
     assert r.count == 21 and list(r.rows)[-2].endswith(SONGS[-1]["id"]), r.rows
-    r2 = run("results", *steps, "load-more", searches=pages)
+    r2 = run("empty", *steps, "load-more", searches=pages)
     assert len(r2.asked) == 3 and r2.asked[1] == r2.asked[2]
     assert "can't reach YouTube" not in r2.words and r2.count > 21
     assert {k: y for k, y in r.rows.items() if k != "more"}.items() <= r2.rows.items(), (r.rows, r2.rows)
 
 def nothing_new_can_be_asked_again():
     pages = [found(SONGS, "2"), found([], "5"), found(MORE[0], "6")]
-    r = run("results", *SEARCH, ("scroll", 3000), ("scroll", -900), ("scroll", 3000), searches=pages)
+    r = run("empty", *FIRST_SEARCH, ("scroll", 3000), ("scroll", -900), ("scroll", 3000), searches=pages)
     assert len(r.asked) == 2 and "load-more" in r.words, len(r.asked)
-    r = run("results", *SEARCH, ("scroll", 3000), "load-more", searches=pages)
+    r = run("empty", *FIRST_SEARCH, ("scroll", 3000), "load-more", searches=pages)
     assert r.asked[2]["next"] == "5" and r.count == 20 + len(MORE[0]) + 1, r.count
 
 def a_new_search_never_mixes_with_a_late_page():
@@ -406,6 +553,9 @@ CASES = [scrolling_loads_more_before_the_end, rows_keep_their_place_when_more_ar
          every_blank_page_says_what_to_do, blank_pages_lead_on, every_icon_button_has_a_tooltip,
          play_from_search, play_an_album_and_skip, next_stops_at_the_end, repeat_goes_round, add_to_an_album_and_take_out,
          songs_added_while_an_album_plays_join_it, songs_taken_out_while_an_album_plays_leave_it,
+         nothing_behind_the_cover_can_be_reached, nothing_behind_the_lyrics_can_be_reached, nothing_behind_the_queue_can_be_reached,
+         nothing_behind_pitch_and_speed_can_be_reached, no_page_can_be_reached_behind_the_player, nothing_behind_the_sheet_can_be_reached,
+         nothing_behind_a_message_can_be_reached, closing_with_a_double_press_reaches_nothing, what_lies_on_top_still_works,
          add_to_the_queue, take_out_of_the_queue, make_name_and_delete_an_album, a_double_tap_removes_no_more_than_one_thing, find_in_history, typing_never_reaches_the_player, keep_songs_offline, the_offline_page,
          songs_kept_while_the_offline_page_plays_join_it, songs_let_go_while_the_offline_page_plays_leave_it,
          export_one_some_or_all_albums, albums_move_to_a_fresh_install, importing_again_doubles_nothing, a_wrong_file_or_none_changes_nothing,
