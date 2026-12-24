@@ -138,11 +138,10 @@ test "a kept song is fetched with its cover and lyrics, and let go again" {
         assert call("d", kept).ends_with("\"start\":false,\"saved\":[]}}")
         let _ = call("d", kept)
         assert load_state("d")?.kept.len() == 1
-        assert call("d", r#"{"op":"save","skip":["9RfVp-GhKfs"]}"#) == r#"{"ok":null}"#
-        assert call("d", r#"{"op":"save","skip":[]}"#) == r#"{"ok":{"id":"9RfVp-GhKfs","have":262144,"bytes":3864998}}"#
-        for _ in 0..4 { let _ = call("d", r#"{"op":"save","skip":[]}"#) }
-        assert call("d", r#"{"op":"save","skip":[]}"#) == r#"{"ok":{"id":"9RfVp-GhKfs","have":3864998,"bytes":3864998}}"#
-        assert call("d", r#"{"op":"save","skip":[]}"#) == r#"{"ok":null}"#
+        let save = "{\"op\":\"save\",\"song\":${json(ID)}}"
+        assert call("d", save) == r#"{"ok":{"file":"d/songs/9RfVp-GhKfs.part","have":262144,"bytes":3864998}}"#
+        for _ in 0..4 { let _ = call("d", save) }
+        assert call("d", save).ends_with("\"have\":3864998,\"bytes\":3864998}}")
         assert call("d", r#"{"op":"load"}"#).ends_with("\"saved\":[\"$ID\"]}}")
         assert std.sys.Fs.read_text("d/songs/$ID.jpg")? == "a picture"
         let before = http.ClientStubCtrl.requests().len()
@@ -153,13 +152,24 @@ test "a kept song is fetched with its cover and lyrics, and let go again" {
     }
 }
 
+test "a song that was only cached gets its cover and lyrics when it is kept" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()), OneSong } {
+        acomusic.yt.all_well()
+        while fetch("d", ID)?.have < BYTES {}
+        let keep = "{\"op\":\"keep\",\"songs\":[${json(ID)}]}"
+        assert call("d", keep).ends_with("\"saved\":[]}}")
+        let _ = call("d", "{\"op\":\"save\",\"song\":${json(ID)}}")
+        assert call("d", keep).ends_with("\"saved\":[\"$ID\"]}}")
+    }
+}
+
 test "letting go of the song that plays keeps its file for now" {
     provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()), OneSong } {
         acomusic.yt.all_well()
         std.sys.Fs.make_dir_all("d")?
         let _ = call("d", "{\"op\":\"play\",\"songs\":[${json(ID)}],\"at\":0}")
         let _ = call("d", "{\"op\":\"keep\",\"songs\":[${json(ID)}]}")
-        let _ = call("d", r#"{"op":"save","skip":[]}"#)
+        let _ = call("d", "{\"op\":\"save\",\"song\":${json(ID)}}")
         let _ = call("d", "{\"op\":\"let_go\",\"ids\":[\"$ID\"]}")
         assert std.sys.Fs.exists("d/songs/$ID.part")?
     }

@@ -1,18 +1,35 @@
-//! Sound. Asks the Blood core for a song's audio link and hands it to the system's own player.
+//! Playing. The Blood core fetches a song into a file piece by piece, and the system's own player
+//! reads that file while it grows (see `sound.rs`). A saved song takes the same path with no fetching.
 
-use crate::{App, core::{self, Song}};
-use rune::{AppHandle, MediaSource, Player, PlayerState};
+use crate::{App, core::{self, Song}, sound::{Reader, Sound}};
+use rune::{AppHandle, Player, PlayerState};
 use std::{sync::{Arc, atomic::{AtomicU64, Ordering::Relaxed}}, time::{Duration, Instant}};
 
 /// Songs skipped faster than this are never asked for.
 const SKIM: Duration = Duration::from_millis(400);
-/// A song that breaks off again this soon stays broken until someone presses the button.
+/// Pauses between tries when a piece doesn't come. The last one repeats.
+const WAITS: [Duration; 3] = [Duration::from_secs(1), Duration::from_secs(3), Duration::from_secs(10)];
+
+pub fn wait(tries: usize) -> Duration { WAITS[tries.min(WAITS.len() - 1)] }
+/// A song whose player breaks off again this soon stays broken until someone presses the button.
 const REPAIR: Duration = Duration::from_secs(30);
+
+/// The system's player, and the reader to let go before it. A player that waits for bytes can't close.
+struct Deck { player: Player, reader: Arc<Reader> }
+
+impl Drop for Deck {
+    fn drop(&mut self) {
+        self.player.pause();
+        self.reader.close();
+    }
+}
 
 #[derive(Default)]
 pub struct Playback {
-    player: Option<Player>,
-    /// The song in `player`, or the one being loaded.
+    deck: Option<Deck>,
+    /// The file behind `deck`.
+    sound: Option<Arc<Sound>>,
+    /// The song in `deck`, or the one being loaded.
     song: String,
     /// Counts opened songs, so a slow answer for an old song is ignored.
     id: Arc<AtomicU64>,
@@ -36,15 +53,14 @@ pub struct Playback {
 impl Playback {
     /// Plays `song` from `at` seconds in. A song that is already loaded only jumps there.
     pub fn open(&mut self, song: &Song, at: f64, handle: &AppHandle<App>) {
-        if self.song == song.id && !self.has_failed() && let Some(p) = &self.player {
-            p.seek(at);
-            p.play();
+        if self.song == song.id && self.deck.is_some() && !self.has_failed() {
             self.on = true;
-            self.over = true;
-            self.jumps += 1;
+            self.seek(at, handle);
+            if let Some(d) = &self.deck { d.player.play() }
             return;
         }
-        if let Some(old) = self.player.take() { old.pause() }
+        self.deck = None;
+        self.sound = None;
         let id = self.id.fetch_add(1, Relaxed) + 1;
         // Skipping through ten songs would ask YouTube for all ten, and too many questions get us blocked.
         let hurried = self.opened.replace(Instant::now()).is_some_and(|last| last.elapsed() < SKIM);
@@ -55,62 +71,77 @@ impl Playback {
         self.over = false;
         self.from = at;
         self.secs = song.secs as f64;
-        let (latest, song, handle) = (self.id.clone(), song.id.clone(), handle.clone());
+        let wanted = Wanted { latest: self.id.clone(), id };
+        let (song, handle) = (song.id.clone(), handle.clone());
         std::thread::spawn(move || {
             if hurried { std::thread::sleep(SKIM) }
-            if latest.load(Relaxed) != id { return }
-            let link = core::stream(&song);
-            let news = handle.clone();
-            handle.update_if(move |s, _| {
-                let p = &mut s.playback;
-                if latest.load(Relaxed) != id { return false }
-                p.loading = false;
-                match link {
-                    Ok(url) => {
-                        s.refused = 0;
-                        #[cfg(feature = "drive")]
-                        let url = crate::drive::link(url);
-                        let player = Player::audio(MediaSource::from(url));
-                        #[cfg(feature = "drive")]
-                        player.set_volume(0.0);
-                        player.set_waker(Arc::new(move || news.update_if(|s, _| s.follow_sound())));
-                        if p.from > 0.0 { player.seek(p.from) }
-                        if p.on { player.play() }
-                        p.player = Some(player);
-                        s.started();
-                    }
-                    Err(trouble) => {
-                        p.failed = true;
-                        s.stuck(trouble);
-                    }
-                }
-                true
-            });
+            get(&song, &wanted, &handle);
         });
     }
 
+    /// The first piece of the song being loaded is here.
+    pub fn start(&mut self, sound: Arc<Sound>, handle: &AppHandle<App>) {
+        self.loading = false;
+        self.put_on(&sound, handle);
+        self.sound = Some(sound);
+    }
+
+    pub fn fail(&mut self) {
+        self.loading = false;
+        self.failed = true;
+    }
+
+    /// Fetches the song that comes next, so it starts at once even if the network is gone by then.
+    pub fn warm(&self, song: String) {
+        let wanted = Wanted { latest: self.id.clone(), id: self.id.load(Relaxed) };
+        std::thread::spawn(move || while wanted.still() {
+            if core::piece(&song).is_ok_and(|p| p.have < p.bytes) { continue }
+            break;
+        });
+    }
+
+    /// A new player on the file, at `from`. A player that reached the end is never used again: on
+    /// Android it can go on saying it ended after a jump back.
+    fn put_on(&mut self, sound: &Arc<Sound>, handle: &AppHandle<App>) {
+        self.deck = None;
+        let reader = Reader::new(sound.clone());
+        let player = Player::audio(reader.source());
+        #[cfg(feature = "drive")]
+        player.set_volume(0.0);
+        let news = handle.clone();
+        player.set_waker(Arc::new(move || news.update_if(|s, _| s.follow_sound())));
+        if self.from > 0.0 { player.seek(self.from) }
+        if self.on { player.play() }
+        self.deck = Some(Deck { player, reader });
+        self.over = false;
+    }
+
     fn state(&self) -> Option<PlayerState> {
-        self.player.as_ref().map(|p| p.state())
+        self.deck.as_ref().map(|d| d.player.state())
     }
 
     pub fn is_empty(&self) -> bool {
-        self.player.is_none() && !self.loading
+        self.deck.is_none() && !self.loading
     }
 
     pub fn is_playing(&self) -> bool {
-        self.player.as_ref().is_some_and(|p| p.is_playing()) && !self.at_end()
+        self.deck.as_ref().is_some_and(|d| d.player.is_playing()) && !self.at_end()
     }
 
     pub fn is_loading(&self) -> bool {
-        self.loading || matches!(self.state(), Some(PlayerState::Loading))
+        self.loading || matches!(self.state(), Some(PlayerState::Loading)) || self.is_starved()
+    }
+
+    /// The music has caught up with what is here of the song.
+    fn is_starved(&self) -> bool {
+        self.sound.as_ref().is_some_and(|s| s.part() < 1.0 && s.part() * self.duration() < self.time() + 0.5)
     }
 
     pub fn has_failed(&self) -> bool {
         self.failed || matches!(self.state(), Some(PlayerState::Failed(_)))
     }
 
-    /// True once when a song that was playing broke off, like when its link ran out or the phone moved
-    /// to another network. A new link usually fixes it.
+    /// True once when the system's player gave up on a song that was playing. Another player usually works.
     pub fn broke_off(&mut self) -> bool {
         if !self.on || !matches!(self.state(), Some(PlayerState::Failed(_))) { return false }
         if self.repaired.is_some_and(|last| last.elapsed() < REPAIR) { return false }
@@ -119,16 +150,14 @@ impl Playback {
     }
 
     pub fn at_end(&self) -> bool {
-        matches!(self.state(), Some(PlayerState::Ended)) || self.counted_twice() && self.time() >= self.duration()
+        matches!(self.state(), Some(PlayerState::Ended))
     }
 
     /// True once each time a song reaches its end. Sound stops there until something else plays.
     pub fn ended(&mut self) -> bool {
-        let end = self.at_end();
-        if !end { self.over = false }
-        if !end || std::mem::replace(&mut self.over, true) { return false }
+        if !self.at_end() || std::mem::replace(&mut self.over, true) { return false }
         self.on = false;
-        if let Some(p) = &self.player { p.pause() }
+        if let Some(d) = &self.deck { d.player.pause() }
         true
     }
 
@@ -137,55 +166,97 @@ impl Playback {
         self.is_playing() || self.loading && self.on
     }
 
-    pub fn toggle(&mut self) {
+    pub fn toggle(&mut self, handle: &AppHandle<App>) {
         self.on = !self.is_on();
-        let from_top = self.at_end();
-        if let Some(p) = &self.player {
-            if from_top { p.seek(0.0) }
-            if self.on { p.play() } else { p.pause() }
+        if self.at_end() { return self.seek(0.0, handle) }
+        if let Some(d) = &self.deck {
+            if self.on { d.player.play() } else { d.player.pause() }
         }
-        self.over = from_top;
     }
 
     /// Rune pauses every player when an Android app leaves the screen. Music plays on.
     pub fn keep_on(&self) {
         if cfg!(target_os = "android") && self.on && !self.at_end() && !self.has_failed()
-            && let Some(p) = &self.player && !p.is_playing() {
+            && let Some(d) = &self.deck && !d.player.is_playing() {
             // Rune skips a play that changes nothing, and it doesn't count its own pause as a change.
-            p.pause();
-            p.play();
+            d.player.pause();
+            d.player.play();
         }
     }
 
     pub fn time(&self) -> f64 {
-        self.player.as_ref().map_or(self.from, |p| p.time())
+        self.deck.as_ref().map_or(self.from, |d| d.player.time())
     }
 
     pub fn duration(&self) -> f64 {
-        let told = self.told();
-        if self.counted_twice() { told / 2.0 } else if told > 0.0 { told } else { self.secs }
+        self.deck.as_ref().and_then(|d| d.player.duration()).filter(|told| *told > 0.0).unwrap_or(self.secs)
     }
 
-    /// The length the system's player gives, 0 until it knows.
-    fn told(&self) -> f64 {
-        self.player.as_ref().and_then(|p| p.duration()).unwrap_or(0.0)
-    }
-
-    /// YouTube's files give their length both up front and piece by piece. Apple's player adds the
-    /// two up and plays silence for the second half.
-    fn counted_twice(&self) -> bool {
-        cfg!(target_vendor = "apple") && self.secs > 0.0 && self.told() > self.secs * 1.5
-    }
-
-    pub fn seek(&mut self, secs: f64) {
+    pub fn seek(&mut self, secs: f64, handle: &AppHandle<App>) {
         self.jumps += 1;
         self.from = secs;
-        if let Some(p) = &self.player { p.seek(secs) }
+        if self.at_end() && let Some(sound) = self.sound.clone() { self.put_on(&sound, handle) }
+        else if let Some(d) = &self.deck { d.player.seek(secs) }
     }
 
     /// True once after the song, playing, loading or failing changes, or a jump.
     pub fn changed(&mut self) -> bool {
         let now = (self.id.load(Relaxed), self.jumps, self.is_playing(), self.is_loading(), self.has_failed());
         std::mem::replace(&mut self.seen, now) != now
+    }
+}
+
+/// Whether the song a thread is fetching for is still the one that plays.
+#[derive(Clone)]
+struct Wanted { latest: Arc<AtomicU64>, id: u64 }
+
+impl Wanted {
+    fn still(&self) -> bool { self.latest.load(Relaxed) == self.id }
+
+    /// Waits before the next try, unless the song is skipped meanwhile.
+    fn pause(&self, tries: usize) {
+        let until = Instant::now() + wait(tries);
+        while self.still() && Instant::now() < until { std::thread::sleep(Duration::from_millis(100)) }
+    }
+}
+
+/// Changes the app, unless the song was skipped meanwhile.
+fn tell(wanted: &Wanted, handle: &AppHandle<App>, act: impl FnOnce(&mut App) + Send + 'static) {
+    let wanted = wanted.clone();
+    handle.update_if(move |s, _| {
+        let still = wanted.still();
+        if still { act(s) }
+        still
+    });
+}
+
+/// Fetches the whole song. It starts to play after the first piece.
+fn get(song: &str, wanted: &Wanted, handle: &AppHandle<App>) {
+    let mut sound: Option<Arc<Sound>> = None;
+    let mut tries = 0;
+    while wanted.still() {
+        let piece = match core::piece(song) {
+            Ok(piece) => piece,
+            // Once a song plays, a lost network is only a wait. Before that someone is looking at the
+            // button, so it soon says what's wrong.
+            Err(t) if !t.full && !t.refused && (sound.is_some() || tries == 0) => {
+                wanted.pause(tries);
+                tries += 1;
+                continue;
+            }
+            Err(t) => return tell(wanted, handle, move |s| s.stuck(t)),
+        };
+        tries = 0;
+        match &sound {
+            Some(sound) => if !sound.grow(&piece) { return tell(wanted, handle, App::play_other_file) },
+            None => match Sound::open(&piece) {
+                Ok(new) => {
+                    sound = Some(new.clone());
+                    tell(wanted, handle, |s| s.play_sound(new));
+                }
+                Err(why) => return tell(wanted, handle, move |s| s.stuck(why.into())),
+            },
+        }
+        if piece.have == piece.bytes { return tell(wanted, handle, App::ready_next) }
     }
 }

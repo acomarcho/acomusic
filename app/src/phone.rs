@@ -42,7 +42,7 @@ extern "system" fn Java_dev_acomusic_app_Sound_press(_: *mut JNIEnv, _: jclass, 
             2 if s.playback.is_on() => s.toggle(),
             3 => s.change(Change::Next),
             4 => s.previous(),
-            5 => s.playback.seek(ms as f64 / 1000.0),
+            5 => s.seek(ms as f64 / 1000.0),
             _ => {}
         }
         s.follow_sound();

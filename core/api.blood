@@ -27,18 +27,15 @@ pub enum Request {
     /// Songs to have offline, and songs not to.
     Keep { songs: Vec<Song> }
     LetGo { ids: Vec<str> }
-    /// One step of getting those songs, leaving out the ones in `skip`.
-    Save { skip: Vec<str> }
+    /// One step of getting such a song. It is there when `have` reaches `bytes`.
+    Save { song: Song }
     Lyrics { song: Song }
 }
 
 /// `start` tells the player to begin the current song from the top. `saved` lists the kept songs that
-/// are whole.
+/// are there.
 @derive(std.Json)
 struct View { state: State, start: bool, saved: Vec<str> }
-
-@derive(std.Json)
-struct Step { id: str, have: u64, bytes: u64 }
 
 @derive(Eq, Show)
 pub enum ApiError {
@@ -97,11 +94,8 @@ fn handle(dir: str, move req: Request) -> str needs { std.sys.Fs, std.sys.Clock,
             return "null"
         }
         .Search { query } => return std.json.encode(online(try acomusic.yt.search(query))?)
-        .Fetch { id } => return std.json.encode(match move (try fetch(dir, id)) { .Ok(p) => p, .Err(why) => fail .Song { why } })
-        .Save { skip } => {
-            let step = match move (try save_next(dir, skip)) { .Ok(s) => s, .Err(why) => fail .Song { why } }
-            return std.json.encode(step.map({ move s => Step { id: s.0.clone(), have: s.1.have, bytes: s.1.bytes } }))
-        }
+        .Fetch { id } => return std.json.encode(got(try fetch(dir, id))?)
+        .Save { song } => return std.json.encode(got(try save_song(dir, song))?)
         .Lyrics { song } => return std.json.encode(online(try lyrics(dir, song))?)
         _ => {}
     }
@@ -122,6 +116,13 @@ fn online<T>(move r: Result<T, acomusic.yt.Error>) -> T fails { ApiError } {
     match move r {
         .Ok(v) => v
         .Err(why) => fail .YouTube { why }
+    }
+}
+
+fn got(move r: Result<Piece, SongError>) -> Piece fails { ApiError } {
+    match move r {
+        .Ok(v) => v
+        .Err(why) => fail .Song { why }
     }
 }
 

@@ -39,7 +39,7 @@ pub fn listen(app: &AppHandle<App>) {
         on(msg_send![center, pauseCommand], |s, _| if s.playback.is_playing() { s.toggle() });
         on(msg_send![center, nextTrackCommand], |s, _| s.change(Change::Next));
         on(msg_send![center, previousTrackCommand], |s, _| s.previous());
-        on(msg_send![center, changePlaybackPositionCommand], |s, to| s.playback.seek(to));
+        on(msg_send![center, changePlaybackPositionCommand], |s, to| s.seek(to));
     }
 }
 

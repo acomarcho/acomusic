@@ -43,7 +43,7 @@ fn is_id(id: str) -> bool {
 pub fn fetch(dir: str, id: str) -> Piece needs { std.sys.Fs, http.Client } fails { SongError } {
     if !is_id(id) { fail .BadId }
     if whole(dir, id) is .Some(done) { return done }
-    try { grow(dir, id)? } catch {
+    let got = try { grow(dir, id)? } catch {
         SongError.Disk { full } if full => {
             // Songs that are only here to save a download make way.
             if make_room(dir, id) == 0 { fail .Disk { full } }
@@ -51,6 +51,8 @@ pub fn fetch(dir: str, id: str) -> Piece needs { std.sys.Fs, http.Client } fails
         }
         _ => ?
     }
+    if got.have == got.bytes { let _ = tidy(dir, id, CACHE_MAX) }
+    got
 }
 
 fn whole(dir: str, id: str) -> Option<Piece> needs { std.sys.Fs } {
@@ -188,19 +190,11 @@ fn tidy(dir: str, busy: str, room: u64) -> u64 needs { std.sys.Fs } {
 
 fn make_room(dir: str, busy: str) -> u64 needs { std.sys.Fs } { tidy(dir, busy, 0) }
 
-/// The next step for the songs to keep: a piece of the first one that isn't whole, leaving out those
-/// in `skip`. `.None` when there is nothing left to do.
-pub fn save_next(dir: str, skip: Vec<str>) -> Option<(str, Piece)> needs { std.sys.Fs, http.Client } fails { SongError } {
-    let state = load_state(dir) ?? fail .Disk { full: false }
-    for song in state.kept {
-        let words = song_file(dir, song.id, "lyrics")
-        let there = whole(dir, song.id)
-        if skip.contains(song.id) || there.is_some() && exists(words) { continue }
-        let got = there ?? fetch(dir, song.id)?
-        if got.have == got.bytes { save_extras(dir, song) }
-        return .Some((song.id.clone(), got))
-    }
-    .None
+/// One step of getting a song to keep: its next piece, and with the last one its cover and lyrics.
+pub fn save_song(dir: str, song: Song) -> Piece needs { std.sys.Fs, http.Client } fails { SongError } {
+    let got = fetch(dir, song.id)?
+    if got.have == got.bytes && !exists(song_file(dir, song.id, "lyrics")) { save_extras(dir, song) }
+    got
 }
 
 /// A cover or lyrics that don't come never hold up the music. The empty file says it was tried.
@@ -236,10 +230,10 @@ fn drop_files(dir: str, id: str) needs { std.sys.Fs } {
 
 fn exists(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }
 
-/// Which of the songs to keep are whole.
+/// Which of the songs to keep are there with everything.
 fn saved(dir: str, kept: Vec<Song>) -> Vec<str> needs { std.sys.Fs } {
     if kept.is_empty() { return [] }
     let files: Set<str> = Set.new()
     for f in std.sys.Fs.list(std.path.join(dir, "songs")) ?? [] { files.insert(f.name.clone()) }
-    [s.id.clone() for s in kept if files.contains("${s.id}.m4a")]
+    [s.id.clone() for s in kept if files.contains("${s.id}.m4a") && files.contains("${s.id}.lyrics")]
 }
