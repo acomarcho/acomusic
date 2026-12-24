@@ -1,0 +1,206 @@
+namespace acomusic
+
+// Songs as the app saves them, one with quotes and other scripts in its name.
+const FEATHER: str = r#"{"id":"0_M2JX-Olv8","title":"Feather (feat. Cise Starr & Akin Yai)","artist":"Nujabes","album":"Modal Soul","secs":176,"art":"https://lh3.googleusercontent.com/a=w544-h544-l90-rj"}"#
+const HOMMAGE: str = r#"{"id":"WL4C6Wjoe8Y","title":"Hommage à \"Nujabes\" 追悼","artist":"Nujabes","album":"","secs":152,"art":""}"#
+const DEAD: str = r#"{"id":"YUyvAefa55o","title":"dead season","artist":"Nujabes","album":"","secs":88,"art":""}"#
+
+fn ask(dir: str, body: str) -> str needs { std.sys.Fs, std.sys.Clock, http.Client } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(dir)?
+    call(dir, body)
+}
+
+fn make(dir: str, title: str, songs: Vec<str>) needs { std.sys.Fs, std.sys.Clock, http.Client } fails { std.sys.IoError, StoreError } {
+    let _ = ask(dir, "{\"op\":\"create_album\",\"title\":${std.json.encode(title)}}")?
+    let id = load_state(dir)?.next_id - 1
+    for x in songs { let _ = ask(dir, "{\"op\":\"add_song\",\"album\":$id,\"song\":$x}")? }
+}
+
+@derive(std.Json)
+struct Exported { ok: str }
+
+/// The text of an exported file, as the app gets it.
+fn export_from(dir: str, ids: str) -> str needs { std.sys.Fs, std.sys.Clock, http.Client } fails { std.sys.IoError, std.json.Bad } {
+    let reply = ask(dir, "{\"op\":\"export\",\"albums\":$ids}")?
+    assert reply.starts_with("{\"ok\":")
+    std.json.decode<Exported>(reply)?.ok
+}
+
+fn import_to(dir: str, text: str) -> str needs { std.sys.Fs, std.sys.Clock, http.Client } fails { std.sys.IoError } {
+    ask(dir, "{\"op\":\"import\",\"text\":${std.json.encode(text)}}")?
+}
+
+fn has(x: Album, a: Album) -> bool { x.title == a.title && !a.songs.any({ y => !x.songs.contains(y) }) }
+
+/// Titles with their songs, without the ids each device gives its albums.
+fn shelf(dir: str) -> Vec<str> needs { std.sys.Fs } fails { StoreError } {
+    ["${a.title}: ${std.json.encode(a.songs)}" for a in load_state(dir)?.albums]
+}
+
+test "albums come back on a new device just as they were" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
+        make("old", "Rain \"live\" 雨", [FEATHER, HOMMAGE])?
+        make("old", "Empty", [])?
+        // Two albums may share a name.
+        make("old", "New album", [DEAD])?
+        make("old", "New album", [FEATHER])?
+        let text = export_from("old", "[1,2,3,4]")?
+        assert import_to("new", text)?.contains("\"start\":false")
+        assert shelf("new")? == shelf("old")?
+        // The copy exports the same file again.
+        assert export_from("new", "[1,2,3,4]")? == text
+    }
+}
+
+test "the file is easy to read" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
+        make("d", "Late night", [DEAD])?
+        assert export_from("d", "[1]")? == r#"{
+  "format": "acomusic-albums",
+  "version": 1,
+  "albums": [
+    {
+      "title": "Late night",
+      "songs": [
+        {
+          "id": "YUyvAefa55o",
+          "title": "dead season",
+          "artist": "Nujabes",
+          "album": "",
+          "secs": 88,
+          "art": ""
+        }
+      ]
+    }
+  ]
+}"#
+    }
+}
+
+test "only the picked albums are in the file, in the order of the library" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
+        for title in ["a", "b", "c"] { make("old", title, [DEAD])? }
+        let _ = import_to("new", export_from("old", "[3,1,9]")?)?
+        assert [a.title.clone() for a in load_state("new")?.albums] == ["a", "c"]
+    }
+}
+
+test "importing albums that are here already changes nothing" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
+        make("d", "Rain", [FEATHER, DEAD])?
+        make("d", "New album", [DEAD])?
+        make("d", "New album", [FEATHER])?
+        let text = export_from("d", "[1,2,3]")?
+        let before = load_state("d")?
+        let _ = import_to("d", text)?
+        assert load_state("d")? == before
+    }
+}
+
+test "an album of the same name gets the songs it misses and keeps its own" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
+        make("old", "Rain", [FEATHER, DEAD])?
+        make("new", "Rain", [HOMMAGE, DEAD])?
+        let _ = import_to("new", export_from("old", "[1]")?)?
+        let s = load_state("new")?
+        assert s.albums.len() == 1
+        assert [x.id.clone() for x in s.albums[0].songs] == ["WL4C6Wjoe8Y", "YUyvAefa55o", "0_M2JX-Olv8"]
+    }
+}
+
+test "of two albums with one name, the deleted one comes back" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
+        make("d", "New album", [FEATHER])?
+        make("d", "New album", [DEAD])?
+        let text = export_from("d", "[1,2]")?
+        let _ = ask("d", r#"{"op":"delete_album","id":1}"#)?
+        let _ = import_to("d", text)?
+        assert [[x.id.clone() for x in a.songs] for a in load_state("d")?.albums] == [["YUyvAefa55o"], ["0_M2JX-Olv8"]]
+    }
+}
+
+test "albums with one name don't mix when one of them grew" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
+        make("d", "New album", [FEATHER])?
+        make("d", "New album", [DEAD])?
+        let text = export_from("d", "[1,2]")?
+        let _ = ask("d", r#"{"op":"delete_album","id":1}"#)?
+        let _ = ask("d", "{\"op\":\"add_song\",\"album\":2,\"song\":$HOMMAGE}")?
+        let _ = import_to("d", text)?
+        assert [[x.id.clone() for x in a.songs] for a in load_state("d")?.albums]
+            == [["YUyvAefa55o", "WL4C6Wjoe8Y"], ["0_M2JX-Olv8"]]
+    }
+}
+
+test "whatever changed since the export, an import brings all of it back once" (seed: u64) {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
+        let t = std.tape.fresh(seed)
+        let songs = [FEATHER, HOMMAGE, DEAD]
+        let n = 1 + t.pick(5)
+        for _ in 0..n { make("d", ["x", "y"][t.pick(2)], [x.clone() for x in songs if t.pick(2) == 0])? }
+        let old = load_state("d")?.albums
+        let text = export_from("d", std.json.encode([i for i in 1..n + 1]))?
+        let _ = import_to("fresh", text)?
+        assert shelf("fresh")? == shelf("d")?
+
+        for id in 1..n + 1 {
+            match t.pick(3) {
+                0 => { let _ = ask("d", "{\"op\":\"delete_album\",\"id\":$id}")? }
+                1 => { let _ = ask("d", "{\"op\":\"add_song\",\"album\":$id,\"song\":${songs[t.pick(3)]}}")? }
+                _ => {}
+            }
+        }
+        let changed = load_state("d")?.albums
+        let _ = import_to("d", text)?
+        let once = load_state("d")?.albums
+        // Nothing of the file is missing, nothing that was here is lost, and no album is doubled.
+        for a in old { assert once.any({ x => has(x, a) }) }
+        for a in changed { assert once.any({ x => has(x, a) }) }
+        assert once.len() <= n
+        // A second time changes nothing.
+        assert load_state("d")?.albums == once
+    }
+}
+
+test "songs imported into the album that plays join the queue" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
+        make("old", "Rain", [FEATHER, DEAD])?
+        make("new", "Rain", [DEAD])?
+        let _ = ask("new", r#"{"op":"play_list","list":{"kind":"album","id":1},"at":0}"#)?
+        let _ = import_to("new", export_from("old", "[1]")?)?
+        let q = load_state("new")?.queue
+        assert q.at == .Some(0) && [x.id.clone() for x in q.songs] == ["YUyvAefa55o", "0_M2JX-Olv8"]
+    }
+}
+
+test "a file that isn't an export is refused and leaves the library alone" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
+        make("d", "Rain", [DEAD])?
+        let text = export_from("d", "[1]")?
+        let before = load_state("d")?
+        for bad in [
+            "", "hello", "{}", "[]", r#"{"albums":[]}"#, text.replace("]", ""),
+            text.replace("acomusic-albums", "something-else"),
+            text.replace("\"version\": 1", "\"version\": 2"),
+            // Ids name files, so one that points elsewhere must not get in.
+            text.replace("Rain", "Other").replace("YUyvAefa55o", "../../../ab"),
+        ] {
+            assert import_to("d", bad)? == r#"{"err":"this isn't an acomusic album file"}"#
+            assert load_state("d")? == before
+        }
+    }
+}
+
+fn file_of(songs: str) -> str { "{\"format\":\"acomusic-albums\",\"version\":1,\"albums\":[{\"title\":\"Big\",\"songs\":[$songs]}]}" }
+
+test "a file too big to live with is refused" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
+        let no = r#"{"err":"too many songs for one file"}"#
+        let ids = [1_000_000 + i for i in 0..5_001]
+        let songs = std.text.join(["{\"id\":\"abcd$i\",\"title\":\"\"}" for i in ids], ",")
+        assert import_to("d", file_of(songs))? == no
+        let long = "x".repeat(6_000_000)
+        assert import_to("d", file_of("{\"id\":\"YUyvAefa55o\",\"title\":\"$long\"}"))? == no
+        assert load_state("d")?.albums.is_empty()
+    }
+}
