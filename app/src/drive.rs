@@ -102,7 +102,7 @@ fn watch(handle: AppHandle<App>, seen: Arc<Mutex<Seen>>, note: impl Fn(&str) + C
 /// arrived. `saved`: every song to keep is there. `over`: the queue played to its end.
 fn until(seen: &Mutex<Seen>, what: &str) -> Option<String> {
     let began = Instant::now();
-    let limit = began + Duration::from_secs(match what { "over" => 6 * 3600, "saved" => 600, _ => 25 });
+    let limit = began + Duration::from_secs(match what { "over" => 120, "saved" => 60, _ => 25 });
     while Instant::now() < limit {
         let s = seen.lock().unwrap().clone();
         let done = match what.split_once(' ') {

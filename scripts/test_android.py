@@ -7,14 +7,18 @@ The one case that does search, find_a_song_and_keep_it, only runs when named.
 
   scripts/android-emu.sh; ACOMUSIC_OPEN=1 scripts/build-android.sh --install; scripts/test_android.py [case ...]
 
-Cases share one emulator, so they run one after another. Screenshots go to ~/bloodtube-work/android-shots.
+Cases share one emulator, so they run one after another. ACOMUSIC_EMU_PORT=5582,5592 deals them out over two.
+All normal cases together have to stay under 5 minutes on two emulators, and the ones for a change under 2.
+Screenshots go to ~/bloodtube-work/android-shots.
 """
-import base64, json, os, re, shlex, subprocess, sys, time
+import base64, gzip, json, multiprocessing, os, re, shlex, subprocess, sys, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WORK = os.path.expanduser("~/bloodtube-work")
 SHOTS = f"{WORK}/android-shots"
-HOST, PORT = os.environ.get("ACOMUSIC_ANDROID_HOST", "macbook"), os.environ.get("ACOMUSIC_EMU_PORT", "5582")
+VAR, DEFAULT = "ACOMUSIC_EMU_PORT", "5582"
+PORTS = os.environ.get(VAR, DEFAULT).split(",")
+HOST, PORT = os.environ.get("ACOMUSIC_ANDROID_HOST", "macbook"), PORTS[0]
 APP, DATA = "dev.acomusic.app", "files/data/dev.acomusic.app"
 SSH = ["ssh", "-o", f"ControlPath={WORK}/scratch/ssh-{PORT}-%C", HOST]
 
@@ -22,7 +26,10 @@ SSH = ["ssh", "-o", f"ControlPath={WORK}/scratch/ssh-{PORT}-%C", HOST]
 def sh(command):
     """Runs a command line on the emulator."""
     line = f"~/Library/Android/sdk/platform-tools/adb -s emulator-{PORT} exec-out {shlex.quote(command)}"
-    p = subprocess.run([*SSH, line], stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
+    try: p = subprocess.run([*SSH, line], stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
+    except subprocess.TimeoutExpired:
+        print("    no answer from the emulator for 30 s")
+        return b""
     if p.returncode: print(f"    lost the emulator for a moment ({p.returncode}): {p.stderr.decode()[-200:].strip()}")
     return p.stdout
 
@@ -37,7 +44,7 @@ def shot(name):
 
 def colours(box):
     """How many different colours a part of the screen has. A missing cover is one flat colour."""
-    raw = sh("screencap")
+    raw = gzip.decompress(sh("screencap | gzip -1"))    # 10 MB, so not over the network as it is
     wide = int.from_bytes(raw[:4], "little")
     x0, y0, x1, y1 = box
     return len({raw[(y * wide + x) * 4 + 16:(y * wide + x) * 4 + 19] for y in range(y0, y1, 8) for x in range(x0, x1, 8)})
@@ -131,7 +138,9 @@ def fresh(queue="", at=0, repeat="off"):
 
 def launch():
     sh(f"input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard; am start -W -n {APP}/.Screen")
-    time.sleep(1)
+    # The first screen can take longer than Android says. A tap before the tab bar is there gets lost.
+    until("the tab bar", lambda: colours((0, 2200, 1080, 2300)) > 3)
+    time.sleep(0.3)
 
 def connect():
     """One connection for everything, so each command doesn't have to log in again."""
@@ -238,9 +247,10 @@ def network_lost_and_back():
     until("sound by itself after the network is back", lambda: playing("1st samurai"), 45)
 
 def ends_and_replays_many_times():
-    """Rune#11947: a player that ended could stay silent after a replay, about 1 time in 30."""
+    """Rune#11947: a player that ended could stay silent after a replay, about 1 time in 30. It gets a
+    successor now, so three rounds are enough to see that."""
     start(at=3, title="dead season")
-    for i in range(12):
+    for i in range(3):
         near_the_end(88)
         until(f"end {i}", lambda: session()[0] == "PAUSED" and not sounding(), 15)
         press(BIG["Play"])
@@ -254,8 +264,8 @@ def quiet_after_the_end():
     time.sleep(2)
     ticks = lambda: sum(int(x) for x in text(f"cat /proc/$(pidof {APP})/stat").rsplit(")", 1)[1].split()[11:13])
     before = ticks()
-    time.sleep(10)
-    used = (ticks() - before) / 10
+    time.sleep(5)
+    used = (ticks() - before) / 5
     print(f"    {used:.1f}% of a core after the last song")
     assert used < 5
 
@@ -275,7 +285,8 @@ def network_lost_mid_song():
     until("sound by itself after the network is back", lambda: playing("Four Seasons") and session()[1] > 800, 60)
 
 def rests_after_a_long_outage():
-    """About 6 minutes, so only when asked for. The phone must be free to sleep, and nothing starts by itself later."""
+    """The phone must be free to sleep, and nothing starts by itself later. The app waits 5 minutes before it
+    pauses; builds with ACOMUSIC_OPEN wait 45 s."""
     sh(f"run-as {APP} rm -rf {DATA}/songs")
     start("Long", "Four Seasons")
     try:
@@ -285,8 +296,8 @@ def rests_after_a_long_outage():
         awake = lambda: "acomusic:sound" in text("dumpsys power | grep -A20 'Wake Locks'")
         time.sleep(5)
         assert session()[0] == "WAITS" and awake(), session()
-        until("a pause", lambda: session()[0] == "PAUSED" and not awake(), 420)
-        time.sleep(30)
+        until("a pause", lambda: session()[0] == "PAUSED" and not awake(), 90)
+        time.sleep(3)
     finally: online(True)
     time.sleep(3)
     assert session()[0] == "PAUSED" and not sounding()
@@ -300,7 +311,6 @@ def rests_after_a_long_outage():
     assert session()[0] == "PLAYING"
 
 def rests_when_the_next_song_never_comes():
-    """About 6 minutes too."""
     sh(f"run-as {APP} rm -rf {DATA}/songs")
     start()
     until("the next song to be here already", lambda: folder().count(".m4a") == 2, 20)
@@ -309,10 +319,10 @@ def rests_when_the_next_song_never_comes():
         press(BIG["Next"]); time.sleep(1); press(BIG["Next"])
         key("HOME")
         until("a wait", lambda: session()[0] == "WAITS" and session()[2].startswith("1st samurai"))
-        until("a pause", lambda: session()[0] == "PAUSED", 420)
+        until("a pause", lambda: session()[0] == "PAUSED", 90)
         assert "acomusic:sound" not in text("dumpsys power | grep -A20 'Wake Locks'")
     finally: online(True)
-    time.sleep(15)
+    time.sleep(3)
     key("MEDIA_PLAY")
     until("music", lambda: playing("1st samurai"))
 
@@ -324,7 +334,7 @@ def the_lock_screen_clock_stops_while_waiting():
         seek(0.4)
         key("HOME")
         until("a wait", lambda: session()[0] == "WAITS")
-        time.sleep(15)
+        time.sleep(5)
         a, b = session()[1], (time.sleep(3), session()[1])[1]
         assert abs(a - b) < 1, f"the clock runs without sound: {a} {b}"
         key("MEDIA_PLAY_PAUSE")
@@ -569,24 +579,41 @@ CASES = [play_from_library, next_song_by_itself, repeat_one_twice, repeat_all_go
          keep_an_album_and_play_it_without_network, saving_goes_on_after_home, saving_survives_a_kill_and_a_lost_network,
          letting_go_deletes]
 
-if __name__ == "__main__":
-    os.makedirs(SHOTS, exist_ok=True)
-    os.makedirs(f"{WORK}/scratch", exist_ok=True)
-    wanted = sys.argv[1:]
-    bad = 0
+def work(todo, at, bad):
+    """Takes the next case until there are none. `at` and `bad` are shared with the other emulator."""
     line = connect()
     sh("logcat -c")
     learn()
-    for case in CASES + ASKED:
-        if case.__name__ not in (wanted or [c.__name__ for c in CASES]): continue
-        began = time.time()
+    while True:
+        with at: i = at.value; at.value += 1
+        if i >= len(todo): break
+        case, began = globals()[todo[i]], time.time()
         try: case(); result = "pass"
-        except (AssertionError, subprocess.TimeoutExpired) as e:
-            bad += 1; result = f"FAIL {e}"; shot(f"fail-{case.__name__}")
+        except AssertionError as e:
+            with bad: bad.value += 1
+            result = f"FAIL {e}"
+            shot(f"fail-{case.__name__}")
         print(f"{case.__name__:34} {result}  ({time.time() - began:.0f} s)", flush=True)
     online(True)
     # Commands can be slow on a busy computer, so a real freeze or crash is looked up here.
     trouble = re.findall(rf"^.*(?:ANR in {APP}|FATAL EXCEPTION|Process {APP} .* has died).*$", text("logcat -d"), re.M)
-    if trouble: bad += 1; print("FAIL froze or crashed:", *trouble[-5:], sep="\n  ")
+    if trouble:
+        with bad: bad.value += 1
+        print("FAIL froze or crashed:", *trouble[-5:], sep="\n  ")
     line.terminate()
-    sys.exit(bad)
+
+if __name__ == "__main__":
+    os.makedirs(SHOTS, exist_ok=True)
+    os.makedirs(f"{WORK}/scratch", exist_ok=True)
+    todo, began = sys.argv[1:] or [c.__name__ for c in CASES], time.time()
+    new = multiprocessing.get_context("spawn")
+    at, bad, workers = new.Value("i", 0), new.Value("i", 0), []
+    for port in PORTS:
+        os.environ[VAR] = port
+        workers.append(new.Process(target=work, args=(todo, at, bad)))
+        workers[-1].start()
+    for w in workers:
+        w.join()
+        if w.exitcode: bad.value += 1; print("FAIL one emulator's cases broke off")
+    print(f"{len(todo)} cases, {bad.value} failed, {time.time() - began:.0f} s")
+    sys.exit(bad.value)

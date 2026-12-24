@@ -13,7 +13,11 @@ use std::{sync::{Arc, atomic::{AtomicU64, Ordering::Relaxed}}, time::{Duration, 
 const SKIM: Duration = Duration::from_millis(400);
 /// Tries before the music is paused, about five minutes. Much later it would only startle, and a phone
 /// that waits to play can't sleep.
-const PATIENCE: usize = 30;
+const PATIENCE: usize = match option_env!("ACOMUSIC_PATIENCE") {
+    // Test builds don't have five minutes.
+    Some(tries) => match usize::from_str_radix(tries, 10) { Ok(tries) => tries, Err(_) => panic!("a number") },
+    None => 30,
+};
 
 /// The pause after so many tries that brought nothing.
 pub fn wait(tries: usize) -> Duration {
