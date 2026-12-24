@@ -2,7 +2,11 @@
 //! reads that file while it grows (see `sound.rs`). A saved song takes the same path with no fetching.
 
 use crate::{App, core::{self, Song}, sound::{Reader, Sound}};
-use rune::{AppHandle, Player, PlayerState};
+#[cfg(target_os = "macos")]
+use crate::apple::Player;
+#[cfg(not(target_os = "macos"))]
+use rune::Player;
+use rune::{AppHandle, PlayerState};
 use std::{sync::{Arc, atomic::{AtomicU64, Ordering::Relaxed}}, time::{Duration, Instant}};
 
 /// Songs skipped faster than this are never asked for.
@@ -104,11 +108,19 @@ impl Playback {
     fn put_on(&mut self, sound: &Arc<Sound>, handle: &AppHandle<App>) {
         self.deck = None;
         let reader = Reader::new(sound.clone());
+        let news = handle.clone();
+        let news = Arc::new(move || news.update_if(|s: &mut App, _| s.follow_sound()));
+        #[cfg(target_os = "macos")]
+        let Some(player) = crate::playlist::link(&reader).and_then(|link| Player::new(&link, news)) else {
+            self.failed = true;
+            return;
+        };
+        #[cfg(not(target_os = "macos"))]
         let player = Player::audio(reader.source());
+        #[cfg(not(target_os = "macos"))]
+        player.set_waker(news);
         #[cfg(feature = "drive")]
         player.set_volume(0.0);
-        let news = handle.clone();
-        player.set_waker(Arc::new(move || news.update_if(|s, _| s.follow_sound())));
         if self.from > 0.0 { player.seek(self.from) }
         if self.on { player.play() }
         self.deck = Some(Deck { player, reader });
@@ -138,6 +150,11 @@ impl Playback {
 
     pub fn has_failed(&self) -> bool {
         self.failed || matches!(self.state(), Some(PlayerState::Failed(_)))
+    }
+
+    #[cfg(feature = "drive")]
+    pub fn failure(&self) -> Option<String> {
+        if let Some(PlayerState::Failed(why)) = self.state() { Some(why) } else { None }
     }
 
     /// True once when the system's player gave up on a song that was playing. Another player usually works.

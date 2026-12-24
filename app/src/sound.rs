@@ -49,9 +49,8 @@ impl Reader {
         Arc::new(Reader { sound, closed: AtomicBool::new(false) })
     }
 
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
     pub fn source(self: &Arc<Reader>) -> MediaSource {
-        #[cfg(target_os = "macos")]
-        if let Some(link) = crate::playlist::link(self) { return MediaSource::Url(link) }
         MediaSource::Stream(MediaStream::new(self.clone()))
     }
 

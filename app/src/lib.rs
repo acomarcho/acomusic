@@ -1,5 +1,7 @@
 //! acomusic: a small YouTube Music client. Blood does the thinking, Rune does the drawing.
 
+#[cfg(target_os = "macos")]
+mod apple;
 mod core;
 #[cfg(feature = "drive")]
 mod drive;

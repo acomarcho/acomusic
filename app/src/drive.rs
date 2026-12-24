@@ -89,6 +89,7 @@ fn watch(handle: AppHandle<App>, seen: Arc<Mutex<Seen>>, note: impl Fn(&str) + C
                     _ => String::new(),
                 };
                 let id = s.song().map_or("-", |x| x.id.as_str());
+                if let Some(why) = p.failure() { note(&format!("player says: {why}")) }
                 note(&format!("song {:?} {id} {state} {:.2}/{:.2}{line}", now.at, now.pos, p.duration()));
             }
             *seen.lock().unwrap() = now;

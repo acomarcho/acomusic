@@ -16,7 +16,7 @@ WORK = os.path.expanduser("~/bloodtube-work")
 SHOTS = f"{WORK}/android-shots"
 HOST, PORT = os.environ.get("ACOMUSIC_ANDROID_HOST", "macbook"), os.environ.get("ACOMUSIC_EMU_PORT", "5582")
 APP, DATA = "dev.acomusic.app", "files/data/dev.acomusic.app"
-SSH = ["ssh", "-o", f"ControlPath={WORK}/scratch/ssh-%C", HOST]
+SSH = ["ssh", "-o", f"ControlPath={WORK}/scratch/ssh-{PORT}-%C", HOST]
 
 
 def sh(command):
@@ -128,6 +128,13 @@ def fresh(queue="", at=0, repeat="off"):
 def launch():
     sh(f"input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard; am start -W -n {APP}/.Screen")
     time.sleep(1)
+
+def connect():
+    """One connection for everything, so each command doesn't have to log in again."""
+    line = subprocess.Popen([*SSH[:-1], "-NM", "-o", "ServerAliveInterval=5", HOST],
+                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    until("the connection", lambda: subprocess.run([*SSH[:-1], "-O", "check", HOST], capture_output=True).returncode == 0)
+    return line
 
 # Where the buttons are, learned once while nothing plays.
 SMALL, BIG = {}, {}
@@ -464,10 +471,7 @@ if __name__ == "__main__":
     os.makedirs(f"{WORK}/scratch", exist_ok=True)
     wanted = sys.argv[1:]
     bad = 0
-    # One connection for everything, so each command doesn't have to log in again.
-    line = subprocess.Popen([*SSH[:-1], "-NM", "-o", "ServerAliveInterval=5", HOST],
-                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    until("the connection", lambda: subprocess.run([*SSH[:-1], "-O", "check", HOST], capture_output=True).returncode == 0)
+    line = connect()
     learn()
     for case in CASES + ASKED:
         if case.__name__ not in (wanted or [c.__name__ for c in CASES]): continue
