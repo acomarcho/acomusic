@@ -53,6 +53,13 @@ pub struct Lyrics {
     pub lines: Vec<(u64, String)>,
 }
 
+/// Some songs of a search, and what to hand to [`more`] for the ones after them. No `next` on the last page.
+#[derive(Clone, Default)]
+pub struct Found {
+    pub songs: Vec<Song>,
+    pub next: Option<String>,
+}
+
 pub struct Play {
     pub song: Song,
     pub at_ms: u64,
@@ -94,8 +101,11 @@ fn call<T>(req: Value, decode: impl FnOnce(Node<'_>) -> Option<T>) -> Result<T, 
     let reply = read(REPLY_MAX, |out, cap| unsafe {
         acomusic_call(dir.as_ptr(), dir.len(), req.as_ptr(), req.len(), out, cap)
     })?;
-    let text = String::from_utf8(reply)?;
-    let doc = rune_json::parse(&text)?;
+    answer(&String::from_utf8(reply)?, decode)
+}
+
+fn answer<T>(reply: &str, decode: impl FnOnce(Node<'_>) -> Option<T>) -> Result<T, Trouble> {
+    let doc = rune_json::parse(reply)?;
     let root = doc.root();
     match root.get("ok") {
         Some(ok) => decode(ok).ok_or_else(|| "unexpected reply".into()),
@@ -237,10 +247,26 @@ fn offline() -> Result<(), Trouble> {
     Ok(())
 }
 
-/// These three use the network, so they belong on a background thread.
-pub fn search(query: &str) -> Result<Vec<Song>, Trouble> {
+/// The rest use the network, so they belong on a background thread.
+pub fn search(query: &str) -> Result<Found, Trouble> {
+    find(json!({ "op": "search", "query": query }))
+}
+
+/// The songs after `next`, without those whose ids are in `have`.
+pub fn more(next: &str, have: Vec<String>) -> Result<Found, Trouble> {
+    let have = Value::Array(have.into_iter().map(Value::from).collect());
+    find(json!({ "op": "more", "next": next, "have": have }))
+}
+
+fn find(req: Value) -> Result<Found, Trouble> {
+    let read = |n: Node<'_>| Some(Found {
+        songs: list(n.get("songs")?, Song::read),
+        next: n.get("next").and_then(|t| t.as_str()).map(str::to_owned),
+    });
+    #[cfg(feature = "dev")]
+    if let Some(reply) = crate::scenes::saved_reply(&req) { return answer(&reply, read) }
     offline()?;
-    call(json!({ "op": "search", "query": query }), |n| Some(list(n, Song::read)))
+    call(req, read)
 }
 
 pub fn stream(id: &str) -> Result<String, Trouble> {

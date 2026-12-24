@@ -20,6 +20,12 @@ pub struct Stream { pub url: str, pub bytes: u64, pub secs: u64 }
 /// Enough that a run of bad ids is about 1 in 1000.
 const VISITOR_TRIES: u64 = 10
 
+/// Pages without a new song before [[more]] stops, so one scroll can't turn into a flood of requests.
+const STALE_PAGES: u64 = 3
+
+/// The parts of a list of songs we use.
+const SHELF: str = "contents.musicResponsiveListItemRenderer(playlistItemData.videoId,thumbnail.musicThumbnailRenderer.thumbnail.thumbnails.url,flexColumns.musicResponsiveListItemFlexColumnRenderer.text.runs(text,navigationEndpoint.browseEndpoint.browseId)),continuations.nextContinuationData.continuation"
+
 const MUSIC: str = "https://music.youtube.com/youtubei/v1"
 const AGENT: str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15"
 const WEB: str = r#""clientName":"WEB_REMIX","clientVersion":"1.20261216.01.00","hl":"en","gl":"US""#
@@ -32,20 +38,44 @@ pub fn visitor() -> str needs { http.Client } fails { Error } {
     text(reply, "visitorData") ?? fail .Changed { what: "visitor id" }
 }
 
-/// Songs matching `query`, best first. No match is an empty list.
-pub fn search(query: str) -> Vec<acomusic.Song> needs { http.Client } fails { Error } {
-    let fields = "contents.tabbedSearchResultsRenderer.tabs.tabRenderer.content.sectionListRenderer.contents.musicShelfRenderer.contents.musicResponsiveListItemRenderer(playlistItemData.videoId,thumbnail.musicThumbnailRenderer.thumbnail.thumbnails.url,flexColumns.musicResponsiveListItemFlexColumnRenderer.text.runs(text,navigationEndpoint.browseEndpoint.browseId))"
+/// Some songs of a search. `next` asks [[more]] for the ones after them and is `.None` on the last page.
+@derive(std.Json, Eq, Show)
+pub struct Page { pub songs: Vec<acomusic.Song>, pub next: Option<str> = .None }
+
+/// Songs matching `query`, best first. No match is an empty page.
+pub fn search(query: str) -> Page needs { http.Client } fails { Error } {
     // `params` is YouTube's code for the "Songs" filter.
     let ask = "\"query\":${std.json.encode(query)},\"params\":\"EgWKAQIIAWoKEAkQBRAKEAMQBA==\""
-    let reply = post("$MUSIC/search", fields, WEB, ask)?
-    let songs: Vec<acomusic.Song> = []
-    let .Some(rows) = find(reply, "musicShelfRenderer") else { return songs }
-    let .Some(list) = rows.get_view("contents") else { return songs }
+    page(post("$MUSIC/search", "contents.tabbedSearchResultsRenderer.tabs.tabRenderer.content.sectionListRenderer.contents.musicShelfRenderer($SHELF)", WEB, ask)?, "musicShelfRenderer", [])
+}
+
+/// The songs after `next` that aren't in `have` yet. YouTube repeats songs between pages, so a page
+/// with nothing new is passed over. After a few of those the answer is empty but still has a `next`.
+pub fn more(next: str, have: [str]) -> Page needs { http.Client } fails { Error } {
+    let at = next.clone()
+    for _ in 0..STALE_PAGES {
+        let fields = "continuationContents.musicShelfContinuation($SHELF)&type=next&ctoken="
+        std.url.encode_component(mut fields, at)
+        fields.push("&continuation=")
+        std.url.encode_component(mut fields, at)
+        let found = page(post("$MUSIC/search", fields, WEB, "\"contentCheckOk\":true")?, "musicShelfContinuation", have)
+        if !found.songs.is_empty() { return found }
+        at = found.next.clone() ?? return found
+    }
+    Page { songs: [], next: .Some(at) }
+}
+
+fn page(reply: std.json.Value, shelf: str, have: [str]) -> Page {
+    let found = Page { songs: [] }
+    let .Some(rows) = find(reply, shelf) else { return found }
+    if rows.get_view("continuations") is .Some(c) { found.next = text(c, "continuation") }
+    let .Some(list) = rows.get_view("contents") else { return found }
     for i in 0..list.len() {
         let .Some(row) = list.at_view(i) else { break }
-        if song_from(row) is .Some(s) { songs.push(move s) }
+        let .Some(s) = song_from(row) else { continue }
+        if !have.any({ id => id == s.id }) && !found.songs.any({ x => x.id == s.id }) { found.songs.push(move s) }
     }
-    songs
+    found
 }
 
 /// Rows without an id can't be played, so they give `.None`.

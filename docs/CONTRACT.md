@@ -15,11 +15,14 @@ Request: `{"op":"search", ...}`. Reply: `{"ok":...}` or `{"err":"short message"}
 
 Song: `{"id","title","artist","album","secs","art"}` (`art` = https thumbnail URL).
 
+`search {query}` and `more {next, have: [ids]}` both answer `{"songs": [..], "next": token or null}`. `more` leaves out the songs in `have`. No songs but still a `next` means the last few pages had nothing new.
+
 YouTube part, namespace `acomusic.yt` in `core/yt/`:
 
 | Function | Returns |
 |---|---|
-| `acomusic.yt.search(query)` | `Vec<Song>` |
+| `acomusic.yt.search(query)` | `Page { songs, next }` |
+| `acomusic.yt.more(next, have)` | `Page { songs, next }`, only songs not in `have` |
 | `acomusic.yt.stream(id, mut visitor)` | `Stream { url, bytes, secs }`, and `visitor` holds a working id afterwards |
 | `acomusic.yt.lyrics(song)` | `Lyrics { synced, source, lines: [{ ms, text }] }` |
 

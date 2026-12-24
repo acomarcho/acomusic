@@ -111,7 +111,7 @@ enum List {
 
 fn at(s: &App, list: List, i: usize) -> Option<&Song> {
     match list {
-        List::Results => match &s.results { Load::Ready(found) => found.get(i), _ => None },
+        List::Results => match &s.results { Load::Ready(found) => found.songs.get(i), _ => None },
         List::Album(id) => s.library.albums.iter().find(|a| a.id == id)?.songs.get(i),
         List::History => s.history.get(i).map(|p| &p.song),
         List::Queue => s.library.queue.get(i),
@@ -121,15 +121,31 @@ fn at(s: &App, list: List, i: usize) -> Option<&Song> {
 /// Song rows. Only those in view are built, so a long history costs as much as a short one.
 fn songs(f: &Frame, key: &str, list: List, count: usize) -> El {
     let f = *f;
-    scroll(key).child(col().key("rows").w_full().growth(GrowthSpec::default()).virtual_rows(
+    let rows = col().key("rows").w_full().growth(GrowthSpec::default()).virtual_rows(
         count, ROW,
         // Rows that can be removed go by place, so a double tap on "remove" is seen as one even though the songs move up.
         move |s: &App, i| match (list, at(s, list, i)) {
             (List::Album(_) | List::Queue, _) => format!("row-{i}"),
-            (_, song) => song.map_or_else(String::new, |x| format!("{i}-{}", x.id)),
+            (_, song) => song.map_or_else(|| "more".into(), |x| format!("{i}-{}", x.id)),
         }.into(),
-        move |s: &App, i| at(s, list, i).map_or_else(el, |x| song(s, &f, list, i, x)),
-    ))
+        move |s: &App, i| at(s, list, i).map_or_else(|| more(s, &f), |x| song(s, &f, list, i, x)),
+    );
+    scroll(key).child(match list {
+        List::Results => rows.on_visible_rows(|s: &mut App, seen| s.saw_results(seen.end)),
+        _ => rows,
+    })
+}
+
+/// The row under the results while there are more to load.
+fn more(s: &App, f: &Frame) -> El {
+    let (label, i, why) = match &s.more {
+        Load::Busy => return waiting(f, 0),
+        Load::Failed(why) => ("Try again", &icons::RETRY, why.as_str()),
+        Load::Idle | Load::Ready(()) => ("Load more", &icons::DOWN, ""),
+    };
+    row().w_full().h(ROW).px(S).center().gap(S)
+        .child(button(f.t, "load-more", label, i, true).on_press(|s: &mut App| s.find_more()))
+        .child(text(why.to_owned()).font(SMALL).color(f.t.dim).wrap().shrink().min_w(0.0))
 }
 
 /// Tapping a song plays just that song, except in an album or the queue, where the rest follows.
@@ -190,19 +206,24 @@ fn search(s: &App, f: &Frame) -> El {
         Load::Idle => empty(f.t, &icons::SEARCH),
         Load::Busy => skeleton(f),
         Load::Failed(why) => retry(f, why, |s| s.search()),
-        Load::Ready(found) if found.is_empty() => empty(f.t, &icons::CLOSE),
-        Load::Ready(found) => songs(f, "results", List::Results, found.len()),
+        Load::Ready(found) if found.songs.is_empty() => empty(f.t, &icons::CLOSE),
+        // Its own key per search, or a quick answer opens where the last list was scrolled to.
+        Load::Ready(found) => col().key(format!("found-{}", s.search_id)).w_full().grow(1.0).min_h(0.0)
+            .child(songs(f, "results", List::Results, found.songs.len() + usize::from(found.next.is_some()))),
     };
     page(f, Some(head), body)
 }
 
 fn skeleton(f: &Frame) -> El {
-    col().w_full().grow(1.0).min_h(0.0).clip_y().children((0..8).map(|i| {
-        let line = |w: f32| el().h(S + 2.0).w(w).radius(S / 2.0).fill(f.t.raised);
-        row().key(format!("wait-{i}")).w_full().h(ROW).px(S).gap(M).center_y()
-            .child(el().size(COVER, COVER).radius(RADIUS).fill(f.t.raised))
-            .child(col().gap(S).child(line(160.0 + (i * 37 % 80) as f32)).child(line(96.0)))
-    }))
+    col().w_full().grow(1.0).min_h(0.0).clip_y().children((0..8).map(|i| waiting(f, i)))
+}
+
+/// The shape of a song that is still loading.
+fn waiting(f: &Frame, i: usize) -> El {
+    let line = |w: f32| el().h(S + 2.0).w(w).radius(S / 2.0).fill(f.t.raised);
+    row().key(format!("wait-{i}")).w_full().h(ROW).px(S).gap(M).center_y()
+        .child(el().size(COVER, COVER).radius(RADIUS).fill(f.t.raised))
+        .child(col().gap(S).child(line(160.0 + (i * 37 % 80) as f32)).child(line(96.0)))
 }
 
 fn retry(f: &Frame, why: &str, again: fn(&mut App)) -> El {

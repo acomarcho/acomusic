@@ -31,7 +31,7 @@ pub fn main() -> u8 fails { std.sys.IoError } {
 
 fn check(query: str, mut visitor: str) -> str needs { http.Client } fails { acomusic.yt.Error } {
     let found = acomusic.yt.search(query)?
-    let .Some(song) = found.get_view(0) else { fail .Refused { why: "no results" } }
+    let .Some(song) = found.songs.get_view(0) else { fail .Refused { why: "no results" } }
     let s = acomusic.yt.stream(song.id, mut visitor)?
     let (status, got) = tail(s)?
     if status != 206 || got != TAIL { fail .Network { why: "end of file: status $status, $got bytes" } }

@@ -40,7 +40,7 @@ layer FirstIdIsBad: http.Client needs { http.Client, http.ClientStubCtrl } {
 test "search reads title, artists, album, length and cover" {
     provide { http.Client.Stub(.empty()) } {
         all_well()
-        let songs = search("say \"feather\"")?
+        let songs = search("say \"feather\"")?.songs
         assert songs.len() == 3
         assert songs[0] == acomusic.Song {
             id: "0_M2JX-Olv8", title: "Feather (feat. Cise Starr & Akin Yai)", artist: "Nujabes", album: "Modal Soul", secs: 176
@@ -55,7 +55,7 @@ test "search reads title, artists, album, length and cover" {
 test "a search row with less detail still gives a playable song" {
     provide { http.Client.Stub(.empty()) } {
         all_well()
-        let s = search("idol")?[2].clone()
+        let s = search("idol")?.songs[2].clone()
         assert s.id == "m9SMT5ipbxk" && s.title == "アイドル" && s.artist == "YOASOBI" && s.album == "" && s.secs == 214
         assert s.art.starts_with("https://i.ytimg.com/")
     }
@@ -64,7 +64,50 @@ test "a search row with less detail still gives a playable song" {
 test "no match is an empty list" {
     provide { http.Client.Stub(.empty()) } {
         http.ClientStubCtrl.on_post("/youtubei/v1/search", 200, "{}")
-        assert search("zzz")?.is_empty()
+        assert search("zzz")? == Page { songs: [] }
+    }
+}
+
+/// Answers each page of one search by the token in its link, as YouTube does.
+fn four_pages() needs { http.ClientStubCtrl } {
+    let link = "/youtubei/v1/search?prettyPrint=false&fields=continuationContents.musicShelfContinuation($SHELF)&type=next&ctoken="
+    http.ClientStubCtrl.on(.Post, .Target { target: "${link}to-2%253D%253D&continuation=to-2%253D%253D" }, 200, PAGE_2)
+    http.ClientStubCtrl.on(.Post, .Target { target: "${link}to-3%253D%253D&continuation=to-3%253D%253D" }, 200, PAGE_3)
+    http.ClientStubCtrl.on(.Post, .Target { target: "${link}to-4%253D%253D&continuation=to-4%253D%253D" }, 200, PAGE_4)
+    http.ClientStubCtrl.on_post("/youtubei/v1/search", 200, PAGE_1)
+}
+
+fn ids(p: Page) -> str { std.text.join([s.id.clone() for s in p.songs], " ") }
+
+test "more pages leave out songs we have and stop at the last one" {
+    provide { http.Client.Stub(.empty()) } {
+        four_pages()
+        let first = search("nujabes feather")?
+        assert ids(first) == "YUyvAefa55o vc8FUxD6WC0" && first.next == .Some("to-2%3D%3D")
+        let second = more("to-2%3D%3D", ["YUyvAefa55o", "vc8FUxD6WC0"])?
+        assert ids(second) == "RjoxzGXcHJc qCbQi27bTOY" && second.next == .Some("to-3%3D%3D")
+        assert second.songs[1].title == "Feather Jazz"
+        assert http.ClientStubCtrl.request_count() == 2
+        // The third page only has songs we know, so the fourth is asked for right away.
+        let last = more("to-3%3D%3D", ["YUyvAefa55o", "vc8FUxD6WC0", "RjoxzGXcHJc", "qCbQi27bTOY"])?
+        assert ids(last) == "rF0ahFvlNTY TrZvAl43M3Y" && last.next == .None
+        assert http.ClientStubCtrl.request_count() == 4
+    }
+}
+
+test "pages that only repeat songs don't go on forever" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_post("/youtubei/v1/search", 200, PAGE_3)
+        let found = more("to-3%3D%3D", ["RjoxzGXcHJc", "qCbQi27bTOY", "vc8FUxD6WC0"])?
+        assert found == Page { songs: [], next: .Some("to-4%3D%3D") }
+        assert http.ClientStubCtrl.request_count() == STALE_PAGES
+    }
+}
+
+test "a page that repeats a song within itself gives it once" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_post("/youtubei/v1/search", 200, PAGE_1.replace("vc8FUxD6WC0", "YUyvAefa55o"))
+        assert ids(search("nujabes feather")?) == "YUyvAefa55o"
     }
 }
 
@@ -200,7 +243,7 @@ test "a connection that hangs is tried once more" {
     provide { http.Client.Stub(.empty()), FirstHangs } {
         all_well()
         http.ClientStubCtrl.on_get("/hung", 200, "")
-        assert search("feather")?.len() == 3
+        assert search("feather")?.songs.len() == 3
         assert asked("/search") == 1
     }
 }

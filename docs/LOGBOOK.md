@@ -125,3 +125,7 @@ Sizes to beat (v0.1.1): Mac binary 14,787,584, `.app` 14,817,817, zip 9,279,186,
 - Search pages, recorded once: the next page asks the same address with `&ctoken=T&continuation=T&type=next`. The last page has no `continuations`. Pages repeat songs (5 of 20 on one page). 1 of 10 pages timed out, so retry is a normal case.
 - A 1 MB piece takes 0.2 to 0.35 s. A whole 2.8 MB song took 0.8 s.
 - Replay after the end once stayed silent on Android (`stops_after_the_last_song`). Rune's Kotlin worker reads its orders, then decides to sleep. A jump landing in between makes it skip the sleep with its old "all played" flags, so it reports the end a second time and stays there. From reading the source; the proof is still to come.
+- Endless search: the app asks for the next page when 8 rows are left below the ones in view. Blood drops repeats and passes over up to 3 pages without a new song. After that, or after a failure, only a tap on the last row asks again.
+- All nine recorded pages went through the Blood code: 54 different songs from 60 rows, 71 from 80, and 36 from 36 where the list ended by itself. Live, with the trimmed `fields=`, page 1 gave 20 songs in 0.35 s and page 2 gave 15 new ones in 0.83 s, both with a token.
+- A new search answered within about 0.2 s opened scrolled down to where the old list was, because Rune still had the old list's position. The results now have their own key per search.
+- Asking again on every scroll after a page with nothing new made 3 requests in one swipe. A test caught it, hence the tap.
