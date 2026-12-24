@@ -333,3 +333,44 @@ The other 15 Android cases ran afterwards: 15 of 15 in 171 s.
 - An album that is deleted, while another of the same name has all its songs, does not come back: every song is still there.
 - From reading Rune, not tried: if Android closes the app while its save screen is open, the file stays empty and the app doesn't say so. "Exported" doesn't show either.
 - A cover link in a file is taken as it is, so a file made by someone else could point one at their own server.
+
+# Round 6: no page feels empty (2026-12-24)
+
+Branch `feat/empty-states`, on top of round 5.
+
+## Goal and constraints
+- Every page that has nothing to show says what it is and what to do next, in as few words as possible. Every text field has a placeholder. Also pages that aren't empty but feel dead.
+- Marchotridyo: "its a good minimum ui but a bit too minimum. add minimum text and make sure it looks good, professional, it can still breathe good."
+- Both platforms the same, light and dark. No new colours, sizes or radii.
+
+## Decisions
+1. **One shape for every blank page** (`ui::blank`): a small icon in a thin frame, one line, at most one hint, at most one button with words. The frame is the one the "Add to" sheet already had.
+2. **Search shows recent searches before typing**, not suggestions. Suggestions would need a request to YouTube at every start, and recent songs are what History is for. Six at most, saved in `library.json`, only searches that found something, each with a cross to remove it.
+3. **The cross in the search field starts over**: it also takes the old results away. Before, 20 results stayed under an empty field, and the recent searches could only be seen right after a start.
+4. **Tooltips**: round 5 gave every icon button one. A test now checks that none is missing.
+5. **The empty library keeps its header**, because Import matters most on a new phone, and the hint mentions it. This came with the move onto round 5: the first version had one button and no header, and would have hidden Import.
+6. **"Press"** in the hints, because the same words show on a phone and on a Mac.
+
+## Pages looked at and left alone
+Results, album, Offline and history with songs, the export page (it only opens when there are albums), the big player, the player bar, the short messages and the tabs. The three tab icons stay without words, because the pages now say what they are.
+
+## Log of this round
+- `scenes.rs` has a scene for every blank page, and the Mac's test builds can show them too (`scene` in drive.rs, `EMPTY=1 scripts/mac-drive.sh blank`). `scripts/shots.sh` now pictures every scene, light too.
+- With a relative output folder `shots.sh` saved into the real `~/.local/share`, and all scenes shared it. It makes the path absolute now.
+- `blood test` (0.0.21 and 0.0.22) can run without an end at 3 cores when the code has a type error that several tests reach. `blood check` names the error at once, so run that first. Not reported: the smallest version that shows it is still four of our own tests, and a small made-up project doesn't.
+- The Android case `blank_pages` runs only by name. Inside the normal run, before the move onto round 5, it took 84 s and brought the whole run to 328 s, over the 5 minutes a run may take. The headless tests check the same pages every time.
+- YouTube finds something for any nonsense word, so "No songs found" is only checked headless and on the Mac, not in the real Android app.
+
+## Results
+| Check | Result |
+|---|---|
+| Core tests | 81 of 81, 1 new |
+| Button tests, headless | 33 of 33, 4 new and 1 rewritten |
+| Android, all normal cases and `blank_pages`, two emulators, before the move onto round 5 | 21 of 21, 328 s |
+| Android after the move: `blank_pages`, `pictures`, `albums_move_to_a_fresh_install`, `letting_go_deletes` | 4 of 4, 156 s, 14 blank states in light and dark looked at |
+| Android after the move: the other 19 normal cases | 18 of 19 in 150 and 134 s, see below. The failed one then passed 4 of 4 |
+| Mac app, `EMPTY=1 scripts/mac-drive.sh blank` | 15 states in light and dark looked at |
+
+**Open: a song that stopped a second before its end.** `an_album_changes_while_it_plays` failed once in 6 runs. The song stood at 2:38 of 2:39 with the pause button showing, and the next one didn't start within 20 s. This round changes nothing in `player.rs` or the queue. The cause isn't known, and round 5 alone wasn't run often enough to say whether it happens there too.
+
+Not checked: a real phone, and hovering for a tooltip on a real Mac (only that every icon button has its text).

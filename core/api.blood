@@ -29,6 +29,9 @@ pub enum Request {
     Import { text: str }
     History { query: str }
     Search { query: str }
+    /// This search found something, so it is offered again. Or it no longer should be.
+    Searched { query: str }
+    ForgetSearch { query: str }
     /// The next page of a search, without the songs whose ids are in `have`.
     More { next: str, have: Vec<str> }
     /// Gets the next piece of a song. The app reads the file itself.
@@ -184,6 +187,8 @@ fn apply(mut s: State, move req: Request) -> bool fails { ApiError } {
             for id in ids { s.queue.leave(.Offline, id) }
             false
         }
+        .Searched { query } => { s.searched(move query); false }
+        .ForgetSearch { query } => { s.forget_search(query); false }
         .SetRepeat { mode } => { s.queue.repeat = mode; false }
         .CreateAlbum { title } => {
             s.albums.push(Album { id: s.next_id, title: move title })

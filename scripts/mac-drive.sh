@@ -6,16 +6,17 @@
 #   OUT=drive scripts/build-mac.sh --features drive
 #   scripts/mac-drive.sh play
 #   SHOTS=~/pictures scripts/mac-drive.sh shots dark
+#   EMPTY=1 SHOTS=~/pictures scripts/mac-drive.sh blank light    starts without a library
 set -euo pipefail
 cd "$(dirname "$0")/.."
 name=${1:?usage: mac-drive.sh SCRIPT [THEME]} theme=${2:-dark}
 : "${MAC:=macbook}" "${OUT:=drive}"
 ssh_opts=(-o ConnectTimeout=10 -o ServerAliveInterval=10 -o ServerAliveCountMax=3)
-ssh "${ssh_opts[@]}" "$MAC" "zsh -s -- $OUT $name $theme ${LIMIT:-70}" <<'R'
+ssh "${ssh_opts[@]}" "$MAC" "zsh -s -- $OUT $name $theme ${LIMIT:-70} ${EMPTY:-0}" <<'R'
 set -eu
 out=$HOME/acomusic-build/$1 run=$HOME/acomusic-build/$1/run/$2-$3 songs=$HOME/acomusic-build/$1/src/app/fixtures/songs.json
 rm -rf $run; mkdir -p $run/root/data/dev.acomusic.app
-python3 - $songs $run/root/data/dev.acomusic.app/library.json <<'P'
+[[ $5 == 1 ]] || python3 - $songs $run/root/data/dev.acomusic.app/library.json <<'P'
 import json, sys
 songs = [dict(s, art=s["art"].split("=w")[0] + "=w544-h544-l90-rj") for s in json.load(open(sys.argv[1]))]
 pick = lambda *ids: [s for i in ids for s in songs if s["id"] == i]

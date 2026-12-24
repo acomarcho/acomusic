@@ -3,7 +3,7 @@
 
 use crate::{App, core::Song, icons};
 use rune::tok::TextStyle;
-use rune::{Color, Cx, El, Icon, Pixels, SurfaceFit, Tx, col, el, icon, row, text};
+use rune::{Align, Color, Cx, El, Icon, Pixels, SurfaceFit, Tx, col, el, icon, row, text};
 
 pub const S: f32 = 8.0;
 pub const M: f32 = 16.0;
@@ -41,7 +41,7 @@ pub fn theme<S>(cx: &Cx<S>) -> Theme {
     }
 }
 
-/// A 44-point icon button. `label` is for screen readers and tooltips, never drawn.
+/// A 44-point icon button. `label` is its tooltip, and its name for screen readers.
 pub fn button(t: Theme, key: &str, label: &str, i: &'static Icon, on: bool) -> El {
     el().key(key.to_owned()).role("button").label(label.to_owned()).help(label.to_owned()).focusable(true)
         .size(HIT, HIT).center().radius(RADIUS).hover_fill(t.hover)
@@ -108,27 +108,49 @@ pub fn time(secs: u64) -> String {
     if hours > 0 { format!("{hours}:{mins:02}:{secs:02}") } else { format!("{mins}:{secs:02}") }
 }
 
-/// What an empty screen shows: a single quiet icon.
-pub fn empty(t: Theme, i: &'static Icon) -> El {
-    el().w_full().grow(1.0).center().child(icon(i, XL).color(t.faint))
+/// A page with nothing to show: what goes here, a hint about what to do, and at most one button.
+/// Either of the last two can be left out.
+pub fn blank(t: Theme, i: &'static Icon, title: &str, hint: &str, action: Option<El>) -> El {
+    let line = |words: &str, font, color| text(words.to_owned()).font(font).color(color).wrap().align(Align::Center);
+    let mut words = col().items_center().gap(S / 2.0).child(line(title, BODY, t.text));
+    if !hint.is_empty() { words = words.child(line(hint, SMALL, t.dim)) }
+    let page = col().w_full().grow(1.0).min_h(0.0).center().px(L).pb(XL).gap(M).child(framed(t, i)).child(words);
+    match action { Some(action) => page.child(action), None => page }
+}
+
+/// An icon in a thin frame, as big as a cover in a list.
+pub fn framed(t: Theme, i: &'static Icon) -> El {
+    el().size(COVER, COVER).radius(RADIUS).border(1.0, t.line).center().child(icon(i, ICON).color(t.dim))
+}
+
+/// A button with words, for a page that has little else.
+pub fn action(t: Theme, key: &str, label: &str, i: &'static Icon) -> El {
+    row().key(key.to_owned()).role("button").label(label.to_owned()).focusable(true)
+        .h(HIT).px(M).gap(S).center_y().radius(RADIUS).border(1.0, t.line).hover_fill(t.raised)
+        .child(icon(i, ICON).color(t.dim)).child(text(label.to_owned()).font(BODY).color(t.text))
+}
+
+/// The quiet name above a short list.
+pub fn heading(t: Theme, words: &str) -> El {
+    text(words.to_owned()).font(SMALL).color(t.dim).px(S).py(S)
 }
 
 /// A one-line text box with a button to empty it.
 pub fn field(
     t: Theme, key: &str, label: &str, i: &'static Icon, edit: &rune::TextEdit,
-    get: fn(&mut App) -> &mut rune::TextEdit, submit: fn(&mut App, &mut Tx),
+    get: fn(&mut App) -> &mut rune::TextEdit, submit: fn(&mut App, &mut Tx), clear: fn(&mut App),
 ) -> El {
     let row = row().w_full().h(HIT).pl(M).gap(M).center_y().radius(RADIUS).fill(t.raised)
         .child(icon(i, ICON).color(t.dim))
         .child(
-            rune::text_input(edit, BODY).key(key.to_owned()).label(label.to_owned()).single_line()
+            rune::text_input(edit, BODY).key(key.to_owned()).label(label.to_owned()).placeholder(label.to_owned(), t.dim).single_line()
                 .color(t.text).grow(1.0).min_w(0.0)
                 .on_edit(get).on_submit(submit),
         );
     if edit.text.is_empty() { return row.pr(M) }
     let name = key.to_owned();
     row.child(button(t, &format!("{key}-clear"), "Clear", &icons::CLOSE, false).on_press(move |s: &mut App, tx: &mut Tx| {
-        *get(s) = rune::TextEdit::new("");
+        clear(s);
         tx.focus(name.clone(), false);
     }))
 }

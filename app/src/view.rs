@@ -218,22 +218,46 @@ fn add_button(f: &Frame, i: usize, song: &Song) -> El {
         .on_press(move |s: &mut App| s.sheet = Sheet::AddTo(song.clone()))
 }
 
+/// The way from a page without songs to the place that has them.
+fn find_songs(f: &Frame) -> El {
+    action(f.t, "find-songs", "Find songs", &icons::SEARCH).on_press(|s: &mut App| s.go(Page::Search))
+}
+
 fn search(s: &App, f: &Frame) -> El {
     let head = field(f.t, "search", "Search songs", &icons::SEARCH, &s.query, |s| &mut s.query, |s, tx| {
         // Puts the phone's keyboard away, which would cover half the results.
         tx.blur();
         s.search();
-    });
+    }, |s| s.clear_search());
     let body = match &s.results {
-        Load::Idle => empty(f.t, &icons::SEARCH),
+        Load::Idle if !s.library.searches.is_empty() => recent(s, f),
+        Load::Idle => blank(f.t, &icons::SEARCH, "Find a song", "Search by title, artist or album.", None),
         Load::Busy => skeleton(f),
-        Load::Failed(why) => retry(f, why, |s| s.search()),
-        Load::Ready(found) if found.songs.is_empty() => empty(f.t, &icons::CLOSE),
+        Load::Failed(why) => retry(f, &icons::SEARCH, why, |s| s.search()),
+        Load::Ready(found) if found.songs.is_empty() => blank(f.t, &icons::SEARCH, "No songs found", OTHER_WORDS, None),
         // Its own key per search, or a quick answer opens where the last list was scrolled to.
         Load::Ready(found) => col().key(format!("found-{}", s.search_id)).w_full().grow(1.0).min_h(0.0)
             .child(songs(f, "results", List::Results, found.songs.len() + usize::from(found.next.is_some()))),
     };
     page(f, Some(head), body)
+}
+
+const OTHER_WORDS: &str = "Try another title or artist.";
+
+/// The last searches, to do again with one press.
+fn recent(s: &App, f: &Frame) -> El {
+    scroll("recent").child(heading(f.t, "Recent")).children(s.library.searches.iter().enumerate().map(|(i, query)| {
+        let (again, gone) = (query.clone(), query.clone());
+        row().key(format!("recent-{i}")).role("button").label(query.clone()).focusable(true)
+            .w_full().h(HIT).px(S).gap(M).center_y().radius(RADIUS).hover_fill(f.t.raised)
+            .child(icon(&icons::HISTORY, ICON).color(f.t.dim)).child(names(f.t, query, ""))
+            .child(button(f.t, &format!("forget-{i}"), "Remove", &icons::CLOSE, false)
+                .on_press(move |s: &mut App, tx: &mut Tx| if tx.press_clicks() < 2 { s.change(Change::ForgetSearch(gone.clone())) }))
+            .on_press(move |s: &mut App| {
+                s.query = rune::TextEdit::new(again.clone());
+                s.search();
+            })
+    }))
 }
 
 fn skeleton(f: &Frame) -> El {
@@ -242,16 +266,20 @@ fn skeleton(f: &Frame) -> El {
 
 /// The shape of a song that is still loading.
 fn waiting(f: &Frame, i: usize) -> El {
-    let line = |w: f32| el().h(S + 2.0).w(w).radius(S / 2.0).fill(f.t.raised);
     row().key(format!("wait-{i}")).w_full().h(ROW).px(S).gap(M).center_y()
         .child(el().size(COVER, COVER).radius(RADIUS).fill(f.t.raised))
-        .child(col().gap(S).child(line(160.0 + (i * 37 % 80) as f32)).child(line(96.0)))
+        .child(col().gap(S).child(bar(f, 160.0 + (i * 37 % 80) as f32)).child(bar(f, 96.0)))
 }
 
-fn retry(f: &Frame, why: &str, again: fn(&mut App)) -> El {
-    col().w_full().grow(1.0).center().px(M).gap(S)
-        .child(button(f.t, "retry", "Try again", &icons::RETRY, true).on_press(again))
-        .child(text(why.to_owned()).font(SMALL).color(f.t.dim).wrap().max_w(CARD).align(rune::Align::Center))
+/// Where a line of words will be.
+fn bar(f: &Frame, w: f32) -> El { el().h(S + 2.0).w(w).radius(S / 2.0).fill(f.t.raised) }
+
+/// Something didn't come back: why, and a button to ask again.
+fn retry(f: &Frame, i: &'static Icon, why: &str, again: fn(&mut App)) -> El {
+    // The core's reasons start small, because they also follow a song's title.
+    let mut rest = why.chars();
+    let why = rest.next().map_or(String::new(), |first| first.to_uppercase().to_string()) + rest.as_str();
+    blank(f.t, i, &why, "", Some(action(f.t, "retry", "Try again", &icons::RETRY).on_press(again)))
 }
 
 /// The side of a square in the grid of albums.
@@ -284,6 +312,10 @@ fn library(s: &App, f: &Frame) -> El {
         head = head.child(button(f.t, "export", "Export albums", &icons::EXPORT, false).on_press(|s: &mut App| s.go(Page::Export)));
     }
     head = head.child(button(f.t, "import", "Import albums", &icons::IMPORT, false).mr(-EDGE).on_press(|s: &mut App, tx: &mut Tx| s.import(tx)));
+    if s.library.albums.is_empty() && s.library.kept.is_empty() {
+        let new = action(f.t, "album-new", "New album", &icons::PLUS).on_press(|s: &mut App| new_album(s));
+        return page(f, Some(head), blank(f.t, &icons::LIBRARY, "No albums yet", "Make one, or import yours from a file.", Some(new)));
+    }
     let offline = (!s.library.kept.is_empty()).then(|| {
         col().key("offline").role("button").label("Offline").focusable(true).w(size).gap(S)
             .child(el().size(size, size).radius(RADIUS).fill(f.t.raised).center().press_scale(0.98)
@@ -295,8 +327,10 @@ fn library(s: &App, f: &Frame) -> El {
         let id = a.id;
         tile(s, f, a, el()).on_press(move |s: &mut App| s.go(Page::Album(id)))
     });
-    let new = el().key("album-new").role("button").label("New album").focusable(true).size(size, size).radius(RADIUS)
-        .border(1.0, f.t.line).hover_fill(f.t.raised).center().child(icon(&icons::PLUS, ICON).color(f.t.dim))
+    let new = col().key("album-new").role("button").label("New album").focusable(true).w(size).gap(S)
+        .child(el().size(size, size).radius(RADIUS).border(1.0, f.t.line).hover_fill(f.t.raised).center().press_scale(0.98)
+            .child(icon(&icons::PLUS, ICON).color(f.t.dim)))
+        .child(names(f.t, "New album", "").grow(0.0))
         .on_press(|s: &mut App| new_album(s));
     page(f, Some(head), grid(offline.into_iter().chain(albums).chain([new])))
 }
@@ -331,9 +365,11 @@ fn new_album(s: &mut App) {
     if let Some(id) = s.library.albums.last().map(|a| a.id) { s.go(Page::Album(id)) }
 }
 
+const ADD_HERE: &str = "Press + on any song to add it here.";
+
 fn album(s: &App, f: &Frame, id: u64) -> El {
-    let Some(a) = s.library.albums.iter().find(|a| a.id == id) else { return empty(f.t, &icons::DISC) };
-    let title = rune::text_input(&s.album_title, TITLE).key("album-title").label("Album title").single_line()
+    let Some(a) = s.library.albums.iter().find(|a| a.id == id) else { return el() };
+    let title = rune::text_input(&s.album_title, TITLE).key("album-title").label("Album title").placeholder("Album title", f.t.dim).single_line()
         .color(f.t.text).grow(1.0).min_w(0.0)
         .on_edit(|s: &mut App| &mut s.album_title);
     let mut head = row().w_full().center_y().gap(S)
@@ -351,7 +387,7 @@ fn album(s: &App, f: &Frame, id: u64) -> El {
     if !a.songs.is_empty() {
         head = head.child(keep_button(s, f, "keep-album", a.songs.clone())).child(primary(f.t, "play-album", "Play album", &icons::PLAY).on_press(move |s: &mut App| s.change(Change::PlayList(Source::Album(id), 0))));
     }
-    let body = if a.songs.is_empty() { empty(f.t, &icons::DISC) } else { songs(f, "album", List::Album(id), a.songs.len()) };
+    let body = if a.songs.is_empty() { blank(f.t, &icons::DISC, "No songs yet", ADD_HERE, Some(find_songs(f))) } else { songs(f, "album", List::Album(id), a.songs.len()) };
     page(f, Some(head), body)
 }
 
@@ -364,13 +400,16 @@ fn offline(s: &App, f: &Frame) -> El {
         head = head.child(primary(f.t, "play-offline", "Play all", &icons::PLAY)
             .on_press(|s: &mut App| s.change(Change::PlayList(Source::Offline, 0))));
     }
-    let body = if count == 0 { empty(f.t, &icons::DOWNLOAD) } else { songs(f, "kept", List::Offline, count) };
+    let body = if count == 0 { blank(f.t, &icons::DOWNLOAD, "Nothing offline", "Songs you keep offline play without internet.", Some(find_songs(f))) } else { songs(f, "kept", List::Offline, count) };
     page(f, Some(head), body)
 }
 
 fn history(s: &App, f: &Frame) -> El {
-    let head = field(f.t, "history", "Search history", &icons::SEARCH, &s.history_query, |s| &mut s.history_query, |_, _| {});
-    let body = if s.history.is_empty() { empty(f.t, &icons::HISTORY) } else { songs(f, "plays", List::History, s.history.len()) };
+    let head = field(f.t, "history", "Search history", &icons::SEARCH, &s.history_query, |s| &mut s.history_query, |_, _| {},
+        |s| s.history_query = rune::TextEdit::new(""));
+    let body = if !s.history.is_empty() { songs(f, "plays", List::History, s.history.len()) }
+        else if s.history_query.text.trim().is_empty() { blank(f.t, &icons::HISTORY, "Nothing played yet", "Songs you play show up here.", Some(find_songs(f))) }
+        else { blank(f.t, &icons::SEARCH, "No matches", OTHER_WORDS, None) };
     page(f, Some(head), body)
 }
 
@@ -491,8 +530,12 @@ fn now_playing(s: &App, f: &Frame) -> El {
         Side::Cover => None,
         // Beside the cover both start at the column's edge. On a phone they line up with the controls below.
         Side::Lyrics => Some(col().w_full().grow(1.0).min_h(0.0).px(if f.wide { 0.0 } else { side }).child(lyrics(s, f))),
-        Side::Queue => Some(col().w_full().grow(1.0).min_h(0.0).px(if f.wide { 0.0 } else { side - S })
-            .child(songs(f, "queue-list", List::Queue, s.library.queue.len()))),
+        Side::Queue => {
+            let mut list = songs(f, "queue-list", List::Queue, s.library.queue.len());
+            // In line with the titles above it.
+            if s.library.queue.len() == 1 { list = list.child(text(ADD_HERE).font(SMALL).color(f.t.dim).wrap().pt(S).pl(S + COVER + M)) }
+            Some(col().w_full().grow(1.0).min_h(0.0).px(if f.wide { 0.0 } else { side - S }).child(list))
+        }
     };
     let body = match words {
         // Wide windows have room for both. The pair stays centred.
@@ -515,9 +558,10 @@ fn now_playing(s: &App, f: &Frame) -> El {
 fn lyrics(s: &App, f: &Frame) -> El {
     let lines = match &s.lyrics {
         Load::Ready(l) if !l.lines.is_empty() => l,
-        Load::Idle | Load::Busy => return el().w_full().grow(1.0),
-        Load::Failed(why) => return retry(f, why, |s| s.find_lyrics()),
-        Load::Ready(_) => return empty(f.t, &icons::LYRICS),
+        Load::Idle | Load::Busy => return col().w_full().grow(1.0).min_h(0.0).clip_y().pt(S).gap(L + S)
+            .children((0..8).map(|i| bar(f, 160.0 + (i * 53 % 120) as f32))),
+        Load::Failed(why) => return retry(f, &icons::LYRICS, why, |s| s.find_lyrics()),
+        Load::Ready(_) => return blank(f.t, &icons::LYRICS, "No lyrics for this song", "", None),
     };
     let now = s.line();
     scroll("lyrics").gap(M).children(lines.lines.iter().enumerate().map(|(i, (ms, words))| {
@@ -545,7 +589,7 @@ fn add_to(s: &App, f: &Frame, song: &Song) -> El {
         let song = song.clone();
         row().key("pick-queue").role("button").label("Add to queue").focusable(true)
             .w_full().h(ROW).px(S).gap(M).center_y().radius(RADIUS).hover_fill(f.t.raised)
-            .child(el().size(COVER, COVER).radius(RADIUS).border(1.0, f.t.line).center().child(icon(&icons::QUEUE, ICON).color(f.t.dim)))
+            .child(framed(f.t, &icons::QUEUE))
             .child(names(f.t, "Queue", ""))
             .on_press(move |s: &mut App| {
                 let over = s.playback.at_end();
@@ -558,7 +602,7 @@ fn add_to(s: &App, f: &Frame, song: &Song) -> El {
         let (song, kept) = (song.clone(), s.is_kept(&song.id));
         row().key("pick-offline").role("button").label("Offline").focusable(true)
             .w_full().h(ROW).px(S).gap(M).center_y().radius(RADIUS).hover_fill(f.t.raised)
-            .child(el().size(COVER, COVER).radius(RADIUS).border(1.0, f.t.line).center().child(icon(&icons::DOWNLOAD, ICON).color(f.t.dim)))
+            .child(framed(f.t, &icons::DOWNLOAD))
             .child(names(f.t, "Offline", ""))
             .child(el().size(HIT, HIT).center().child(if kept { icon(&icons::CHECK, ICON).color(f.t.text) } else { el() }))
             .on_press(move |s: &mut App| s.keep(vec![song.clone()]))
@@ -567,7 +611,7 @@ fn add_to(s: &App, f: &Frame, song: &Song) -> El {
         let song = song.clone();
         row().key("pick-new").role("button").label("New album").focusable(true)
             .w_full().h(ROW).px(S).gap(M).center_y().radius(RADIUS).hover_fill(f.t.raised)
-            .child(el().size(COVER, COVER).radius(RADIUS).border(1.0, f.t.line).center().child(icon(&icons::PLUS, ICON).color(f.t.dim)))
+            .child(framed(f.t, &icons::PLUS))
             .child(names(f.t, "New album", ""))
             .on_press(move |s: &mut App| {
                 s.change(Change::CreateAlbum(if song.album.is_empty() { song.title.clone() } else { song.album.clone() }));
@@ -576,7 +620,7 @@ fn add_to(s: &App, f: &Frame, song: &Song) -> El {
     };
     let card = col().key("sheet").w((f.width - M * 2.0).min(400.0)).max_h(f.height * 0.6).padding(S).radius(RADIUS)
         .fill(f.t.bg).border(1.0, f.t.line).scroll(ScrollSpec::default())
-        .child(queue).child(offline).children(rows).child(new)
+        .child(heading(f.t, "Add to")).child(queue).child(offline).children(rows).child(new)
         .modal(true, |s: &mut App| s.sheet = Sheet::None);
     el().key("scrim").absolute(0.0, 0.0).w_full().h_full().fill(rune::Color::srgba(0x00000099)).center()
         .pb(f.safe[2]).child(card)

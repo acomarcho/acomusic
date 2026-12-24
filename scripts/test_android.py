@@ -122,10 +122,11 @@ def seek(part):
     y, x = (y0 + y1) // 2, int(x0 + (x1 - x0) * part)
     sh(f"input swipe {x0 + 20} {y} {x} {y} 250")
 
-def fresh(queue="", at=0, repeat="off", heard=()):
+def fresh(queue="", at=0, repeat="off", heard=(), kept=(), searches=(), stocked=True):
     """Closes the app, puts the prepared library in and opens it, with that album paused in the player.
 
-    `heard` fills the history with these songs, the first on top.
+    `heard` fills the history with these songs, the first on top. `kept` are songs to have offline. Without
+    `stocked` there are no albums.
     """
     songs = json.load(open(f"{ROOT}/app/fixtures/songs.json"))
     albums = {"Modal Soul": ["Modal Soul", ""],
@@ -134,7 +135,9 @@ def fresh(queue="", at=0, repeat="off", heard=()):
     albums["Long"] = [s for s in json.load(open(f"{ROOT}/app/fixtures/marathon.json")) if s["secs"] > 2400]
     albums["Two"] = [next(s for s in songs if s["title"] == t) for t in ("dead season", "nujabes")]
     plays = [{"song": next(s for s in songs if s["title"] == t), "at_ms": 0} for t in heard]
-    lib = {"queue": {"songs": albums.get(queue, []), "at": at if queue else None, "repeat": repeat}, "next_id": 3,
+    if not stocked: albums = {}
+    lib = {"queue": {"songs": albums.get(queue, []), "at": at if queue else None, "repeat": repeat}, "next_id": 9,
+           "kept": [s for s in songs if s["title"] in kept], "searches": list(searches),
            "albums": [{"id": i + 1, "title": t, "songs": s} for i, (t, s) in enumerate(albums.items())]}
     sh(f"am force-stop {APP}; run-as {APP} mkdir -p {DATA}")
     for name, what in ("library", lib), ("history", plays):
@@ -448,6 +451,67 @@ def back_closes_one_thing_at_a_time():
     key("BACK")
     until("the library", lambda: find("New album"))
 
+def blank_pages():
+    """What someone sees while there is nothing to show yet, with pictures, light and dark.
+    "No songs found" isn't among them: YouTube finds something for any word."""
+    def see(name, words):
+        until(words, lambda: find(words), 25)
+        both(f"blank-{name}")
+    fresh(stocked=False)
+    see("search", "Find a song")
+    press(SMALL["Library"])
+    see("library", "No albums yet")
+    tap("New album")
+    see("album", "No songs yet")
+    tap("New album")
+    key("MOVE_END")
+    sh("input keyevent" + " KEYCODE_DEL" * len("New album"))
+    see("album-untitled", "Album title")
+    key("BACK")    # the keyboard
+    tap("Find songs")
+    try:
+        online(False)
+        tap("Search songs")
+        sh("input text nujabes")
+        key("ENTER")
+        see("search-failed", "Can't reach YouTube")
+        assert library()["searches"] == [], "only searches that found something"
+    finally: online(True)
+    press(SMALL["History"])
+    see("history", "Nothing played yet")
+    fresh(stocked=False, kept=["dead season"], searches=["nujabes feather", "samurai champloo", "florin"])
+    see("recent", "samurai champloo")
+    press(SMALL["Library"])
+    tap("Offline")
+    tap("Remove")
+    see("offline", "Nothing offline")
+    fresh(heard=["mystline"])
+    press(SMALL["Library"])
+    see("library-stocked", "New album")
+    press(SMALL["History"])
+    tap("Search history")
+    sh("input text qwxzk")
+    see("history-none", "No matches")
+    tap("Clear")
+    key("BACK")
+    tap("Add to album")
+    see("add", "Add to")
+    key("BACK")
+    tap("mystline")
+    until("sound", lambda: playing("mystline"), 20)
+    key("MEDIA_PAUSE")
+    press(SMALL["Now playing"])
+    tap("Queue")
+    see("queue-one", "Press + on any song to add it here.")
+    try:
+        online(False)
+        tap("Lyrics")
+        see("lyrics-failed", "Can't reach YouTube")
+    finally: online(True)
+    time.sleep(3)
+    tap("Try again")
+    see("lyrics", "No lyrics for this song")
+
 def turning_the_phone():
     start()
     sh("settings put system accelerometer_rotation 0; settings put system user_rotation 1")
@@ -717,7 +781,7 @@ def pictures():
     time.sleep(4)
     both("lyrics")
 
-ASKED = [find_a_song_and_keep_it, pictures, rests_after_a_long_outage, rests_when_the_next_song_never_comes]
+ASKED = [find_a_song_and_keep_it, pictures, blank_pages, rests_after_a_long_outage, rests_when_the_next_song_never_comes]
 # The long ones first, so neither emulator is left with one at the end.
 CASES = [an_album_changes_while_it_plays, keep_songs_while_the_offline_page_plays, network_lost_mid_song,
          ends_and_replays_many_times, network_lost_and_back, saving_survives_a_kill_and_a_lost_network,
