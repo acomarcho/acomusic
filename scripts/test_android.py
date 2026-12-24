@@ -118,6 +118,7 @@ def fresh(queue="", at=0, repeat="off"):
     albums = {"Modal Soul": ["Modal Soul", ""],
               "Champloo": ["samurai champloo music record departure", "samurai champloo music record impression"]}
     albums = {t: [s for s in songs if s["album"] in a] for t, a in albums.items()}
+    albums["Long"] = [s for s in json.load(open(f"{ROOT}/app/fixtures/marathon.json")) if s["secs"] > 2400]
     lib = {"queue": {"songs": albums.get(queue, []), "at": at if queue else None, "repeat": repeat}, "next_id": 3,
            "albums": [{"id": i + 1, "title": t, "songs": s} for i, (t, s) in enumerate(albums.items())]}
     packed = base64.b64encode(json.dumps(lib).encode()).decode()
@@ -256,20 +257,19 @@ def quiet_after_the_end():
     assert used < 5
 
 def network_lost_mid_song():
-    fresh("Champloo")
     sh(f"run-as {APP} rm -rf {DATA}/songs")
-    start()
+    start("Long", "Four Seasons")
     try:
         online(False)
         seek(0.8)
         time.sleep(8)
         assert not sounding(), "the whole song was here already, so this proves nothing"
-        seek(0.05)
-        until("music again from the part that is here", lambda: playing("mystline") and session()[1] < 60)
-        seek(0.8)
+        seek(0.04)
+        until("music again from the part that is here", lambda: playing("Four Seasons") and session()[1] < 200)
+        seek(0.4)
         time.sleep(4)
     finally: online(True)
-    until("sound by itself after the network is back", lambda: playing("mystline") and session()[1] > 200, 45)
+    until("sound by itself after the network is back", lambda: playing("Four Seasons") and session()[1] > 800, 60)
 
 def next_song_with_the_screen_off():
     start()
