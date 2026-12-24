@@ -1,0 +1,19 @@
+# Full screen and back. This takes over the screen for a few seconds, so only run it while nobody uses the Mac.
+# There is no title bar in full screen, so nothing at the top asks to move the window.
+scene results
+wait 0.6
+drag 300 14 20 10
+wait 0.2
+frame 1
+button 2
+wait 2.5
+frame 0
+drag 300 14 20 10
+wait 0.2
+frame 0
+button 2
+wait 2.5
+drag 300 14 20 10
+wait 0.2
+frame 1
+quit

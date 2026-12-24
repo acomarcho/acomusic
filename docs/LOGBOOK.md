@@ -460,3 +460,35 @@ It starts with only the two sliders. A tap on a value turns it into a text box a
 **Failed runs on the way:** the lock screen's clock was checked before the new speed was heard (318 s); a run while the position line was still hidden by the phone's keyboard (323 s), a mistake in the test; and in that same run **`pauses_for_a_phone_call` failed once, not explained**: the call rang for 12 s and the song played on. This round doesn't change how calls are heard. 40 calls in a row after that, half of them with our player on, all paused the music within 0.6 to 4.1 s. The emulator was busy, so Android was probably late to say so. In one more run a tap on the small player got lost while the test was being timed.
 
 Not checked: a real phone, real headphones, and how it sounds. Nobody has listened yet: samples of one song are outside the repo, on the PC in `~/acomusic-pitch-work/samples`. On the Mac the recording trick doesn't exist, so there the trades are only known from what both players tell (within 6 ms).
+
+# The Mac window moves again (2026-12-24)
+
+## Goal
+Marcho couldn't move the window by its top, and thought it couldn't be resized either. Both should work as in any Mac app.
+
+## Cause
+Ours, not Rune's. With `App::titlebar` the app draws its own title bar, so Rune switches off macOS's way of moving the window (`own_window_dragging` in Rune's `chrome/mac.rs`) and only moves it from elements marked `.window_drag()`. The docs of `App::titlebar` say so. We never marked one.
+
+Reproduced before the fix in the same kind of build as we ship: 21 presses on empty places at the top, 0 requests to macOS to move the window, and two double clicks did nothing. Resizing was never broken: macOS does it, and the right, top and bottom edges worked in that build. Our edges are as thin as those of a plain Apple window, 2 to 3 points inside the frame, compared point by point.
+
+The Mac runs Rectangle. It plays no part: the app never asked macOS to move, and that is counted inside the app.
+
+## Decisions
+1. **One see-through strip (`handle` in view.rs) behind the controls of each layer**: the page, the big player and the Add to sheet. Rune gives a press to the topmost thing that takes it, so buttons, text boxes and sliders keep theirs without a list of exceptions.
+2. **As tall as a page's header (100 points).** People also grab the space between the buttons, as in Safari or Music. Over the sheet it is only the title bar (52), because a press beside the card closes the sheet.
+3. **The box around a text field belongs to the field**, so its icon doesn't move the window.
+4. **None in full screen or on a phone**, where there is no window to move.
+
+## Tests
+- `only_the_empty_top_of_a_window_moves_it` presses a grid of points at the top of every scene in two sizes. It found that a 16 point strip under the big player's header reached the page behind.
+- `scripts/mac-drive.sh window` sends mouse events through the real app's queue and says WRONG when something is off. Scripted events do resize a window. They can't move one, not even a plain Apple window, because macOS follows the real pointer from there. So the script counts the requests to move that carry the press.
+- `scripts/mac-drive.sh fullscreen` takes over the screen for some seconds, so run it only while nobody uses the Mac.
+
+| Check | Result |
+|---|---|
+| `mac-drive.sh window`: every page, all sides of the big player, the sheet, 8 edges and corners, down to 360x560, double click and back, yellow and red button | 56 of 56, 26 s |
+| `mac-drive.sh fullscreen` | in and out, no move asked for in full screen |
+| Rust tests | 15 of 15 |
+| Button tests, headless | 37 of 37 |
+
+Not checked: the last bit with a real hand, which is the window following the pointer, and the look of the pointer at the edges. The Mac was in use.

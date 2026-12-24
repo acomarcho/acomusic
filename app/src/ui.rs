@@ -12,6 +12,8 @@ pub const XL: f32 = 40.0;
 pub const RADIUS: f32 = 10.0;
 pub const HIT: f32 = 44.0;
 pub const ICON: f32 = 20.0;
+/// Height of the strip a Mac window's own buttons are centred in.
+pub const TITLEBAR: f32 = HIT + S;
 pub const COVER: f32 = 48.0;
 pub const ROW: f32 = 64.0;
 /// Width of the big cover, and of the controls that go with it.
@@ -170,7 +172,7 @@ pub fn field(
     t: Theme, key: &str, label: &str, i: &'static Icon, edit: &rune::TextEdit,
     get: fn(&mut App) -> &mut rune::TextEdit, submit: fn(&mut App, &mut Tx), clear: fn(&mut App),
 ) -> El {
-    let row = row().w_full().h(HIT).pl(M).gap(M).center_y().radius(RADIUS).fill(t.raised)
+    let row = row().w_full().h(HIT).pl(M).gap(M).center_y().radius(RADIUS).fill(t.raised).no_window_drag()
         .child(icon(i, ICON).color(t.dim))
         .child(
             rune::text_input(edit, BODY).key(key.to_owned()).label(label.to_owned()).placeholder(label.to_owned(), t.dim).single_line()
