@@ -283,12 +283,18 @@ def rests_after_a_long_outage():
         time.sleep(5)
         assert session()[0] == "PLAYING" and awake()
         until("a pause", lambda: session()[0] == "PAUSED" and not awake(), 420)
+        time.sleep(30)
     finally: online(True)
-    until("the rest of the song", lambda: ".m4a" in folder(), 150)
+    time.sleep(3)
     assert session()[0] == "PAUSED" and not sounding()
     launch()
+    before = folder()
     press(BIG["Play"])
-    until("music from there", lambda: playing("Four Seasons") and session()[1] > 1500)
+    # Not after the minute between two tries.
+    time.sleep(8)
+    assert folder() != before, "nothing is being fetched"
+    until("music from there", lambda: playing("Four Seasons") and session()[1] > 1500, 60)
+    assert session()[0] == "PLAYING"
 
 def next_song_with_the_screen_off():
     start()
@@ -415,8 +421,10 @@ def saving_goes_on_after_home():
     press(SMALL["Library"])
     tap("Modal Soul")
     tap("Keep offline")
+    until("the service", lambda: ".Saving" in text(f"dumpsys activity services {APP}"))
     key("HOME")
     key("SLEEP")
+    assert folder().count(".lyrics") < 5, "all songs were here before the app was left"
     until("five songs with the screen off", lambda: folder().count(".lyrics") == 5, 90)
     until("the service to stop", lambda: ".Saving" not in text(f"dumpsys activity services {APP}"))
     sh("input keyevent KEYCODE_WAKEUP")
@@ -449,7 +457,7 @@ def letting_go_deletes():
     until("a song on its way", lambda: ".part" in folder(), 20)
     tap("Remove from this device")
     time.sleep(3)
-    assert kept() == [] and ".lyrics" not in folder(), folder()
+    assert kept() == [] and ".lyrics" not in folder() and ".m4a" not in folder(), folder()
 
 def find_a_song_and_keep_it():
     """A first run of the app: search for real, play, keep the song in a new album, play the album.

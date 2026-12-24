@@ -42,6 +42,10 @@ pub struct Playback {
     song: String,
     /// Counts opened songs, so a slow answer for an old song is ignored.
     id: Arc<AtomicU64>,
+    /// Counts presses of play, which end a wait for the network.
+    presses: Arc<AtomicU64>,
+    /// The next song, being fetched or already here.
+    warmed: String,
     opened: Option<Instant>,
     repaired: Option<Instant>,
     loading: bool,
@@ -64,12 +68,14 @@ impl Playback {
     pub fn open(&mut self, song: &Song, at: f64, handle: &AppHandle<App>) {
         if self.song == song.id && self.deck.is_some() && !self.has_failed() {
             self.on = true;
+            self.presses.fetch_add(1, Relaxed);
             self.seek(at, handle);
             if let Some(d) = &self.deck { d.player.play() }
             return;
         }
         self.deck = None;
         self.sound = None;
+        self.warmed.clear();
         let id = self.id.fetch_add(1, Relaxed) + 1;
         // Skipping through ten songs would ask YouTube for all ten, and too many questions get us blocked.
         let hurried = self.opened.replace(Instant::now()).is_some_and(|last| last.elapsed() < SKIM);
@@ -80,7 +86,7 @@ impl Playback {
         self.over = false;
         self.from = at;
         self.secs = song.secs as f64;
-        let wanted = Wanted { latest: self.id.clone(), id };
+        let wanted = self.wanted(id);
         let (song, handle) = (song.id.clone(), handle.clone());
         std::thread::spawn(move || {
             if hurried { std::thread::sleep(SKIM) }
@@ -100,18 +106,22 @@ impl Playback {
         self.failed = true;
     }
 
+    fn wanted(&self, id: u64) -> Wanted { Wanted { latest: self.id.clone(), id, presses: self.presses.clone() } }
+
+    /// All of the current song is here.
+    pub fn is_whole(&self) -> bool { self.sound.as_ref().is_some_and(|s| s.part() >= 1.0) }
+
     /// Fetches the song that comes next, so it starts at once even if the network is gone by then.
-    pub fn warm(&self, song: String) {
-        let wanted = Wanted { latest: self.id.clone(), id: self.id.load(Relaxed) };
+    pub fn warm(&mut self, song: String) {
+        if self.warmed == song { return }
+        self.warmed.clone_from(&song);
+        let wanted = self.wanted(self.id.load(Relaxed));
         std::thread::spawn(move || {
             let mut tries = 0;
             while wanted.still() {
                 match core::piece(&song) {
                     Ok(piece) if piece.have < piece.bytes => tries = 0,
-                    Err(t) if !t.full && !t.refused => {
-                        wanted.pause(tries);
-                        tries += 1;
-                    }
+                    Err(t) if !t.full && !t.refused => wanted.pause(&mut tries),
                     _ => break,
                 }
             }
@@ -201,6 +211,7 @@ impl Playback {
 
     pub fn toggle(&mut self, handle: &AppHandle<App>) {
         self.on = !self.is_on();
+        if self.on { self.presses.fetch_add(1, Relaxed); }
         if self.over { return self.seek(0.0, handle) }
         if let Some(d) = &self.deck {
             if self.on { d.player.play() } else { d.player.pause() }
@@ -249,15 +260,20 @@ impl Playback {
 
 /// Whether the song a thread is fetching for is still the one that plays.
 #[derive(Clone)]
-struct Wanted { latest: Arc<AtomicU64>, id: u64 }
+struct Wanted { latest: Arc<AtomicU64>, id: u64, presses: Arc<AtomicU64> }
 
 impl Wanted {
     fn still(&self) -> bool { self.latest.load(Relaxed) == self.id }
 
-    /// Waits before the next try, unless the song is skipped meanwhile.
-    fn pause(&self, tries: usize) {
-        let until = Instant::now() + wait(tries);
-        while self.still() && Instant::now() < until { std::thread::sleep(Duration::from_millis(100)) }
+    /// Waits before the next try, unless the song is skipped meanwhile. Pressing play starts over.
+    fn pause(&self, tries: &mut usize) {
+        let until = Instant::now() + wait(*tries);
+        let presses = self.presses.load(Relaxed);
+        *tries += 1;
+        while self.still() && Instant::now() < until {
+            if self.presses.load(Relaxed) != presses { *tries = 0; return }
+            std::thread::sleep(Duration::from_millis(100));
+        }
     }
 }
 
@@ -285,9 +301,8 @@ fn get(song: &str, wanted: &Wanted, handle: &AppHandle<App>) {
             // A lost network is only a wait, so an album plays on after a tunnel.
             Err(t) if !t.full && !t.refused => {
                 if tries == 1 && sound.is_none() { tell(wanted, handle, |s| s.say(t.why)) }
-                wanted.pause(tries);
-                tries += 1;
-                if tries % PATIENCE == 0 { tell(wanted, handle, |s| s.playback.rest()) }
+                wanted.pause(&mut tries);
+                if tries >= PATIENCE { tell(wanted, handle, |s| s.playback.rest()) }
                 continue;
             }
             Err(t) => return tell(wanted, handle, move |s| s.stuck(t)),

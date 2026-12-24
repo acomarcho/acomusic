@@ -1,0 +1,12 @@
+# A song added to the queue is fetched right away, so it plays without a network when its turn comes.
+results SONGS
+play-result 3
+until playing 0
+wait 4
+queue-result 2
+wait 4
+network off
+seek-end 3
+until playing 1
+wait 2
+quit

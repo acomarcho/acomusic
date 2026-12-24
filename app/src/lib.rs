@@ -165,6 +165,8 @@ impl App {
                 self.save_songs();
                 if start { self.start() }
                 else if self.playback.is_empty() { self.playback.secs = self.song().map_or(0.0, |x| x.secs as f64) }
+                // Another song may come next now.
+                else if self.playback.is_whole() { self.ready_next() }
             }
             Err(trouble) => self.say(trouble.why),
         }

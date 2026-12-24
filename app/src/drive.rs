@@ -169,11 +169,12 @@ fn act(s: &mut App, tx: &mut Tx, app: &AppHandle<App>, window: Option<u32>, cmd:
             s.query = rune::TextEdit::new(rest);
             s.search();
         }
-        "play-result" | "add-result" => {
+        "play-result" | "queue-result" | "add-result" => {
             let Load::Ready(core::Found { songs: found, .. }) = &s.results else { return note("no results") };
             let song = found[n()].clone();
             note(&format!("result {} of {}: {} by {}", rest, found.len(), song.title, song.artist));
             if cmd == "play-result" { return s.change(Change::Play { songs: vec![song], at: 0 }) }
+            if cmd == "queue-result" { return s.change(Change::Enqueue(song)) }
             s.change(Change::CreateAlbum(if song.album.is_empty() { song.title.clone() } else { song.album.clone() }));
             if let Some(id) = s.library.albums.last().map(|a| a.id) { s.change(Change::AddSong(id, song)) }
         }

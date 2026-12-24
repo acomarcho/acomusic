@@ -72,7 +72,7 @@ Done means, on both targets:
 - No real phone. Android ran only in an arm64 emulator on the Mac.
 - VoiceOver, physical media keys and the edge swipe back were not tried.
 - After a network cut mid-song, the clock on Android's lock screen runs ahead by about the length of the cut.
-- Songs don't start when the disk is full, because the queue is saved first.
+- Songs didn't start when the disk was full, because the queue is saved first. (Fixed in round 2.)
 - The Mac app has no Apple developer signature and the APK uses a debug key.
 - It all rests on YouTube's private API, which can change any day.
 

@@ -159,6 +159,17 @@ test "a song without a cover is saved too" {
     }
 }
 
+test "a kept song without lyrics doesn't need the network to say so" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
+        std.sys.Fs.make_dir_all("d/songs")?
+        std.sys.write_text("d/songs/$ID.lyrics", std.json.encode(acomusic.yt.Lyrics { synced: false, source: "", lines: [] }))?
+        assert call("d", "{\"op\":\"lyrics\",\"song\":${json(ID)}}").contains("\"lines\":[]")
+        // The empty file of a failed try is asked for again.
+        std.sys.write_text("d/songs/$ID.lyrics", "")?
+        assert call("d", "{\"op\":\"lyrics\",\"song\":${json(ID)}}") == r#"{"err":"can't reach YouTube"}"#
+    }
+}
+
 test "letting go of the song that plays keeps its file for now" {
     provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()), OneSong } {
         acomusic.yt.all_well()

@@ -39,12 +39,17 @@ def watch(songs):
         try: state, pos, title = t.session()
         except Exception: continue  # The connection hiccuped, not the app.
         # Android tells the title up to its first comma.
-        if title and not songs[at]["title"].startswith(title) or state == "PAUSED" and rows and rows[-1][1] > songs[at]["secs"] - 3:
+        now_at = next((i for i, s in enumerate(songs) if title and s["title"].startswith(title)), at)
+        if now_at != at or state == "PAUSED" and rows and rows[-1][1] > songs[at]["secs"] - 3:
             song = songs[at]
             heard = [r for r in rows if r[1] > 0]
+            if not heard or now_at not in (at, at + 1):
+                print(f"BAD skipped from {song['id']} to {title}", flush=True)
+                at, rows, asked = max(now_at, at + 1), [], now
+                continue
             end, length = heard[-1][1], song["secs"]
             # The last look was up to two looks before the end.
-            slack = 2 * max(b[0] - a[0] for a, b in zip(heard, heard[1:])) + 1
+            slack = min(2 * max(b[0] - a[0] for a, b in zip(heard, heard[1:])) + 1, 5)
             lost = (heard[-1][0] - heard[0][0]) - (end - heard[0][1])
             quiet = sum(not r[2] for r in heard[1:-1])
             ok = length - end < slack and lost < 1.5 and quiet == 0
