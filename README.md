@@ -40,7 +40,7 @@ There is no server and no yt-dlp. The app asks YouTube directly, or [LRCLIB](htt
 
 ## Build
 
-Needs Rust 1.99.1 and Blood 0.0.19.
+Needs Rust 1.99.1 and Blood 0.0.21 (`blood toolchain install 0.0.21`). The build uses that version even when another one is the default.
 
 ```sh
 cargo run --manifest-path app/Cargo.toml     # run it here

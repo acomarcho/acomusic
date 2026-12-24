@@ -1,7 +1,7 @@
 # Runs on the Mac, under zsh. Called by build-mac.sh.
 set -eu
 out=~/acomusic-build/$1; shift
-export PATH=$HOME/.blood/bin:$HOME/.cargo/bin:$PATH MACOSX_DEPLOYMENT_TARGET=15.0
+export PATH=$HOME/.blood/toolchains/v0.0.21:$HOME/.cargo/bin:$PATH MACOSX_DEPLOYMENT_TARGET=15.0
 triple=aarch64-apple-darwin
 
 cd $out/src/core && blood pkg fetch

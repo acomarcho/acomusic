@@ -1,7 +1,7 @@
 /// Everything in acomusic that isn't pixels or sound: queue, library, history, lyrics and YouTube.
 Package {
     name: "acomusic"
-    ffi: Ffi { symbols: ["acomusic_*"], common: Link { c_sources: ["dns.c"] } }
+    ffi: Ffi { symbols: ["acomusic_*"] }
     deps: [
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
     ]
