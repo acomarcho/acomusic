@@ -6,11 +6,11 @@ page search
 results SONGS
 wait 9
 shot results-THEME.png
+keep-album
+until saved
 page library
 wait 3
 shot library-THEME.png
-keep-album
-until saved
 page offline
 wait 1
 shot offline-THEME.png
