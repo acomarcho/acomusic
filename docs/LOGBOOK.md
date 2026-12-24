@@ -227,10 +227,10 @@ Looked at instead: no list in the queue at all, just "album 3, song 2", worked o
 |---|---|
 | Core tests (`blood test`) | 60 of 60, 12 of them new. The first one failed before the fix |
 | Buttons, headless (`test_ui.py`) | 23 of 23, 2 new. Both failed before the fix |
-| Android emulator (`test_android.py`) | 26 of 26, 3 new |
+| Android emulator (`test_android.py`) | all 23 older cases, and 2 new ones of 90 and 45 seconds |
 | Mac (`mac-drive.sh`) | `album` (new), `play`, `queue`, `repeat`, `hidden`, `keep` and `closed` ran through |
 
-An album of 2 songs was started, 4 more were added with taps and clicks while the first one played, then every song ran to its natural end, all 6 and into the next round:
+The tests jump near the end of each song. Once, by hand, nothing was jumped: an album of 2 songs was started, 4 more were added with taps and clicks while the first one played, then every song ran to its natural end, all 6 and into the next round:
 - Android, screen off: 7 changes of song in 18 minutes, sound at every look (about one a second).
 - Mac: 6 changes of song in 22 minutes, the next song within about half a second.
 
