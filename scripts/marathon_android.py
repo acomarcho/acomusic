@@ -6,8 +6,13 @@
 It watches Android's own media session (what the lock screen shows) and its audio mixer twice a second or
 so. For `saved` the songs are kept offline first, then the emulator loses its network. Writes one line per
 song and goes on, so it can be stopped at any time. Needs a build made with ACOMUSIC_OPEN=1.
+
+On a busy computer the looks come late, so the exact times are taken from Android's log afterwards:
+
+  adb logcat -d | grep onSessionPlaybackStateChanged > FILE      now and then during the run
+  scripts/marathon_android.py judge FILE "MM-DD HH:MM" part parts     from when it began
 """
-import base64, json, sys, time
+import base64, datetime, json, re, sys, time
 import test_android as t
 
 SONGS = json.load(open(f"{t.ROOT}/app/fixtures/marathon.json"))
@@ -63,7 +68,35 @@ def watch(songs):
     print(f"{good} of {len(songs)} played whole", flush=True)
 
 
+def judge(file, since, songs):
+    """A song is whole when it ran for its length before the next one began, with no wait or pause."""
+    form = r"^(\d\d-\d\d [\d:.]+).*state=(\w+).*position=(\d+).*speed=([\d.]+)"
+    seen = [m.groups() for m in map(lambda l: re.search(form, l), sorted(set(open(file)))) if m and m[1] >= since]
+    seen = [(datetime.datetime.strptime("2000-" + t, "%Y-%m-%d %H:%M:%S.%f"), state, int(at), float(speed)) for t, state, at, speed in seen]
+    # A song's news comes in a burst: loading, then running from 0.
+    bursts = []
+    for now in seen:
+        if bursts and now[2] == 0 and (now[0] - bursts[-1][-1][0]).total_seconds() < 4: bursts[-1].append(now)
+        elif now[2] == 0 and now[1] == "PLAYING": bursts.append([now])
+        else: bursts[-1].append(now)
+    good = 0
+    for song, burst, after in zip(songs, bursts, bursts[1:] + [None]):
+        began = next(n[0] for n in burst if n[3] == 1)
+        ended = after[0][0] if after else burst[-1][0] if burst[-1][1] == "PAUSED" else None
+        if not ended: print(f"playing {song['title'][:40]}"); break
+        ran = (ended - began).total_seconds()
+        # YouTube rounds lengths up, by up to a second.
+        breaks = sum(n[2] > 0 for n in burst[:-1])
+        ok = song["secs"] - 1.5 < ran < song["secs"] + 1.5 and not breaks
+        good += ok
+        print(f"{'ok ' if ok else 'BAD'} {song['id']} loaded in {(began - burst[0][0]).total_seconds():.1f} s, ran {ran:7.1f} s, listed {song['secs']:4}, breaks {breaks}  {song['title'][:40]}")
+    print(f"{good} of {len(songs)} played whole")
+
+
 if __name__ == "__main__":
+    if sys.argv[1] == "judge":
+        judge(sys.argv[2], sys.argv[3], split(SONGS, int(sys.argv[5]))[int(sys.argv[4]) - 1])
+        sys.exit()
     kind = sys.argv[1]
     part, parts = (int(x) for x in sys.argv[2:4]) if len(sys.argv) > 3 else (1, 1)
     songs = split(SONGS, parts)[part - 1]
