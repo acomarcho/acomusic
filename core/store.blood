@@ -10,6 +10,23 @@ pub struct State {
     pub next_id: u64 = 1
     /// Songs to have offline, newest last. Whether one is there yet shows in its file.
     pub kept: Vec<Song> = []
+    /// What was searched for, newest first.
+    pub searches: Vec<str> = []
+}
+
+const SEARCHES_MAX: u64 = 6
+
+/// Moves a search to the top, however it was capitalised before.
+pub fn State.searched(mut s: State, move query: str) {
+    s.forget_search(query)
+    let all: Vec<str> = [move query]
+    for old in s.searches { if all.len() < SEARCHES_MAX { all.push(old.clone()) } }
+    s.searches = move all
+}
+
+pub fn State.forget_search(mut s: State, query: str) {
+    let gone = std.text.lower(query)
+    s.searches.retain { x => std.text.lower(x) != gone }
 }
 
 @derive(Eq, Show)

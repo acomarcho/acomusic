@@ -14,7 +14,7 @@ mod player;
 #[cfg(any(target_os = "macos", test))]
 mod playlist;
 mod saver;
-#[cfg(feature = "dev")]
+#[cfg(any(feature = "dev", feature = "drive"))]
 mod scenes;
 #[cfg(feature = "drive")]
 mod shot;
@@ -262,10 +262,19 @@ impl App {
             let found = core::search(&query);
             handle.update_if(move |s, _| {
                 if s.search_id != id { return false }
+                if found.as_ref().is_ok_and(|x| !x.songs.is_empty()) { s.change(Change::Searched(query)) }
                 s.results = found.map_or_else(|t| Load::Failed(t.why), Load::Ready);
                 true
             });
         });
+    }
+
+    /// Back to how the page opens. An answer still on its way is dropped.
+    pub fn clear_search(&mut self) {
+        self.search_id += 1;
+        self.query = TextEdit::new("");
+        self.results = Load::Idle;
+        self.more = Load::Idle;
     }
 
     /// The results are in view up to row `end`. Asks for more a little before the reader runs out.

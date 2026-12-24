@@ -1,6 +1,7 @@
 //! Named screens for headless screenshots: `acomusic --snap out.png --scene results`.
 //! The songs are a saved YouTube Music reply, so pictures don't depend on (or bother) its search.
-//! Everything else goes through the same core calls as the app. Left out of shipped builds.
+//! Everything else goes through the same core calls as the app. The Mac's test builds can show them too,
+//! see `scene` in drive.rs. Left out of shipped builds.
 
 use crate::{App, Load, Page, Sheet, Side, core::{self, Change, Found, Song, Source}};
 
@@ -12,6 +13,7 @@ fn songs() -> Vec<Song> {
 /// What a test run gets instead of YouTube: `1.json` in the folder `ACOMUSIC_SEARCHES` for the first
 /// search or page, `2.json` for the second. A reply says how long to wait for it in `wait_ms`. What was
 /// asked is written next to it as `1.asked`.
+#[cfg(feature = "dev")]
 pub fn saved_reply(req: &rune_json::Value) -> Option<String> {
     static ASKED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1);
     let dir = std::env::var("ACOMUSIC_SEARCHES").ok()?;
@@ -65,8 +67,23 @@ fn now(s: &mut App) {
     s.open = true;
 }
 
+/// One song from the search page, so it is alone in the queue.
+fn one_song(s: &mut App) {
+    s.change(Change::Play { songs: vec![songs()[0].clone()], at: 0 });
+    s.open = true;
+}
+
+fn lyrics(s: &mut App, found: Load<core::Lyrics>) {
+    one_song(s);
+    s.side = Side::Lyrics;
+    s.lyrics = found;
+}
+
+const DOWN: &str = "can't reach YouTube";
+
 pub const ALL: &[(&str, fn(&mut App))] = &[
     ("empty", |_| {}),
+    ("recent", |s| for query in ["florin", "samurai champloo", "nujabes feather"] { s.change(Change::Searched(query.into())) }),
     ("busy", |s| s.results = Load::Busy),
     ("results", results),
     ("playing", playing),
@@ -119,4 +136,41 @@ pub const ALL: &[(&str, fn(&mut App))] = &[
         playing(s);
         s.sheet = Sheet::AddTo(songs()[4].clone());
     }),
+    // What someone sees before there is anything to show, and when nothing comes back.
+    ("first-library", |s| s.go(Page::Library)),
+    ("first-album", |s| {
+        s.change(Change::CreateAlbum("New album".into()));
+        if let Some(id) = s.library.albums.first().map(|a| a.id) { s.go(Page::Album(id)) }
+    }),
+    ("first-offline", |s| s.go(Page::Offline)),
+    ("first-history", |s| s.go(Page::History)),
+    ("first-add", |s| {
+        s.results = Load::Ready(Found { songs: songs(), next: None });
+        s.sheet = Sheet::AddTo(songs()[4].clone());
+    }),
+    ("search-none", |s| {
+        s.query = rune::TextEdit::new("qwxzk");
+        s.results = Load::Ready(Found::default());
+    }),
+    ("search-failed", |s| {
+        s.query = rune::TextEdit::new("nujabes");
+        s.results = Load::Failed(DOWN.into());
+    }),
+    ("history-none", |s| {
+        playing(s);
+        s.history_query = rune::TextEdit::new("qwxzk");
+        s.go(Page::History);
+    }),
+    ("album-untitled", |s| {
+        playing(s);
+        if let Some(id) = s.library.albums.first().map(|a| a.id) { s.go(Page::Album(id)) }
+        s.album_title = rune::TextEdit::new("");
+    }),
+    ("queue-one", |s| {
+        one_song(s);
+        s.side = Side::Queue;
+    }),
+    ("lyrics-busy", |s| lyrics(s, Load::Busy)),
+    ("lyrics-none", |s| lyrics(s, Load::Ready(core::Lyrics::default()))),
+    ("lyrics-failed", |s| lyrics(s, Load::Failed(DOWN.into()))),
 ];

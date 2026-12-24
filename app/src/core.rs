@@ -48,6 +48,8 @@ pub struct Library {
     pub at: Option<usize>,
     pub repeat: Repeat,
     pub albums: Vec<Album>,
+    /// What was searched for, newest first.
+    pub searches: Vec<String>,
 }
 
 #[derive(Clone, Default)]
@@ -208,6 +210,9 @@ pub enum Change {
     LetGo(Vec<String>),
     /// Adds the albums of an exported file.
     Import(String),
+    /// This search found something. Or it should no longer be offered.
+    Searched(String),
+    ForgetSearch(String),
 }
 
 impl Change {
@@ -236,6 +241,8 @@ impl Change {
             Change::DeleteAlbum(id) => json!({ "op": "delete_album", "id": *id }),
             Change::AddSong(id, song) => json!({ "op": "add_song", "album": *id, "song": song.json() }),
             Change::RemoveSong(id, song) => json!({ "op": "remove_song", "album": *id, "song": song.as_str() }),
+            Change::Searched(query) => json!({ "op": "searched", "query": query.as_str() }),
+            Change::ForgetSearch(query) => json!({ "op": "forget_search", "query": query.as_str() }),
             Change::Keep(songs) => json!({ "op": "keep", "songs": all(songs) }),
             Change::LetGo(ids) => {
                 let ids = Value::Array(ids.iter().map(|id| Value::from(id.as_str())).collect());
@@ -267,6 +274,7 @@ pub fn apply(change: &Change) -> Result<(Library, bool), Trouble> {
                 title: text(a, "title"),
                 songs: list(a.get("songs")?, Song::read),
             })),
+            searches: list(state.get("searches")?, |q| Some(q.as_str()?.to_owned())),
         };
         Some((library, start))
     })

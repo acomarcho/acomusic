@@ -27,9 +27,10 @@ def row(at, title):
 class Run:
     def __init__(self, folder, words):
         self.words = words
-        load = lambda name: json.load(open(f"{folder}/dev.acomusic.app/{name}"))
-        self.lib = load("library.json")
-        self.plays = load("history.json") if os.path.exists(f"{folder}/dev.acomusic.app/history.json") else []
+        # Neither file is there before the first change.
+        load = lambda name, empty: json.load(open(f"{folder}/dev.acomusic.app/{name}")) if os.path.exists(f"{folder}/dev.acomusic.app/{name}") else empty
+        self.lib = load("library.json", {"queue": {"songs": [], "at": None}, "albums": [], "searches": []})
+        self.plays = load("history.json", [])
         self.queue = [s["title"] for s in self.lib["queue"]["songs"]]
         self.at = self.lib["queue"]["at"]
         self.albums = {a["title"]: [s["title"] for s in a["songs"]] for a in self.lib["albums"]}
@@ -307,15 +308,47 @@ def a_new_search_never_mixes_with_a_late_page():
     assert r.count == len(MORE[1]), r.count
     assert list(r.rows)[0] == f"0-{MORE[1][0]['id']}", "starts at the top"
 
-def clearing_the_field_keeps_one_list():
+def clearing_the_field_starts_over():
     pages = [found(SONGS, "2"), found(MORE[0], None, 2000)]
     r = run("results", *SEARCH, ("scroll", 3000), "search-clear", ("wait", 2.5), searches=pages)
-    assert "nujabes feather" not in r.words and len(r.asked) == 2
-    assert r.count == 20 + len(MORE[0]), r.count
+    assert len(r.asked) == 2 and r.count == 0, "the late page went nowhere"
+    assert "recent-0" in r.words and "search-clear" not in r.words
+
+def recent_searches():
+    r = run("recent", "recent-1", ("wait", 1), searches=[found(SONGS)])
+    assert r.asked[0]["query"] == "samurai champloo" and r.count == 20, r.asked
+    assert r.lib["searches"] == ["samurai champloo", "nujabes feather", "florin"], r.lib["searches"]
+    for answer in found([]), DOWN:
+        r = run("empty", "search", ("type", "qwxzk"), ("key", "Enter"), ("wait", 1), searches=[answer])
+        assert len(r.asked) == 1 and r.lib["searches"] == [], "only searches that found something"
+    r = run("recent", ("double-tap", "forget-0"))
+    assert r.lib["searches"] == ["samurai champloo", "florin"] and not r.asked, r.lib["searches"]
+
+def every_blank_page_says_what_to_do():
+    says = {"empty": "Find a song", "search-none": "No songs found", "search-failed": "Can't reach YouTube", "first-library": "No albums yet",
+            "first-album": "No songs yet", "first-offline": "Nothing offline", "first-history": "Nothing played yet", "history-none": "No matches",
+            "queue-one": "Press + on any song", "lyrics-none": "No lyrics for this song", "lyrics-failed": "Can't reach YouTube"}
+    for scene, words in says.items():
+        for size in "1080x760", "360x560":
+            assert words in run(scene, size=size).words, (scene, size)
+
+def blank_pages_lead_on():
+    assert "New album" in run("first-library", "album-new").albums
+    assert "Import albums" in run("first-library").words
+    for scene in "first-album", "first-offline", "first-history":
+        assert '"search"' in run(scene, "find-songs").words, scene
+    r = run("search-failed", "retry", ("wait", 1), searches=[found(SONGS)])
+    assert r.asked[0]["query"] == "nujabes" and r.count == 20, r.asked
+
+def every_icon_button_has_a_tooltip():
+    for scene in "recent", "results", "library", "export", "album", "offline", "history", "now", "queue":
+        icons = [e for e in json.loads(run(scene).words)["elements"] if e.get("role") == "button" and e["rect"][2:] == [44, 44]]
+        assert len(icons) > 3 and all(e.get("help") for e in icons), (scene, [e["path"] for e in icons if not e.get("help")])
 
 
 CASES = [scrolling_loads_more_before_the_end, rows_keep_their_place_when_more_arrive, the_list_ends, a_failed_page_waits_for_a_tap,
-         nothing_new_can_be_asked_again, a_new_search_never_mixes_with_a_late_page, clearing_the_field_keeps_one_list,
+         nothing_new_can_be_asked_again, a_new_search_never_mixes_with_a_late_page, clearing_the_field_starts_over, recent_searches,
+         every_blank_page_says_what_to_do, blank_pages_lead_on, every_icon_button_has_a_tooltip,
          play_from_search, play_an_album_and_skip, next_stops_at_the_end, repeat_goes_round, add_to_an_album_and_take_out,
          songs_added_while_an_album_plays_join_it, songs_taken_out_while_an_album_plays_leave_it,
          add_to_the_queue, take_out_of_the_queue, make_name_and_delete_an_album, a_double_tap_removes_no_more_than_one_thing, find_in_history, typing_never_reaches_the_player, keep_songs_offline, the_offline_page,

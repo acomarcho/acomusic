@@ -158,6 +158,13 @@ fn act(s: &mut App, tx: &mut Tx, app: &AppHandle<App>, window: Option<u32>, cmd:
             };
             s.go(page);
         }
+        // One of scenes.rs, on top of what is saved by now.
+        "scene" => {
+            s.go(Page::Search);
+            s.clear_search();
+            (s.open, s.side, s.sheet) = (false, Side::Cover, crate::Sheet::None);
+            crate::scenes::ALL.iter().find(|(name, _)| *name == rest).expect("a scene").1(s);
+        }
         "results" => {
             s.query = rune::TextEdit::new("nujabes feather");
             let songs = core::read_songs(&std::fs::read_to_string(rest).expect("read songs"));

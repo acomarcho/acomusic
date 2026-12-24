@@ -52,6 +52,17 @@ test "taking a song out keeps the current one playing" {
     assert q.at == .Some(1) && q.songs.len() == 2
 }
 
+test "recent searches come back newest first, once each" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
+        std.sys.Fs.make_dir_all("d")?
+        for q in ["nujabes", "florin", "Nujabes", "a", "b", "c", "d"] { let _ = call("d", "{\"op\":\"searched\",\"query\":\"$q\"}") }
+        assert load_state("d")?.searches == ["d", "c", "b", "a", "Nujabes", "florin"]
+        let _ = call("d", r#"{"op":"searched","query":"e"}"#)
+        let _ = call("d", r#"{"op":"forget_search","query":"c"}"#)
+        assert load_state("d")?.searches == ["e", "d", "b", "a", "Nujabes"]
+    }
+}
+
 test "the queue always points at a real song" (seed: u64) {
     let t = std.tape.fresh(seed)
     let q = queue(1 + t.pick(4), 0, .Off)
