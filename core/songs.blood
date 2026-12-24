@@ -1,0 +1,245 @@
+/// Song files, for playing and for keeping offline.
+///
+/// A song grows in `ID.part`, one piece per call, and is renamed to `ID.m4a` once it is whole. The
+/// player reads the file while it grows. Stopping means not calling again, and calling again picks up
+/// where the file ends, also after the app was killed. `ID.link` holds the audio link in between.
+///
+/// Files of kept songs stay until they are let go. The rest are only a cache, so hearing a song again
+/// costs nothing, and [[tidy]] removes the oldest.
+namespace acomusic
+
+/// The first piece is small so sound starts soon. After that a piece is as long as what is there
+/// already, up to 1 MB, so it always has as long to arrive as the music before it lasts.
+const PIECE_MIN: u64 = 262_144
+const PIECE_MAX: u64 = 1_048_576
+/// About 80 songs.
+const CACHE_MAX: u64 = 268_435_456
+
+/// `file` holds the first `have` of `bytes` bytes.
+@derive(std.Json, Eq, Show)
+pub struct Piece { pub file: str, pub have: u64, pub bytes: u64 }
+
+@derive(Eq, Show)
+pub enum SongError {
+    /// The disk is full or can't be written.
+    Disk { full: bool }
+    YouTube { why: acomusic.yt.Error }
+    /// Not something YouTube calls a video id, so it can't name a file either.
+    BadId
+}
+
+fn song_file(dir: str, id: str, ending: str) -> str { std.path.join(dir, "songs/$id.$ending") }
+
+fn is_id(id: str) -> bool {
+    if id.len() != 11 { return false }
+    for c in std.bytes.of_str(id) {
+        let ok = c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_'
+        if !ok { return false }
+    }
+    true
+}
+
+/// Adds the next piece of a song to its file. Does nothing when the song is whole.
+pub fn fetch(dir: str, id: str) -> Piece needs { std.sys.Fs, http.Client } fails { SongError } {
+    if !is_id(id) { fail .BadId }
+    if whole(dir, id) is .Some(done) { return done }
+    try { grow(dir, id)? } catch {
+        SongError.Disk { full } if full => {
+            // Songs that are only here to save a download make way.
+            if make_room(dir, id) == 0 { fail .Disk { full } }
+            grow(dir, id)?
+        }
+        _ => ?
+    }
+}
+
+fn whole(dir: str, id: str) -> Option<Piece> needs { std.sys.Fs } {
+    let file = song_file(dir, id, "m4a")
+    let bytes = (std.sys.Fs.stat(file) ?? return .None).len
+    .Some(Piece { file, have: bytes, bytes })
+}
+
+fn grow(dir: str, id: str) -> Piece needs { std.sys.Fs, http.Client } fails { SongError } {
+    let file = song_file(dir, id, "part")
+    try {
+        std.sys.Fs.make_dir_all(std.path.join(dir, "songs"))?
+        let part = std.sys.Fs.open(file, .ReadWriteCreate)?
+        defer std.sys.Fs.close_quiet(move part)
+        // The player and the downloader may want the same song at once. They take turns.
+        std.sys.Fs.lock(part, .Exclusive)?
+        let have = std.sys.Fs.size(part)?
+        if whole(dir, id) is .Some(done) {
+            // The other one finished it while this one waited, and opening made an empty file.
+            if have == 0 { std.sys.Fs.remove(file)? }
+            return done
+        }
+        let link = saved_link(dir, id) ?? new_link(dir, id)?
+        if have < link.bytes {
+            let got = try piece(link, have)
+            if link_died(got) {
+                // Links die after six hours or on another network. A new one goes on where this one stopped.
+                let old = move link
+                link = new_link(dir, id)?
+                if link.bytes != old.bytes || link.version != old.version {
+                    std.sys.Fs.truncate(part, 0)?
+                    have = 0
+                }
+                got = try piece(link, have)
+            }
+            let bytes = match move got { .Ok(b) => b, .Err(why) => fail .YouTube { why } }
+            if have == 0 { trust_the_fragments(mut bytes) }
+            have += std.sys.Fs.write_at(part, have, bytes)?
+        }
+        if have < link.bytes { return Piece { file, have, bytes: link.bytes } }
+        std.sys.Fs.sync(part, .Ordered)?
+        std.sys.Fs.rename(file, song_file(dir, id, "m4a"))?
+        std.sys.Fs.remove(song_file(dir, id, "link")) ?? ()
+        whole(dir, id) ?? fail .Disk { full: false }
+    } catch {
+        std.sys.IoError { kind, .. } => fail .Disk { full: kind == .Other { code: 28 } }
+        _ => ?
+    }
+}
+
+fn link_died(got: Result<Vec<u8>, acomusic.yt.Error>) -> bool {
+    match got {
+        .Err(.Network { why }) => why.starts_with("status 4")
+        _ => false
+    }
+}
+
+fn saved_link(dir: str, id: str) -> Option<acomusic.yt.Stream> needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(song_file(dir, id, "link")) ?? return .None
+    .Some(std.json.decode<acomusic.yt.Stream>(text) ?? return .None)
+}
+
+/// Only some visitor ids give links that play to the end, so a good one is kept for next time.
+fn new_link(dir: str, id: str) -> acomusic.yt.Stream needs { std.sys.Fs, http.Client } fails { SongError, std.sys.IoError } {
+    let path = std.path.join(dir, "visitor")
+    let known = std.sys.Fs.read_text(path) ?? ""
+    let visitor = known.clone()
+    let link = match move (try acomusic.yt.stream(id, mut visitor)) { .Ok(l) => l, .Err(why) => fail .YouTube { why } }
+    if visitor != known { std.sys.write_text(path, visitor) ?? () }
+    std.sys.write_text(song_file(dir, id, "link"), std.json.encode(link))?
+    link
+}
+
+fn piece(link: acomusic.yt.Stream, from: u64) -> Vec<u8> needs { http.Client } fails { acomusic.yt.Error } {
+    let size = std.num.clamp(from, PIECE_MIN, PIECE_MAX)
+    acomusic.yt.part(link, from, std.num.min(from + size, link.bytes))?
+}
+
+/// YouTube's files give their length up front and again piece by piece. Apple's player adds the two
+/// up and plays silence for the second half, so the lengths up front become 0.
+fn trust_the_fragments(mut file: Vec<u8>) {
+    let end = file.len()
+    clear_lengths(mut file, 0, end)
+}
+
+fn clear_lengths(mut file: Vec<u8>, from: u64, to: u64) {
+    let at = from
+    while at + 8 <= to {
+        let size = number_at(file, at)
+        let name = std.text.from_utf8_slice(file.view_of()[at + 4..at + 8]) ?? ""
+        // Files that aren't cut into fragments have no other length.
+        if size < 8 || at + size > to || name == "sidx" { return }
+        // Where the length sits in each kind of box, in its short form.
+        let length: u64 = match name { "mvhd" | "mdhd" => 24, "tkhd" => 28, _ => 0 }
+        if length > 0 && size >= length + 4 && file[at + 8] == 0 {
+            for i in 0..4 { file[at + length + i] = 0 }
+        }
+        if name == "moov" || name == "trak" || name == "mdia" { clear_lengths(mut file, at + 8, at + size) }
+        at += size
+    }
+}
+
+fn number_at(b: Vec<u8>, at: u64) -> u64 {
+    let n: u64 = 0
+    for i in 0..4 { n = n * 256 + b[at + i].to_u64() }
+    n
+}
+
+/// Removes the oldest song files nobody asked to keep until the rest fits in `room` bytes. Returns the
+/// bytes freed. `busy` is a song in use.
+fn tidy(dir: str, busy: str, room: u64) -> u64 needs { std.sys.Fs } {
+    // Without knowing what is kept, nothing is safe to remove.
+    let state = load_state(dir) ?? return 0
+    let now = match state.queue.current() { .Some(s) => s.id, .None => "" }
+    let old: Vec<(i64, u64, str)> = []
+    let total: u64 = 0
+    let folder = std.path.join(dir, "songs")
+    for f in std.sys.Fs.list(folder) ?? [] {
+        let id = f.name.split(".")[0].clone()
+        if id == busy || id == now || state.kept.any({ s => s.id == id }) { continue }
+        let path = std.path.join(folder, f.name)
+        let info = std.sys.Fs.stat(path) ?? continue
+        total += info.len
+        old.push((info.modified.ns, info.len, path))
+    }
+    old.sort_by_key { f => f.0 }
+    let freed: u64 = 0
+    for f in old {
+        if total - freed <= room { break }
+        std.sys.Fs.remove(f.2) ?? continue
+        freed += f.1
+    }
+    freed
+}
+
+fn make_room(dir: str, busy: str) -> u64 needs { std.sys.Fs } { tidy(dir, busy, 0) }
+
+/// The next step for the songs to keep: a piece of the first one that isn't whole, leaving out those
+/// in `skip`. `.None` when there is nothing left to do.
+pub fn save_next(dir: str, skip: Vec<str>) -> Option<(str, Piece)> needs { std.sys.Fs, http.Client } fails { SongError } {
+    let state = load_state(dir) ?? fail .Disk { full: false }
+    for song in state.kept {
+        let words = song_file(dir, song.id, "lyrics")
+        let there = whole(dir, song.id)
+        if skip.contains(song.id) || there.is_some() && exists(words) { continue }
+        let got = there ?? fetch(dir, song.id)?
+        if got.have == got.bytes { save_extras(dir, song) }
+        return .Some((song.id.clone(), got))
+    }
+    .None
+}
+
+/// A cover or lyrics that don't come never hold up the music. The empty file says it was tried.
+fn save_extras(dir: str, song: Song) needs { std.sys.Fs, http.Client } {
+    if (try acomusic.yt.send(http.ClientRequest.get(song.art), "")).ok() is .Some(r) && r.is_ok() {
+        std.sys.Fs.write(song_file(dir, song.id, "jpg"), r.body) ?? ()
+    }
+    let found = (try acomusic.yt.lyrics(song)).ok()
+    std.sys.write_text(song_file(dir, song.id, "lyrics"), match found { .Some(l) => std.json.encode(l), .None => "" }) ?? ()
+}
+
+/// Saved lyrics if there are any, or the ones online. Those of a kept song are saved on the way.
+pub fn lyrics(dir: str, song: Song) -> acomusic.yt.Lyrics needs { std.sys.Fs, http.Client } fails { acomusic.yt.Error } {
+    let path = song_file(dir, song.id, "lyrics")
+    if (try std.json.decode<acomusic.yt.Lyrics>(std.sys.Fs.read_text(path) ?? "")).ok() is .Some(l) && !l.lines.is_empty() { return l }
+    let found = acomusic.yt.lyrics(song)?
+    if exists(path) { std.sys.write_text(path, std.json.encode(found)) ?? () }
+    found
+}
+
+/// Deletes the files of a song that is no longer kept. One in use stays as a cached song.
+fn drop_files(dir: str, id: str) needs { std.sys.Fs } {
+    if !is_id(id) { return }
+    try {
+        if exists(song_file(dir, id, "part")) {
+            let part = std.sys.Fs.open(song_file(dir, id, "part"), .ReadWrite)?
+            defer std.sys.Fs.close_quiet(move part)
+            std.sys.Fs.lock(part, .ExclusiveNonBlocking)?
+        }
+        for ending in ["part", "link", "m4a", "jpg", "lyrics"] { std.sys.Fs.remove(song_file(dir, id, ending)) ?? () }
+    } catch { std.sys.IoError { .. } => () }
+}
+
+fn exists(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }
+
+/// Which of the songs to keep are whole.
+fn saved(dir: str, kept: Vec<Song>) -> Vec<str> needs { std.sys.Fs } {
+    if kept.is_empty() { return [] }
+    let files: Set<str> = Set.new()
+    for f in std.sys.Fs.list(std.path.join(dir, "songs")) ?? [] { files.insert(f.name.clone()) }
+    [s.id.clone() for s in kept if files.contains("${s.id}.m4a")]
+}
