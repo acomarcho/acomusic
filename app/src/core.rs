@@ -183,6 +183,8 @@ pub fn read_songs(json: &str) -> Vec<Song> {
 pub enum Change {
     Load,
     Play { songs: Vec<Song>, at: usize },
+    /// An album, from this song on. The queue then follows the album.
+    PlayAlbum(u64, usize),
     Next,
     Prev { position_ms: u64 },
     Ended,
@@ -206,6 +208,7 @@ impl Change {
         match self {
             Change::Load => json!({ "op": "load" }),
             Change::Play { songs, at } => json!({ "op": "play", "songs": all(songs), "at": *at as u64 }),
+            Change::PlayAlbum(id, at) => json!({ "op": "play_album", "album": *id, "at": *at as u64 }),
             Change::Next => json!({ "op": "next" }),
             Change::Prev { position_ms } => json!({ "op": "prev", "position_ms": *position_ms }),
             Change::Ended => json!({ "op": "ended" }),

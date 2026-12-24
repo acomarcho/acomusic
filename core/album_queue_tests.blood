@@ -1,0 +1,198 @@
+/// Changing an album while it plays, through the calls the app makes.
+namespace acomusic
+
+fn one(id: str) -> str { "{\"id\":\"$id\",\"title\":\"Title $id\"}" }
+
+fn add_to(album: u64, id: str) -> str needs { std.sys.Fs, std.sys.Clock, http.Client } {
+    call("d", "{\"op\":\"add_song\",\"album\":$album,\"song\":${one(id)}}")
+}
+
+fn take_from(album: u64, id: str) -> str needs { std.sys.Fs, std.sys.Clock, http.Client } {
+    call("d", "{\"op\":\"remove_song\",\"album\":$album,\"song\":\"$id\"}")
+}
+
+fn op(name: str) -> str needs { std.sys.Fs, std.sys.Clock, http.Client } { call("d", "{\"op\":\"$name\"}") }
+
+fn repeat(mode: str) needs { std.sys.Fs, std.sys.Clock, http.Client } { let _ = call("d", "{\"op\":\"set_repeat\",\"mode\":\"$mode\"}") }
+
+/// Album 1 with these songs plays from `at`. Album 2 has "x" and "y".
+fn playing(ids: Vec<str>, at: u64) needs { std.sys.Fs, std.sys.Clock, http.Client } {
+    std.sys.Fs.make_dir_all("d") ?? ()
+    for title in ["Rain", "Other"] { let _ = call("d", "{\"op\":\"create_album\",\"title\":\"$title\"}") }
+    for id in ids { let _ = add_to(1, id) }
+    for id in ["x", "y"] { let _ = add_to(2, id) }
+    let _ = call("d", "{\"op\":\"play_album\",\"album\":1,\"at\":$at}")
+}
+
+/// The queue in one line, with the current song in brackets.
+fn queue_now() -> str needs { std.sys.Fs } {
+    let q = (load_state("d") ?? return "no library").queue
+    let ids = [if q.at == .Some(i) { "[${q.songs[i].id}]" } else { q.songs[i].id.clone() } for i in 0..q.songs.len()]
+    std.text.join(ids, " ")
+}
+
+/// The songs heard from now on, up to `most`, each running to its end.
+fn heard(most: u64) -> str needs { std.sys.Fs, std.sys.Clock, http.Client } {
+    let ids: Vec<str> = []
+    for _ in 0..most {
+        if (load_state("d") ?? break).queue.current() is .Some(now) { ids.push(now.id) }
+        if !op("ended").contains("\"start\":true") { break }
+    }
+    std.text.join(ids, " ")
+}
+
+test "songs added to the album that plays join the rotation" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
+        playing(["a", "b"], 0)
+        repeat("all")
+        // The current song never starts over.
+        for id in ["c", "d", "e", "f"] { assert add_to(1, id).contains("\"start\":false") }
+        assert heard(13) == "a b c d e f a b c d e f a"
+    }
+}
+
+test "without repeat they play after the old ones, also when added during the last" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
+        playing(["a", "b"], 1)
+        for id in ["c", "d"] { let _ = add_to(1, id) }
+        assert heard(9) == "b c d"
+        // The music has stopped. A song that comes now waits for someone to press play or next.
+        assert add_to(1, "e").contains("\"start\":false") && queue_now() == "a b c [d] e"
+        assert op("next").contains("\"start\":true") && queue_now() == "a b c d [e]"
+    }
+}
+
+test "a song taken out before or after the current one is not heard again" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
+        playing(["a", "b", "c", "d"], 1)
+        repeat("all")
+        assert take_from(1, "a").contains("\"start\":false") && take_from(1, "c").contains("\"start\":false")
+        assert queue_now() == "[b] d" && heard(5) == "b d b d b"
+    }
+}
+
+test "the current song plays on when it is taken out, and goes when the music moves on" {
+    for go in ["ended", "next", "prev\",\"position_ms\":\"0", "jump"] {
+        provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
+            playing(["a", "b", "c"], 1)
+            repeat("all")
+            assert take_from(1, "b").contains("\"start\":false") && queue_now() == "a [b] c"
+            let body = match go {
+                "jump" => r#"{"op":"jump","at":2}"#
+                "ended" | "next" => "{\"op\":\"$go\"}"
+                _ => r#"{"op":"prev","position_ms":0}"#
+            }
+            assert call("d", body).contains("\"start\":true")
+            assert queue_now() == (if go.starts_with("prev") { "[a] c" } else { "a [c]" })
+            assert !heard(6).contains("b")
+        }
+    }
+}
+
+test "a song taken out by mistake and put back stays" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
+        playing(["a", "b"], 0)
+        repeat("all")
+        let _ = take_from(1, "a")
+        let _ = add_to(1, "a")
+        assert heard(4) == "a b a b"
+    }
+}
+
+test "after the last song is taken out the music stops at its end, and new songs still join" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
+        playing(["a"], 0)
+        repeat("all")
+        let _ = take_from(1, "a")
+        assert op("ended").contains("\"start\":false") && op("next").contains("\"start\":false")
+        // Previous starts it again, like any song.
+        assert op("prev") == r#"{"err":"bad request"}"# && call("d", r#"{"op":"prev","position_ms":9}"#).contains("\"start\":true")
+        let _ = add_to(1, "b")
+        assert heard(4) == "a b b b"
+    }
+}
+
+test "deleting the album is the same as taking every song out" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
+        playing(["a", "b", "c"], 1)
+        repeat("all")
+        let _ = call("d", "{\"op\":\"enqueue\",\"song\":${one("q")}}")
+        assert call("d", r#"{"op":"delete_album","id":1}"#).contains("\"start\":false")
+        // What someone queued by hand was never the album's.
+        assert queue_now() == "[b] q" && heard(3) == "b q q"
+    }
+}
+
+test "repeat one stays on its song, and next goes to a new one" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
+        playing(["a"], 0)
+        repeat("one")
+        let _ = add_to(1, "b")
+        assert heard(3) == "a a a"
+        // Also when it was taken out: it goes when someone moves on.
+        let _ = take_from(1, "a")
+        assert heard(3) == "a a a"
+        assert op("next").contains("\"start\":true") && queue_now() == "[b]"
+    }
+}
+
+test "a queue changed by hand keeps those changes" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
+        playing(["a", "b", "c"], 0)
+        let _ = call("d", r#"{"op":"dequeue","at":1}"#)
+        let _ = call("d", "{\"op\":\"enqueue\",\"song\":${one("q")}}")
+        let _ = add_to(1, "d")
+        assert queue_now() == "[a] c q d"
+        // It waits already, so it isn't heard twice.
+        let _ = add_to(1, "q")
+        assert queue_now() == "[a] c q d"
+    }
+}
+
+test "only the album that plays changes the queue" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
+        playing(["a", "x"], 0)
+        let _ = add_to(2, "z")
+        let _ = take_from(2, "x")
+        let _ = call("d", r#"{"op":"delete_album","id":2}"#)
+        assert queue_now() == "[a] x"
+        // A single song isn't an album, even when it is in one.
+        let _ = call("d", "{\"op\":\"play\",\"songs\":[${one("a")}],\"at\":0}")
+        let _ = add_to(1, "b")
+        assert queue_now() == "[a]"
+        let _ = take_from(1, "a")
+        repeat("all")
+        assert heard(3) == "a a a"
+    }
+}
+
+test "playing something else forgets a song that was leaving" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
+        playing(["a", "b"], 0)
+        let _ = take_from(1, "a")
+        let _ = call("d", r#"{"op":"play_album","album":2,"at":0}"#)
+        repeat("all")
+        assert heard(4) == "x y x y"
+        assert call("d", r#"{"op":"play_album","album":9,"at":0}"#) == r#"{"err":"not found"}"#
+        assert queue_now() == "[x] y"
+    }
+}
+
+/// `library.json` as version 0.2.0 wrote it, in the middle of an album.
+const OLD: str = r#"{"queue":{"songs":[{"id":"a","title":"Feather","artist":"Nujabes","album":"Modal Soul","secs":175,"art":""},{"id":"b","title":"Mystline","artist":"","album":"","secs":0,"art":""}],"at":1,"repeat":"all"},"albums":[{"id":3,"title":"Rain","songs":[{"id":"a","title":"Feather","artist":"Nujabes","album":"Modal Soul","secs":175,"art":""},{"id":"b","title":"Mystline","artist":"","album":"","secs":0,"art":""}]}],"next_id":4,"kept":[{"id":"b","title":"Mystline","artist":"","album":"","secs":0,"art":""}]}"#
+
+test "a library from before this still opens, with nothing lost" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
+        std.sys.Fs.make_dir_all("d")?
+        std.sys.write_text("d/library.json", OLD)?
+        assert op("load").contains("\"ok\"") && !std.sys.Fs.exists("d/library.json.damaged")?
+        let s = load_state("d")?
+        assert s.albums.len() == 1 && s.albums[0].songs.len() == 2 && s.next_id == 4
+        assert s.kept.len() == 1 && s.kept[0].id == "b"
+        assert queue_now() == "a [b]" && s.queue.repeat == .All
+        // It follows the album from the next time that is played.
+        let _ = call("d", r#"{"op":"play_album","album":3,"at":0}"#)
+        let _ = add_to(3, "c")
+        assert queue_now() == "[a] b c"
+    }
+}

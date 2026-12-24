@@ -186,7 +186,7 @@ fn song(s: &App, f: &Frame, list: List, i: usize, song: &Song) -> El {
             let song = song.clone();
             row.on_press(move |s: &mut App| s.change(Change::Play { songs: vec![song.clone()], at: 0 }))
         }
-        List::Album(id) => row.on_press(move |s: &mut App| play_album(s, id, i)),
+        List::Album(id) => row.on_press(move |s: &mut App| s.change(Change::PlayAlbum(id, i))),
         List::Offline => row.on_press(move |s: &mut App| s.change(Change::Play { songs: s.library.kept.clone(), at: i })),
         List::Queue => row.on_press(move |s: &mut App| s.change(Change::Jump(i))),
     }
@@ -209,13 +209,6 @@ fn keep_button(s: &App, f: &Frame, key: &str, songs: Vec<Song>) -> El {
     toggle(f.t, key, if on { "Remove from this device" } else { "Keep offline" }, &icons::DOWNLOAD, on)
         .opacity(if on && !there { 0.5 } else { 1.0 })
         .on_press(move |s: &mut App| s.keep(songs.clone()))
-}
-
-pub fn play_album(s: &mut App, id: u64, at: usize) {
-    if let Some(a) = s.library.albums.iter().find(|a| a.id == id) {
-        let songs = a.songs.clone();
-        s.change(Change::Play { songs, at });
-    }
 }
 
 fn add_button(f: &Frame, i: usize, song: &Song) -> El {
@@ -315,7 +308,7 @@ fn album(s: &App, f: &Frame, id: u64) -> El {
                 }
             }));
     if !a.songs.is_empty() {
-        head = head.child(keep_button(s, f, "keep-album", a.songs.clone())).child(primary(f.t, "play-album", "Play album", &icons::PLAY).on_press(move |s: &mut App| play_album(s, id, 0)));
+        head = head.child(keep_button(s, f, "keep-album", a.songs.clone())).child(primary(f.t, "play-album", "Play album", &icons::PLAY).on_press(move |s: &mut App| s.change(Change::PlayAlbum(id, 0))));
     }
     let body = if a.songs.is_empty() { empty(f.t, &icons::DISC) } else { songs(f, "album", List::Album(id), a.songs.len()) };
     page(f, Some(head), body)

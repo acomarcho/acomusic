@@ -48,10 +48,7 @@ fn results(s: &mut App) {
 
 fn playing(s: &mut App) {
     results(s);
-    if let Some(a) = s.library.albums.first() {
-        let songs = a.songs.clone();
-        s.change(Change::Play { songs, at: 0 });
-    }
+    if let Some(id) = s.library.albums.first().map(|a| a.id) { s.change(Change::PlayAlbum(id, 0)) }
 }
 
 /// The first album kept offline: two songs are there, the third is on its way.
