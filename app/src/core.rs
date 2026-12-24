@@ -179,15 +179,21 @@ pub fn read_songs(json: &str) -> Vec<Song> {
     rune_json::parse(json).map(|d| list(d.root(), Song::read)).unwrap_or_default()
 }
 
+/// A list the queue follows while it plays.
+#[derive(Clone, Copy)]
+pub enum Source { Album(u64), Offline }
+
 /// A change to the library or queue. The rules for each live in the Blood core.
 pub enum Change {
     Load,
     Play { songs: Vec<Song>, at: usize },
-    /// An album, from this song on. The queue then follows the album.
-    PlayAlbum(u64, usize),
+    /// An album or the Offline page, from this song on. The queue then follows that list.
+    PlayList(Source, usize),
     Next,
     Prev { position_ms: u64 },
     Ended,
+    /// The current song can't be fetched now.
+    Missing,
     Jump(usize),
     Enqueue(Song),
     Dequeue(usize),
@@ -208,10 +214,14 @@ impl Change {
         match self {
             Change::Load => json!({ "op": "load" }),
             Change::Play { songs, at } => json!({ "op": "play", "songs": all(songs), "at": *at as u64 }),
-            Change::PlayAlbum(id, at) => json!({ "op": "play_album", "album": *id, "at": *at as u64 }),
+            Change::PlayList(list, at) => {
+                let list = match list { Source::Album(id) => json!({ "kind": "album", "id": *id }), Source::Offline => json!({ "kind": "offline" }) };
+                json!({ "op": "play_list", "list": list, "at": *at as u64 })
+            }
             Change::Next => json!({ "op": "next" }),
             Change::Prev { position_ms } => json!({ "op": "prev", "position_ms": *position_ms }),
             Change::Ended => json!({ "op": "ended" }),
+            Change::Missing => json!({ "op": "missing" }),
             Change::Jump(at) => json!({ "op": "jump", "at": *at as u64 }),
             Change::Enqueue(song) => json!({ "op": "enqueue", "song": song.json() }),
             Change::Dequeue(at) => json!({ "op": "dequeue", "at": *at as u64 }),

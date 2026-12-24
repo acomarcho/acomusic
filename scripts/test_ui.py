@@ -170,6 +170,23 @@ def the_offline_page():
     r = run("offline", "row-2", size="390x844")
     assert r.at == 2, r.at
 
+def keep(row):
+    """Keeps this search result offline, or lets go of it."""
+    return ["nav-search", f"add-{row}", "pick-offline", ("key", "Escape")]
+
+def songs_kept_while_the_offline_page_plays_join_it():
+    for start, at in ("play-offline", 0), ("row-1", 1):
+        r = run("offline", start, "bar-repeat", *keep(4))
+        assert len(r.queue) == 6 and r.queue == [s["title"] for s in r.lib["kept"]] and r.at == at, (r.queue, r.at)
+    r = run("offline", "row-4", "bar-repeat", *keep(4), "bar-next", "bar-next")
+    assert r.at == 0, r.at
+
+def songs_let_go_while_the_offline_page_plays_leave_it():
+    r = run("offline", "play-offline", "remove-1", "remove-0")
+    assert len(r.queue) == 4 and r.at == 0 and r.queue[1:] == [s["title"] for s in r.lib["kept"]], r.queue
+    r = run("offline", "play-offline", "nav-library", "album-1", "keep-album")
+    assert len(r.queue) == 1 and r.lib["kept"] == [] and len(r.albums["Modal Soul"]) == 5, r.queue
+
 def phone_opens_and_closes_the_player():
     r = run("playing", "bar", size="390x844")
     assert "now-play" in r.words
@@ -247,7 +264,8 @@ CASES = [scrolling_loads_more_before_the_end, rows_keep_their_place_when_more_ar
          nothing_new_can_be_asked_again, a_new_search_never_mixes_with_a_late_page, clearing_the_field_keeps_one_list,
          play_from_search, play_an_album_and_skip, next_stops_at_the_end, repeat_goes_round, add_to_an_album_and_take_out,
          songs_added_while_an_album_plays_join_it, songs_taken_out_while_an_album_plays_leave_it,
-         add_to_the_queue, take_out_of_the_queue, make_name_and_delete_an_album, a_double_tap_removes_no_more_than_one_thing, find_in_history, typing_never_reaches_the_player, keep_songs_offline, the_offline_page, phone_opens_and_closes_the_player]
+         add_to_the_queue, take_out_of_the_queue, make_name_and_delete_an_album, a_double_tap_removes_no_more_than_one_thing, find_in_history, typing_never_reaches_the_player, keep_songs_offline, the_offline_page,
+         songs_kept_while_the_offline_page_plays_join_it, songs_let_go_while_the_offline_page_plays_leave_it, phone_opens_and_closes_the_player]
 
 def check(case):
     try:

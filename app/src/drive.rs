@@ -3,7 +3,7 @@
 //!
 //! `acomusic --drive SCRIPT --log FILE`, one command a line. See scripts/mac/*.txt.
 
-use crate::{App, Load, Page, Side, core::{self, Change, Repeat}};
+use crate::{App, Load, Page, Side, core::{self, Change, Repeat, Source}};
 use rune::{AppHandle, Tx};
 use std::{fs::File, io::Write, sync::{Arc, Mutex, atomic::{AtomicBool, Ordering::Relaxed}}, thread::sleep, time::{Duration, Instant}};
 
@@ -137,7 +137,7 @@ fn act(s: &mut App, tx: &mut Tx, app: &AppHandle<App>, window: Option<u32>, cmd:
     let n = || rest.parse::<usize>().expect("a number");
     match cmd {
         // The same calls the buttons make.
-        "album" => s.change(Change::PlayAlbum(s.library.albums[0].id, n())),
+        "album" => s.change(Change::PlayList(Source::Album(s.library.albums[0].id), n())),
         "toggle" => s.toggle(),
         // The queue from the prepared library.
         "play" => s.change(Change::Jump(0)),
@@ -181,7 +181,7 @@ fn act(s: &mut App, tx: &mut Tx, app: &AppHandle<App>, window: Option<u32>, cmd:
         "newest-album" => if let Some(a) = s.library.albums.last() {
             note(&format!("album {:?} with {:?}", a.title, a.songs.iter().map(|x| x.title.as_str()).collect::<Vec<_>>()));
             let id = a.id;
-            s.change(Change::PlayAlbum(id, 0));
+            s.change(Change::PlayList(Source::Album(id), 0));
             s.go(Page::Album(id));
         },
         "open" => s.open = true,

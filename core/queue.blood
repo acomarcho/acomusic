@@ -1,5 +1,10 @@
 namespace acomusic
 
+/// A list that can change while it plays: an album, or the songs on the Offline page.
+@derive(std.Json, Copy, Eq, Show)
+@std.Json(tag: "kind", rename_all: "snake_case")
+pub enum Source { Album { id: u64 }, Offline }
+
 /// What is playing and what comes next. `at` is `.None` until something has been played,
 /// and stays on the last song when playback runs out.
 @derive(std.Json, Eq, Show)
@@ -7,8 +12,8 @@ pub struct Queue {
     pub songs: Vec<Song> = []
     pub at: Option<u64> = .None
     pub repeat: Repeat = .Off
-    /// The album this was started from. A song that joins or leaves the album does the same here.
-    pub album: Option<u64> = .None
+    /// The list this was started from. A song that joins or leaves that list does the same here.
+    pub source: Option<Source> = .None
     /// The current song has left. It goes once the music moves on.
     pub leaving: bool = false
 }
@@ -21,11 +26,11 @@ pub fn Queue.current(q: Queue) -> Option<Song> {
 }
 
 /// Replaces the queue. Returns false, leaving it alone, when `at` points at nothing.
-pub fn Queue.play(mut q: Queue, move songs: Vec<Song>, at: u64, album: Option<u64>) -> bool {
+pub fn Queue.play(mut q: Queue, move songs: Vec<Song>, at: u64, source: Option<Source>) -> bool {
     if at >= songs.len() { return false }
     q.songs = move songs
     q.at = .Some(at)
-    q.album = album
+    q.source = source
     q.leaving = false
     true
 }
@@ -94,14 +99,32 @@ pub fn Queue.drop(mut q: Queue, at: u64) {
     if at < now { q.at = .Some(now - 1) }
 }
 
-/// A song joined the album. It waits at the end, unless it is in the queue already.
-pub fn Queue.join(mut q: Queue, song: Song) {
+/// The current song can't come. Playing the Offline page, the next one of the songs in `here` plays
+/// instead. An album waits, so a tunnel costs it no song, and so does a song on repeat.
+pub fn Queue.pass_over(mut q: Queue, here: Vec<str>) -> bool {
+    let .Some(now) = q.at else { return false }
+    if q.source != .Some(.Offline) || q.repeat == .One { return false }
+    // It arrived just now.
+    if here.contains(q.songs[now].id) { return false }
+    let n = q.songs.len()
+    for step in 1..n {
+        let i = now + step
+        if i >= n && q.repeat != .All { return false }
+        if here.contains(q.songs[i % n].id) { return q.jump(i % n) }
+    }
+    false
+}
+
+/// A song joined a list. If that is the one playing, it waits at the end, unless it is in the queue already.
+pub fn Queue.join(mut q: Queue, list: Source, song: Song) {
+    if q.source != .Some(list) { return }
     if q.current() is .Some(now) && now.id == song.id { q.leaving = false }
     if !q.songs.any({ x => x.id == song.id }) { q.songs.push(song.clone()) }
 }
 
-/// A song left the album. The current one plays on until the music moves on.
-pub fn Queue.leave(mut q: Queue, id: str) {
+/// A song left a list. If that is the one playing, it goes, the current song only once the music moves on.
+pub fn Queue.leave(mut q: Queue, list: Source, id: str) {
+    if q.source != .Some(list) { return }
     if q.current() is .Some(now) && now.id == id { q.leaving = true }
     // From the back, because the list gets shorter.
     let i = q.songs.len()

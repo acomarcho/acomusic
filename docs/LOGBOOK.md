@@ -240,4 +240,55 @@ Two older Android cases failed once each on the way, both because of the test:
 
 ## Not done
 - No real phone, and nobody listened: the sound was off, as in round 2.
-- The Offline page's "Play all" has the same gap: it plays a copy of the kept songs, so a song kept meanwhile doesn't join.
+- The Offline page's "Play all" has the same gap: it plays a copy of the kept songs, so a song kept meanwhile doesn't join. (Fixed in round 4.)
+
+# Round 4: changing the Offline page while it plays (2026-12-24)
+
+Branch `fix/offline-changes-while-playing`, from `main` at 05ff77e.
+
+## The bug and its cause
+Songs a and b are kept offline and "Play all" plays them on repeat all. c is kept meanwhile. It shows on the page, but only a and b keep playing. The same cause as in round 3: "Play all", and a tap on a song there, gave the queue a copy of the list.
+
+## The rule
+**The queue remembers the list it was started from, an album or the Offline page (`queue.source`). A song that joins or leaves that list does the same in the queue.** Everything in "What follows from it" of round 3 now holds for the Offline page too. Keeping an album is all its songs joining, letting it go is all of them leaving.
+
+The app says `play_list` with the album or the page. `play_album` and `queue.album` are gone. `join` and `leave` in `queue.blood` say which list changed, and do nothing when another one plays. So an album doesn't notice songs being kept, and the page doesn't notice albums being changed.
+
+## A song that joins before it is here
+A song joins as soon as it is kept, not when its download is done. Otherwise its place would depend on the download, and the downloader would have to write to the library from its own thread, at the same time as the app does.
+
+- **With network:** nothing special. The player and the downloader want the same file and take turns, as before.
+- **Without network:** the music used to wait for the song, and was paused after 5 minutes, with other songs ready on the device. Now the Offline page passes over it: after the second failed try the next song that is here plays (`missing`). The song stays in the queue and plays in a later round, once it has arrived.
+- The same when the network goes in the middle of a song that is only partly here: what is here plays first.
+- With nothing else to play it waits, as before: without repeat when no later song is here, or when no song is here at all.
+- On repeat one it waits too. That is the one song someone wants to hear.
+- Albums and single songs still wait, so a tunnel costs an album no song.
+- Also when the disk is full. Songs YouTube refuses are passed over, as before.
+- Without repeat, a song that was passed over isn't played later. It would come out of order, or start by itself after the end.
+- Where the network is there but swallows everything, one try takes about 11 s, so it can be quiet for over 20 s before the next song comes.
+
+## Old files
+Albums, history and kept songs stay, and so does the queue. It only forgets which album it was started from, until that is played the next time. Tested with a `library.json` from 0.2.0 and with one that has round 3's `queue.album`.
+
+## Log of this round
+- A fresh reviewer read the change and ran random steps through the core. The rules for joining and leaving held. Fixed from its list:
+  - On the Mac a song that is only partly here still got stuck. Apple's player stops at the end of the last whole 10 s fragment, before the last byte, so the app didn't see that the music had run out. Now a player that says it waits counts too. Proven with a 42 minute song whose download was cut: it played to 29.8 s, and 4 s later the next song played.
+  - A full disk could cut off music that was still playing.
+  - On repeat one the music moved to another song and stayed there.
+  - Every failed try woke the downloader early, for albums too.
+- Two runs broke off because of the test, not the app. On the Mac "previous" restarted the song, because more than 3 s of it had played. On Android the history got new rows on top while music played, so a tap learned earlier hit another song.
+- The first full Android run was too long: 22 of 22 passed, but in 320 s, with slower downloads than in round 3. Cases that showed the same thing twice are now one: `repeat_all_goes_round`, `next_song_by_itself`, `stops_after_the_last_song` and `quiet_after_the_end` are part of others. Two cases about saving use an album of two songs instead of five, and the long cases go first.
+- The next two full runs failed (2 of 20, and 6 before it was stopped) while two other threads were building on the same PC. Sound, covers and downloads came too late for the tests. Heavy jobs on that PC now take turns (`~/emu-work/turn.sh`).
+
+## Results of this round
+| | Result |
+|---|---|
+| Core tests (`blood test`) | 69 of 69, 9 of them new. The first one failed before the fix: "a b a b a b a" instead of "a b c a b c a" |
+| Buttons, headless (`test_ui.py`) | 25 of 25 in 21 s, 2 new |
+| Android, two emulators on the PC (`test_android.py`) | 20 of 20 in 297 s, the offline case is new (it replaces a shorter one). After that run it got faster and was run alone: 79 s instead of 145 |
+| Mac (`mac-drive.sh offline`, new) | ran through in 62 s |
+| Mac (`mac-drive.sh album`) | ran through in 60 s |
+
+## Not done
+- No real phone, and nobody listened: the sound was off. The tests jump near the end of each song.
+- A full disk while the Offline page plays was only read in the code, not tried. If the disk fills in the middle of a song, the music still stops with an error where the downloaded part ends, as before.

@@ -19,7 +19,9 @@ Song: `{"id","title","artist","album","secs","art"}` (`art` = https thumbnail UR
 
 Changes (`load`, `play`, `next`, `keep`, ...) answer `{"state","start","saved"}`. `start` tells the player to begin the current song from the top. `state.kept` lists the songs to have offline, `saved` the ids of those that are there. `keep {songs}` and `let_go {ids}` change that list, and `let_go` deletes the files.
 
-`play {songs, at}` plays loose songs. `play_album {album, at}` plays an album, and the queue remembers which (`queue.album`). From then on `add_song`, `remove_song` and `delete_album` on that album change the queue too. A song taken out while it plays stays current with `queue.leaving` true, and goes at the next move.
+`play {songs, at}` plays loose songs. `play_list {list, at}` plays an album (`{"kind":"album","id":3}`) or the Offline page (`{"kind":"offline"}`), and the queue remembers which (`queue.source`). From then on every change to that list changes the queue too: `add_song`, `remove_song` and `delete_album` for an album, `keep` and `let_go` for the Offline page. A song taken out while it plays stays current with `queue.leaving` true, and goes at the next move.
+
+`missing` says that the current song can't be fetched now. If the Offline page plays and a later song in the queue is on the device, that one becomes current. Otherwise nothing changes, and the app keeps trying.
 
 `fetch {id}` adds the next piece of a song to its file and answers `{"file","have","bytes"}`. Call it until `have` equals `bytes`, or stop at any point: the next call goes on from there, also after a restart. `save {song}` does the same for a song to keep, and with the last piece also saves its cover and lyrics.
 

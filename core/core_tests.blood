@@ -55,20 +55,27 @@ test "taking a song out keeps the current one playing" {
 test "the queue always points at a real song" (seed: u64) {
     let t = std.tape.fresh(seed)
     let q = queue(1 + t.pick(4), 0, .Off)
+    let list = Source.Offline
+    q.source = .Some(list)
     for _ in 0..50 {
         let was = q.current()
-        match t.pick(9) {
+        match t.pick(10) {
             0 => { let _ = q.next() }
             1 => { let _ = q.prev(t.pick(6000)) }
             2 => { let _ = q.ended() }
             3 => { let _ = q.jump(t.pick(8)) }
             4 => { let _ = q.add(song("s${t.pick(6)}")) }
             5 => { q.drop(t.pick(8)); assert q.current() == was }
-            6 => { q.join(song("s${t.pick(6)}")); assert q.current() == was }
+            6 => { q.join(list, song("s${t.pick(6)}")); assert q.current() == was }
             7 => {
                 let id = "s${t.pick(6)}"
-                q.leave(id)
+                q.leave(list, id)
                 assert q.current() == was && q.songs.filter({ x => x.id == id }).len() == (if q.leaving && was is .Some(w) && w.id == id { 1 } else { 0 })
+            }
+            8 => {
+                let id = "s${t.pick(6)}"
+                let moved = q.pass_over([id.clone()])
+                assert !moved || q.current() is .Some(now) && now.id == id
             }
             _ => q.repeat = [Repeat.Off, Repeat.All, Repeat.One][t.pick(3)]
         }

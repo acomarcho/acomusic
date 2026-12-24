@@ -1,0 +1,167 @@
+/// Changing the Offline page while it plays, through the calls the app makes. The rules it shares with
+/// albums are tested in more detail in album_queue_tests.
+namespace acomusic
+
+fn keep(ids: Vec<str>) -> str needs { std.sys.Fs, std.sys.Clock, http.Client } {
+    call("d", "{\"op\":\"keep\",\"songs\":[${std.text.join([one(id) for id in ids], ",")}]}")
+}
+
+fn let_go(ids: Vec<str>) -> str needs { std.sys.Fs, std.sys.Clock, http.Client } {
+    call("d", "{\"op\":\"let_go\",\"ids\":${std.json.encode(ids)}}")
+}
+
+/// These songs are kept, and the Offline page plays from `at`: 0 is "Play all", more is a tap on a song.
+/// Album 2 has "x" and "y".
+fn playing_kept(ids: Vec<str>, at: u64) needs { std.sys.Fs, std.sys.Clock, http.Client } {
+    playing([], 0)
+    let _ = keep(ids)
+    let _ = call("d", "{\"op\":\"play_list\",\"list\":{\"kind\":\"offline\"},\"at\":$at}")
+}
+
+/// All of these songs have arrived.
+fn arrive(ids: Vec<str>) needs { std.sys.Fs } {
+    std.sys.Fs.make_dir_all("d/songs") ?? ()
+    for id in ids { std.sys.write_text("d/songs/$id.m4a", "sound") ?? () }
+}
+
+test "songs kept while the Offline page plays join the rotation" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
+        playing_kept(["a", "b"], 0)
+        repeat("all")
+        // The current song never starts over.
+        assert keep(["c"]).contains("\"start\":false")
+        assert heard(7) == "a b c a b c a"
+    }
+}
+
+test "also after a tap on one of its songs, and a whole album at once" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
+        playing_kept(["a", "b"], 1)
+        repeat("all")
+        // "a" is kept already.
+        assert keep(["c", "a", "d"]).contains("\"start\":false") && queue_now() == "a [b] c d"
+        assert heard(6) == "b c d a b c"
+    }
+}
+
+test "without repeat songs kept meanwhile play after the old ones" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
+        playing_kept(["a", "b"], 1)
+        let _ = keep(["c"])
+        assert heard(9) == "b c"
+        // The music has stopped, and keeping a song doesn't start it.
+        assert keep(["d"]).contains("\"start\":false") && queue_now() == "a b [c] d"
+        assert op("next").contains("\"start\":true") && queue_now() == "a b c [d]"
+    }
+}
+
+test "a song let go is not heard again, and the current one plays on until the music moves on" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
+        playing_kept(["a", "b", "c", "d"], 1)
+        repeat("all")
+        assert let_go(["c"]).contains("\"start\":false") && queue_now() == "a [b] d"
+        assert let_go(["b"]).contains("\"start\":false") && queue_now() == "a [b] d"
+        assert heard(5) == "b d a d a"
+        // Let go by mistake and kept again, it stays.
+        let _ = let_go(["d"])
+        let _ = keep(["d"])
+        assert heard(3) == "d a d"
+    }
+}
+
+test "after the last song is let go the music stops at its end, and new songs still join" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
+        playing_kept(["a", "b", "c"], 1)
+        repeat("all")
+        // A whole album at once, with the current song in it.
+        assert let_go(["a", "b", "c"]).contains("\"start\":false") && queue_now() == "[b]"
+        assert op("ended").contains("\"start\":false") && op("next").contains("\"start\":false")
+        let _ = keep(["d"])
+        assert op("next").contains("\"start\":true") && heard(3) == "d d d"
+    }
+}
+
+test "the Offline page and albums don't change each other's queue" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
+        playing_kept(["a", "x"], 0)
+        let _ = add_to(2, "z")
+        let _ = take_from(2, "x")
+        let _ = call("d", r#"{"op":"delete_album","id":2}"#)
+        assert queue_now() == "[a] x"
+        for id in ["a", "b"] { let _ = add_to(1, id) }
+        let _ = call("d", r#"{"op":"play_list","list":{"kind":"album","id":1},"at":0}"#)
+        let _ = keep(["b", "c"])
+        let _ = let_go(["a", "b"])
+        assert queue_now() == "[a] b" && heard(5) == "a b"
+        // Nor does a single song belong to the page, even when it is kept.
+        let _ = call("d", "{\"op\":\"play\",\"songs\":[${one("c")}],\"at\":0}")
+        let _ = keep(["d"])
+        let _ = let_go(["c"])
+        repeat("all")
+        assert heard(3) == "c c c"
+    }
+}
+
+test "a song that can't come gives way to the next one that is here" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
+        playing_kept(["a", "b", "c", "d", "e"], 2)
+        arrive(["a", "b", "e"])
+        assert op("missing").contains("\"start\":true") && queue_now() == "a b c d [e]"
+        // Without repeat nothing comes after the last one, so it waits.
+        let _ = keep(["f"])
+        assert op("next").contains("\"start\":true") && op("missing").contains("\"start\":false") && queue_now() == "a b c d e [f]"
+        repeat("all")
+        assert op("missing").contains("\"start\":true") && queue_now() == "[a] b c d e f"
+        // Once it has arrived it plays in its turn.
+        arrive(["c"])
+        assert op("ended").contains("\"start\":true") && op("ended").contains("\"start\":true") && queue_now() == "a b [c] d e f"
+    }
+}
+
+test "a song that can't come waits with nothing else here, on repeat one, just arrived, or in an album" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
+        playing_kept(["a", "b"], 0)
+        repeat("all")
+        assert op("missing").contains("\"start\":false") && queue_now() == "[a] b"
+        // It is the one song someone wants to hear.
+        arrive(["b"])
+        repeat("one")
+        assert op("missing").contains("\"start\":false") && queue_now() == "[a] b"
+        repeat("all")
+        arrive(["a"])
+        assert op("missing").contains("\"start\":false") && queue_now() == "[a] b"
+        arrive(["x", "y"])
+        let _ = call("d", r#"{"op":"play_list","list":{"kind":"album","id":2},"at":0}"#)
+        assert op("missing").contains("\"start\":false") && queue_now() == "[x] y"
+    }
+}
+
+test "whatever happens, the queue has every kept song once and nothing cuts off the current one" (seed: u64) {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
+        let t = std.tape.fresh(seed)
+        playing_kept(["a", "b", "c"], t.pick(3))
+        for id in ["a", "e"] { let _ = add_to(1, id) }
+        let ids: Vec<str> = ["a", "b", "c", "d", "e", "f"]
+        for _ in 0..60 {
+            let was = load_state("d")?.queue.current()
+            let change = t.pick(9)
+            let (x, y) = (ids[t.pick(6)].clone(), ids[t.pick(6)].clone())
+            let reply = match change {
+                0 => keep([x, y])
+                1 => let_go([x, y])
+                2 => add_to(1, x)
+                3 => take_from(1, x)
+                4 => op("next")
+                5 => op("ended")
+                6 => { arrive([x]); op("missing") }
+                7 => { repeat(["off", "all", "one"][t.pick(3)]); op("load") }
+                _ => call("d", "{\"op\":\"prev\",\"position_ms\":${t.pick(6000)}}")
+            }
+            let s = load_state("d")?
+            assert reply.contains("\"ok\"") && s.queue.current().is_some()
+            if change < 4 { assert s.queue.current() == was && reply.contains("\"start\":false") }
+            for k in s.kept { assert s.queue.songs.filter({ q => q.id == k.id }).len() == 1 }
+            assert s.queue.songs.len() == s.kept.len() + (if s.queue.leaving { 1 } else { 0 })
+        }
+    }
+}

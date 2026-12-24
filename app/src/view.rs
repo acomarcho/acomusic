@@ -1,7 +1,7 @@
 //! The screens. One layout that adapts: icons run down the side on wide windows and along the
 //! bottom on phones.
 
-use crate::core::{Change, Repeat, Song};
+use crate::core::{Change, Repeat, Song, Source};
 use crate::ui::*;
 use crate::{App, Load, Page, Sheet, Side, icons};
 use rune::{BackGestureEvent, Cx, Drag, El, GrowthSpec, Icon, Phase, ScrollSpec, Tx, col, el, icon, row, text};
@@ -186,8 +186,8 @@ fn song(s: &App, f: &Frame, list: List, i: usize, song: &Song) -> El {
             let song = song.clone();
             row.on_press(move |s: &mut App| s.change(Change::Play { songs: vec![song.clone()], at: 0 }))
         }
-        List::Album(id) => row.on_press(move |s: &mut App| s.change(Change::PlayAlbum(id, i))),
-        List::Offline => row.on_press(move |s: &mut App| s.change(Change::Play { songs: s.library.kept.clone(), at: i })),
+        List::Album(id) => row.on_press(move |s: &mut App| s.change(Change::PlayList(Source::Album(id), i))),
+        List::Offline => row.on_press(move |s: &mut App| s.change(Change::PlayList(Source::Offline, i))),
         List::Queue => row.on_press(move |s: &mut App| s.change(Change::Jump(i))),
     }
 }
@@ -308,7 +308,7 @@ fn album(s: &App, f: &Frame, id: u64) -> El {
                 }
             }));
     if !a.songs.is_empty() {
-        head = head.child(keep_button(s, f, "keep-album", a.songs.clone())).child(primary(f.t, "play-album", "Play album", &icons::PLAY).on_press(move |s: &mut App| s.change(Change::PlayAlbum(id, 0))));
+        head = head.child(keep_button(s, f, "keep-album", a.songs.clone())).child(primary(f.t, "play-album", "Play album", &icons::PLAY).on_press(move |s: &mut App| s.change(Change::PlayList(Source::Album(id), 0))));
     }
     let body = if a.songs.is_empty() { empty(f.t, &icons::DISC) } else { songs(f, "album", List::Album(id), a.songs.len()) };
     page(f, Some(head), body)
@@ -321,7 +321,7 @@ fn offline(s: &App, f: &Frame) -> El {
         .child(text("Offline").font(TITLE).color(f.t.text).grow(1.0));
     if count > 0 {
         head = head.child(primary(f.t, "play-offline", "Play all", &icons::PLAY)
-            .on_press(|s: &mut App| s.change(Change::Play { songs: s.library.kept.clone(), at: 0 })));
+            .on_press(|s: &mut App| s.change(Change::PlayList(Source::Offline, 0))));
     }
     let body = if count == 0 { empty(f.t, &icons::DOWNLOAD) } else { songs(f, "kept", List::Offline, count) };
     page(f, Some(head), body)

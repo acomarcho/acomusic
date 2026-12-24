@@ -2,7 +2,7 @@
 //! The songs are a saved YouTube Music reply, so pictures don't depend on (or bother) its search.
 //! Everything else goes through the same core calls as the app. Left out of shipped builds.
 
-use crate::{App, Load, Page, Sheet, Side, core::{self, Change, Found, Song}};
+use crate::{App, Load, Page, Sheet, Side, core::{self, Change, Found, Song, Source}};
 
 fn songs() -> Vec<Song> {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/songs.json");
@@ -48,7 +48,7 @@ fn results(s: &mut App) {
 
 fn playing(s: &mut App) {
     results(s);
-    if let Some(id) = s.library.albums.first().map(|a| a.id) { s.change(Change::PlayAlbum(id, 0)) }
+    if let Some(id) = s.library.albums.first().map(|a| a.id) { s.change(Change::PlayList(Source::Album(id), 0)) }
 }
 
 /// The first album kept offline: two songs are there, the third is on its way.
