@@ -94,6 +94,11 @@ pub const ALL: &[(&str, fn(&mut App))] = &[
         saved(s);
         s.go(Page::Offline);
     }),
+    ("export", |s| {
+        playing(s);
+        s.go(Page::Export);
+        s.picked = s.library.albums.iter().take(2).map(|a| a.id).collect();
+    }),
     ("offline-album", |s| {
         saved(s);
         if let Some(id) = s.library.albums.first().map(|a| a.id) { s.go(Page::Album(id)) }

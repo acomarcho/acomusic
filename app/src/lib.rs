@@ -25,8 +25,8 @@ mod view;
 use crate::core::{Change, Found, Library, Lyrics, Play, Repeat, Song};
 use player::Playback;
 use saver::Saver;
-use rune::{AppHandle, AppSpec, Image, ImageCache, Key, KeyEvent, MediaKey, TextEdit, Titlebar, Tx};
-use std::{cell::RefCell, collections::HashMap, sync::Arc, time::{Duration, Instant}};
+use rune::{AppHandle, AppSpec, FileDialogOptions, FileHandle, Image, ImageCache, Key, KeyEvent, MediaKey, TextEdit, Titlebar, Tx};
+use std::{cell::RefCell, collections::HashMap, io::Read, sync::Arc, time::{Duration, Instant}};
 
 #[derive(Clone, Copy, PartialEq, Default)]
 pub enum Page {
@@ -36,6 +36,8 @@ pub enum Page {
     Album(u64),
     /// The songs kept on this device.
     Offline,
+    /// Pick the albums to export.
+    Export,
     History,
 }
 
@@ -79,6 +81,8 @@ pub struct App {
     pub history_query: TextEdit,
     pub history: Vec<Play>,
     pub album_title: TextEdit,
+    /// The albums ticked for export.
+    pub picked: Vec<u64>,
     pub sheet: Sheet,
     /// The now-playing screen is open.
     pub open: bool,
@@ -128,6 +132,7 @@ impl App {
             history_query: TextEdit::new(""),
             history: vec![],
             album_title: TextEdit::new(""),
+            picked: vec![],
             sheet: Sheet::None,
             open: false,
             side: Side::Cover,
@@ -157,21 +162,22 @@ impl App {
 
     /// Sends a change to the Blood core and follows what it decides.
     pub fn change(&mut self, change: Change) {
+        if let Err(trouble) = self.try_change(change) { self.say(trouble.why) }
+    }
+
+    fn try_change(&mut self, change: Change) -> Result<(), core::Trouble> {
         // No frames run while the app is hidden, so a song may be skipped before it was noted.
         self.note_play();
-        match core::apply(&change) {
-            // Nothing else can play. Going on would wake the saver before its time, on every try.
-            Ok((_, false)) if matches!(change, Change::Missing) => {}
-            Ok((library, start)) => {
-                self.library = library;
-                self.save_songs();
-                if start { self.start() }
-                else if self.playback.is_empty() { self.playback.secs = self.song().map_or(0.0, |x| x.secs as f64) }
-                // Another song may come next now.
-                if self.playback.is_whole() { self.ready_next() }
-            }
-            Err(trouble) => self.say(trouble.why),
-        }
+        let (library, start) = core::apply(&change)?;
+        // Nothing else can play. Going on would wake the saver before its time, on every try.
+        if !start && matches!(change, Change::Missing) { return Ok(()) }
+        self.library = library;
+        self.save_songs();
+        if start { self.start() }
+        else if self.playback.is_empty() { self.playback.secs = self.song().map_or(0.0, |x| x.secs as f64) }
+        // Another song may come next now.
+        if self.playback.is_whole() { self.ready_next() }
+        Ok(())
     }
 
     pub fn say(&mut self, what: String) {
@@ -205,6 +211,7 @@ impl App {
         self.page = page;
         self.open = false;
         self.sure = false;
+        self.picked.clear();
         match page {
             Page::History => self.find_history(),
             Page::Album(id) => {
@@ -376,6 +383,62 @@ impl App {
         self.say(format!("{}: {}", song.title, trouble.why));
     }
 
+    /// Asks where to save the ticked albums, and writes them there.
+    pub fn export(&mut self, tx: &mut Tx) {
+        let text = match core::export(&self.picked) {
+            Ok(text) => text,
+            Err(trouble) => return self.say(trouble.why),
+        };
+        let (count, handle) = (self.picked.len(), self.handle.clone());
+        let options = FileDialogOptions { file_name: Some("acomusic-albums.json".into()), ..album_file("Export albums") };
+        tx.pick_save_file(options, move |s: &mut App, answer, _| s.with_file(answer, move |file| {
+            let saved = file.write_bytes(text.as_bytes());
+            handle.update(move |s, _| match saved {
+                Ok(()) => {
+                    if s.page == Page::Export { s.go(Page::Library) }
+                    s.say(format!("Exported {}", albums(count)));
+                }
+                Err(_) => s.say("couldn't save the file".into()),
+            });
+        }));
+    }
+
+    /// Asks for an exported file and adds its albums.
+    pub fn import(&mut self, tx: &mut Tx) {
+        let handle = self.handle.clone();
+        tx.pick_file(album_file("Import albums"), move |s: &mut App, answer, _| s.with_file(answer, move |file| {
+            let mut text = String::new();
+            let read = file.reader().and_then(|r| r.take(IMPORT_MAX).read_to_string(&mut text));
+            handle.update(move |s, _| match read {
+                Ok(_) => s.add_albums(text),
+                Err(_) => s.say("couldn't read the file".into()),
+            });
+        }));
+    }
+
+    /// Works on the file someone chose, off the UI thread. Nothing happens when they chose none.
+    fn with_file(&mut self, answer: rune::FileHandleResult, work: impl FnOnce(FileHandle) + Send + 'static) {
+        match answer {
+            Ok(Some(file)) => { std::thread::spawn(move || work(file)); }
+            Ok(None) => {}
+            Err(why) => self.say(why.0),
+        }
+    }
+
+    fn add_albums(&mut self, text: String) {
+        let before = self.library.albums.clone();
+        if let Err(trouble) = self.try_change(Change::Import(text)) { return self.say(trouble.why) }
+        let now = &self.library.albums;
+        let added = now.len() - before.len();
+        let grown = before.iter().zip(now).filter(|(was, is)| was.songs.len() != is.songs.len()).count();
+        self.say(match (added, grown) {
+            (0, 0) => "Nothing new in this file".into(),
+            (0, _) => format!("Updated {}", albums(grown)),
+            (_, 0) => format!("Added {}", albums(added)),
+            _ => format!("Added {}, updated {grown}", albums(added)),
+        });
+    }
+
     pub fn seek(&mut self, secs: f64) { self.playback.seek(secs, &self.handle) }
 
     /// Puts the current song in the history once enough of it was heard.
@@ -472,6 +535,17 @@ impl App {
     }
 }
 
+/// "1 album", "2 albums".
+pub fn albums(count: usize) -> String { format!("{count} album{}", if count == 1 { "" } else { "s" }) }
+
+/// The system's window for choosing an exported file.
+fn album_file(title: &str) -> FileDialogOptions {
+    // Android 9 doesn't know what a .json file is and calls it plain bytes.
+    FileDialogOptions { title: title.into(), ..FileDialogOptions::new() }.filter("Albums", &["json", "application/octet-stream"])
+}
+
+/// No more of a chosen file is read, in case it is a film. The 5,000 songs a file may have take about 2 MB.
+const IMPORT_MAX: u64 = 4 << 20;
 /// Rows left below the ones in view when more are asked for. A page takes about half a second.
 const AHEAD: usize = 8;
 const NOTICE: Duration = Duration::from_secs(4);
@@ -529,7 +603,7 @@ impl App {
     pub fn back(&mut self) -> bool {
         if self.sheet != Sheet::None { self.sheet = Sheet::None }
         else if self.open { self.open = false }
-        else if matches!(self.page, Page::Album(_) | Page::Offline) { self.go(Page::Library) }
+        else if matches!(self.page, Page::Album(_) | Page::Offline | Page::Export) { self.go(Page::Library) }
         else { return false }
         true
     }

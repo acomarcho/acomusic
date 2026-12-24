@@ -206,6 +206,8 @@ pub enum Change {
     /// Songs to have offline, and songs not to.
     Keep(Vec<Song>),
     LetGo(Vec<String>),
+    /// Adds the albums of an exported file.
+    Import(String),
 }
 
 impl Change {
@@ -239,6 +241,7 @@ impl Change {
                 let ids = Value::Array(ids.iter().map(|id| Value::from(id.as_str())).collect());
                 json!({ "op": "let_go", "ids": ids })
             }
+            Change::Import(text) => json!({ "op": "import", "text": text.as_str() }),
         }
     }
 }
@@ -267,6 +270,12 @@ pub fn apply(change: &Change) -> Result<(Library, bool), Trouble> {
         };
         Some((library, start))
     })
+}
+
+/// The text of a file with these albums, for [`Change::Import`] here or on another device.
+pub fn export(albums: &[u64]) -> Result<String, Trouble> {
+    let ids = Value::Array(albums.iter().map(|id| Value::from(*id)).collect());
+    call(json!({ "op": "export", "albums": ids }), |n| Some(n.as_str()?.to_owned()))
 }
 
 /// Puts the current song in the history.

@@ -202,6 +202,9 @@ fn act(s: &mut App, tx: &mut Tx, app: &AppHandle<App>, window: Option<u32>, cmd:
             let shot = window.ok_or("no window".to_owned()).and_then(|w| crate::shot::window(w, rest));
             note(&format!("shot {shot:?}"));
         }
+        // Answers the system's file window with a file.
+        "choose" => crate::shot::choose(rest),
+        "albums" => note(&format!("albums {:?}", s.library.albums.iter().map(|a| (a.title.as_str(), a.songs.len())).collect::<Vec<_>>())),
         "key" => crate::shot::media_key(match rest { "play" => 0, "pause" => 1, "toggle" => 2, "next" => 4, _ => 5 }),
         "cmd" => note(&format!("menu took it: {}", crate::shot::cmd(rest))),
         "quit" => tx.quit(),

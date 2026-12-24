@@ -1,7 +1,7 @@
 //! What scripted Mac runs need from the system. `window` writes this app's own window to a PNG. macOS lets an app picture its own windows without the
 //! screen recording permission that `screencapture` over SSH needs.
 
-use rune_objc::{AnyObject, CGPoint, CGRect, CGSize, CFString, CFURL, NSInteger, NSString, NSUInteger, BOOL, class, from_objc_bool, msg_send};
+use rune_objc::{AnyObject, CGPoint, CGRect, CGSize, CFString, CFURL, NSInteger, NSString, NSUInteger, BOOL, class, foundation::NSURL, from_objc_bool, msg_send, sel};
 use std::ffi::c_void;
 
 #[link(name = "CoreGraphics", kind = "framework")]
@@ -64,6 +64,51 @@ pub fn click(number: u32, x: f64, y: f64) {
     // Later, because Rune is busy with the command that asked for this.
     // SAFETY: the main queue lives as long as the process, and `press` frees the box.
     unsafe { dispatch_async_f(&raw const _dispatch_main_q, Box::into_raw(Box::new((number, x, y))).cast(), press) }
+}
+
+/// Closes the system's open or save window as if `path` was chosen in it. Its inside belongs to another process, which takes no
+/// scripted clicks, so the panel is made to answer with `path`.
+pub fn choose(path: &str) {
+    use std::cell::RefCell;
+    type Id = *const AnyObject;
+    #[link(name = "objc")]
+    unsafe extern "C" {
+        fn object_getClass(of: Id) -> *const c_void;
+        fn class_replaceMethod(class: *const c_void, name: rune_objc::Sel, run: *const c_void, types: *const std::ffi::c_char) -> *const c_void;
+    }
+    thread_local!(static CHOSEN: RefCell<String> = const { RefCell::new(String::new()) });
+    extern "C" fn url(_: Id, _: rune_objc::Sel) -> Id {
+        let url = CHOSEN.with_borrow(|path| NSURL::file_url_with_path(&NSString::from_str(path)));
+        // SAFETY: a live NSURL. Never released: a scripted run ends soon.
+        unsafe { msg_send![&*url, retain] }
+    }
+    extern "C" fn urls(panel: Id, name: rune_objc::Sel) -> Id {
+        // SAFETY: a documented call with a live NSURL.
+        unsafe { msg_send![class!(NSArray), arrayWithObject: url(panel, name)] }
+    }
+    let Some(panel) = file_panel() else { return };
+    CHOSEN.set(path.into());
+    // SAFETY: on the main thread. Both getters take nothing and return an object, and 1 is NSModalResponseOK.
+    unsafe {
+        let class = object_getClass(panel);
+        class_replaceMethod(class, sel!(URL), url as *const c_void, c"@@:".as_ptr());
+        class_replaceMethod(class, sel!(URLs), urls as *const c_void, c"@@:".as_ptr());
+        let window: Id = msg_send![panel, sheetParent];
+        let _: () = msg_send![window, endSheet: panel, returnCode: 1 as NSInteger];
+    }
+}
+
+fn file_panel() -> Option<*const AnyObject> {
+    type Id = *const AnyObject;
+    // SAFETY: documented AppKit getters on the main thread. An NSOpenPanel is an NSSavePanel too.
+    unsafe {
+        let app: Id = msg_send![class!(NSApplication), sharedApplication];
+        let windows: Id = msg_send![app, windows];
+        let count: NSUInteger = msg_send![windows, count];
+        (0..count).map(|i| -> Id { msg_send![windows, objectAtIndex: i] }).find(|w| {
+            from_objc_bool(msg_send![*w, isKindOfClass: class!(NSSavePanel)]) && from_objc_bool(msg_send![*w, isVisible])
+        })
+    }
 }
 
 /// Every menu item with a shortcut, such as `Quit acomusic (q)`.

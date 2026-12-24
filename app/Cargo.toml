@@ -24,8 +24,9 @@ rune-json = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b340
 [target.'cfg(target_os = "macos")'.dependencies]
 rune-objc = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a", features = ["foundation", "av-foundation", "core-media"] }
 rune = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a", default-features = false, features = [
+    # `native-file-dialog` is the system's save and open window, for album files.
     # The last two give the Edit and Window menus, and with them Cmd+W and Cmd+M. They cost 0.3 MB.
-    "accessibility", "embedded-sans", "layer-effects", "direct-metal", "desktop-shell", "macos-standard-menus",
+    "accessibility", "embedded-sans", "layer-effects", "direct-metal", "native-file-dialog", "desktop-shell", "macos-standard-menus",
 ] }
 
 # Android draws with the phone's own font. Covers need the full shader set.
@@ -34,7 +35,7 @@ rune = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b3409cd24
 rune-core = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a", default-features = false }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-rune = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a", default-features = false, features = ["direct-vulkan", "embedded-sans", "layer-effects", "svg", "x11"] }
+rune = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a", default-features = false, features = ["direct-vulkan", "embedded-sans", "layer-effects", "native-file-dialog", "svg", "x11"] }
 
 [profile.dev]
 debug = "line-tables-only"
