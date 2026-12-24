@@ -391,7 +391,7 @@ impl App {
         self.note_play();
         if self.playback.ended() { self.change(Change::Ended) }
         if self.playback.broke_off() { self.play_from(self.playback.time()) }
-        self.playback.keep_on();
+        self.playback.keep_on(&self.handle);
         let news = self.playback.changed();
         #[cfg(target_os = "android")]
         if news { phone::tell(self) }

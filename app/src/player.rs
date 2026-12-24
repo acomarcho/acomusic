@@ -220,9 +220,14 @@ impl Playback {
         self.on = !self.is_on();
         if self.on { self.presses.fetch_add(1, Relaxed); }
         if self.over { return self.seek(0.0, handle) }
-        if let Some(d) = &self.deck {
-            if self.on { d.player.play() } else { d.player.pause() }
-        }
+        if self.on { self.resume(handle) } else if let Some(d) = &self.deck { d.player.pause() }
+    }
+
+    /// Plays on from where it is. While Rune's Android player waits for bytes, play makes it forget a jump
+    /// and tell the old position, so then a successor starts there.
+    fn resume(&mut self, handle: &AppHandle<App>) {
+        if self.is_starved() { return self.seek(self.time(), handle) }
+        if let Some(d) = &self.deck { d.player.play() }
     }
 
     /// Nothing came for minutes. Pauses, unless there is still music left to hear.
@@ -233,12 +238,12 @@ impl Playback {
     }
 
     /// Rune pauses every player when an Android app leaves the screen. Music plays on.
-    pub fn keep_on(&self) {
+    pub fn keep_on(&mut self, handle: &AppHandle<App>) {
         if cfg!(target_os = "android") && self.on && !self.has_failed()
             && let Some(d) = &self.deck && !d.player.is_playing() {
             // Rune skips a play that changes nothing, and it doesn't count its own pause as a change.
             d.player.pause();
-            d.player.play();
+            self.resume(handle);
         }
     }
 
@@ -321,7 +326,7 @@ fn get(song: &str, wanted: &Wanted, handle: &AppHandle<App>) {
                 wanted.pause(&mut tries, presses);
                 let enough = tries >= PATIENCE;
                 // Also so the lock screen hears that the music waits for bytes.
-                tell(wanted, handle, move |s| if enough { s.playback.rest() });
+                tell(wanted, handle, move |s| if enough && s.playback.presses.load(Relaxed) == presses { s.playback.rest() });
                 continue;
             }
             Err(t) => return tell(wanted, handle, move |s| s.stuck(t)),

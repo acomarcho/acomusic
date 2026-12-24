@@ -86,7 +86,10 @@ def key(name): sh(f"input keyevent KEYCODE_{name}")
 def library(): return json.loads(text(f"run-as {APP} cat {DATA}/library.json"))
 
 def session():
-    """(state, position in seconds, title) of acomusic's media session, as the lock screen sees it."""
+    """(state, position in seconds, title) of acomusic's media session, as the lock screen sees it.
+
+    `WAITS` is Android's PLAYING with a clock that stands still.
+    """
     s = text("dumpsys media_session; echo; cat /proc/uptime")
     s, _, up = s.rpartition("\n\n")
     part = s[s.find("acomusic " + APP):] if "acomusic " + APP in s else ""
@@ -94,8 +97,8 @@ def session():
     if not m: return None, 0.0, ""
     t = re.search(r"description=(.*?), ", part)
     at = int(m[3]) / 1000
-    if m[1] == "PLAYING": at += float(up.split()[0]) - int(m[5]) / 1000
-    return m[1], at, t[1] if t else ""
+    if m[1] == "PLAYING": at += float(m[4]) * (float(up.split()[0]) - int(m[5]) / 1000)
+    return "WAITS" if m[1] == "PLAYING" and float(m[4]) == 0 else m[1], at, t[1] if t else ""
 
 def sounding():
     """Whether Android's mixer has a running track from the app."""
@@ -281,7 +284,7 @@ def rests_after_a_long_outage():
         key("HOME")
         awake = lambda: "acomusic:sound" in text("dumpsys power | grep -A20 'Wake Locks'")
         time.sleep(5)
-        assert session()[0] == "BUFFERING" and awake(), session()
+        assert session()[0] == "WAITS" and awake(), session()
         until("a pause", lambda: session()[0] == "PAUSED" and not awake(), 420)
         time.sleep(30)
     finally: online(True)
@@ -305,7 +308,7 @@ def rests_when_the_next_song_never_comes():
         online(False)
         press(BIG["Next"]); time.sleep(1); press(BIG["Next"])
         key("HOME")
-        until("a wait", lambda: session()[0] == "BUFFERING" and session()[2].startswith("1st samurai"))
+        until("a wait", lambda: session()[0] == "WAITS" and session()[2].startswith("1st samurai"))
         until("a pause", lambda: session()[0] == "PAUSED", 420)
         assert "acomusic:sound" not in text("dumpsys power | grep -A20 'Wake Locks'")
     finally: online(True)
@@ -320,10 +323,15 @@ def the_lock_screen_clock_stops_while_waiting():
         online(False)
         seek(0.4)
         key("HOME")
-        until("a wait", lambda: session()[0] == "BUFFERING")
+        until("a wait", lambda: session()[0] == "WAITS")
         time.sleep(15)
         a, b = session()[1], (time.sleep(3), session()[1])[1]
         assert abs(a - b) < 1, f"the clock runs without sound: {a} {b}"
+        key("MEDIA_PLAY_PAUSE")
+        until("a pause while waiting", lambda: session()[0] == "PAUSED")
+        key("MEDIA_PLAY_PAUSE")
+        until("a wait again", lambda: session()[0] == "WAITS", 3)
+        assert abs(session()[1] - a) < 2, f"another place: {a} {session()[1]}"
     finally: online(True)
     until("music", lambda: playing("Four Seasons") and session()[0] == "PLAYING", 45)
     assert -1 < session()[1] - b < 20, f"{b} then {session()[1]}"
