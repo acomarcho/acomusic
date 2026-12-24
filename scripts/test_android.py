@@ -256,12 +256,18 @@ def quiet_after_the_end():
     assert used < 5
 
 def network_lost_mid_song():
+    fresh("Champloo")
+    sh(f"run-as {APP} rm -rf {DATA}/songs")
     start()
     try:
         online(False)
         seek(0.8)
         time.sleep(8)
-        print("    without network:", session(), "sound" if sounding() else "silent")
+        assert not sounding(), "the whole song was here already, so this proves nothing"
+        seek(0.05)
+        until("music again from the part that is here", lambda: playing("mystline") and session()[1] < 60)
+        seek(0.8)
+        time.sleep(4)
     finally: online(True)
     until("sound by itself after the network is back", lambda: playing("mystline") and session()[1] > 200, 45)
 

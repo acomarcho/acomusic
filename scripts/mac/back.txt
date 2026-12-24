@@ -1,0 +1,15 @@
+# Dragging back after the last song ended, and jumping before a song has begun, both land where they should.
+album 2
+until playing 2
+seek-end 3
+until still
+wait 1
+seek 60
+wait 1
+toggle
+wait 3
+next
+album 1
+seek 90
+wait 5
+quit
