@@ -431,6 +431,8 @@ def pauses_for_a_phone_call():
     try: until("a pause", lambda: session()[0] == "PAUSED" and not sounding())
     finally: emu("gsm cancel 5551234")
     until("the song going on", lambda: playing("mystline"))
+    # Android's call banner takes every tap until it is gone, also those of the next case.
+    time.sleep(3)
 
 def folder(): return text(f"run-as {APP} ls -l {DATA}/songs")
 
