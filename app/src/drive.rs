@@ -209,6 +209,19 @@ fn act(s: &mut App, tx: &mut Tx, app: &AppHandle<App>, window: Option<u32>, cmd:
         "click" => if let (Some(w), Some((x, y))) = (window, rest.split_once(' ')) {
             crate::shot::click(w, x.parse().expect("a number"), y.parse().expect("a number"));
         },
+        // `drag X Y DX DY` and `double X Y`, with the same points but from the right or bottom when negative.
+        "drag" | "double" => if let Some(w) = window {
+            let n: Vec<f64> = rest.split(' ').map(|n| n.parse().expect("a number")).collect();
+            let by = if cmd == "drag" { (n[2], n[3]) } else { (0.0, 0.0) };
+            note(&crate::shot::drag(w, (n[0], n[1]), by, if cmd == "drag" { 1 } else { 2 }));
+        },
+        // `frame N`: how the window is, and whether the app asked macOS to move it N times since the last look.
+        "frame" => if let Some(w) = window {
+            let (moves, now) = crate::shot::frame(w);
+            note(&format!("{}asked to move {moves}x, {now}", if moves == n() as u32 { "" } else { "WRONG: " }));
+        },
+        "button" => if let Some(w) = window { crate::shot::button(w, n()) },
+        "behind" => if let Some(w) = window { crate::shot::behind(w) },
         "peek" => if let Some(w) = window { crate::shot::peek(w) },
         "shot" => {
             let shot = window.ok_or("no window".to_owned()).and_then(|w| crate::shot::window(w, rest));

@@ -660,7 +660,7 @@ pub fn start() {
         min_size: Some((360.0, 560.0)),
         ..AppSpec::without_init("acomusic", (1080.0, 760.0), view::root)
     };
-    let app = rune::App::new(spec).titlebar(Titlebar::new(ui::HIT + ui::S));
+    let app = rune::App::new(spec).titlebar(Titlebar::new(ui::TITLEBAR));
     let handle = app.handle();
     // On macOS the system hands over media keys itself, so taking them here too would act twice.
     #[cfg(target_os = "macos")]

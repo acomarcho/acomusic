@@ -17,6 +17,8 @@ struct Frame {
     scale: f32,
     /// Room the system needs at the top, right, bottom and left.
     safe: [f32; 4],
+    /// The window has no title bar of its own, so the top of the page moves it.
+    moves: bool,
     width: f32,
     height: f32,
     /// A phone's keyboard covers the lower half.
@@ -26,12 +28,15 @@ struct Frame {
 pub fn root(s: &App, cx: &mut Cx<App>) -> El {
     let (width, height) = cx.window_size();
     let [top, right, bottom, left] = cx.safe_area();
-    let bar = if cx.titlebar_inset() > 0.0 { S * 4.0 } else { 0.0 };
+    // The window's buttons sit on the page on a Mac, except in full screen.
+    let moves = cx.titlebar_inset() > 0.0;
+    let bar = if moves { S * 4.0 } else { 0.0 };
     let f = Frame {
         t: theme(cx),
         wide: width >= WIDE,
         scale: cx.env().scale,
         safe: [top + bar, right, bottom.max(cx.keyboard_inset()), left],
+        moves,
         width,
         height,
         keyboard: cx.keyboard_inset() > 0.0,
@@ -55,6 +60,7 @@ pub fn root(s: &App, cx: &mut Cx<App>) -> El {
         if playing { body.child(bar_small(s, &f)).child(nav(s, &f)) } else { body.child(nav(s, &f)) }
     };
     let mut root = el().w_full().h_full().fill(f.t.bg)
+        .children(handle(&f))
         .child(body.pt(f.safe[0]).pr(f.safe[1]).pb(f.safe[2]).pl(f.safe[3]));
     if s.open && playing { root = root.child(now_playing(s, &f)) }
     if let Sheet::AddTo(song) = &s.sheet { root = root.child(add_to(s, &f, song)) }
@@ -63,6 +69,12 @@ pub fn root(s: &App, cx: &mut Cx<App>) -> El {
         BackGestureEvent::Committed => s.back(),
         _ => s.open || s.sheet != Sheet::None || matches!(s.page, Page::Album(_) | Page::Offline | Page::Export),
     })
+}
+
+/// The empty space at the top, down to the end of a page's header, moves the window, and a double click there zooms
+/// it. Goes into a layer before everything else, so buttons and text boxes are above it and keep their presses.
+fn handle(f: &Frame) -> Option<El> {
+    f.moves.then(|| el().key("handle").absolute(0.0, 0.0).w_full().h(f.safe[0] + L + HIT).window_drag())
 }
 
 /// A short message that goes away by itself: above the player, or at the top when the player is open.
@@ -564,7 +576,7 @@ fn now_playing(s: &App, f: &Frame) -> El {
     };
     col().key("now").absolute(0.0, 0.0).w_full().h_full().fill(f.t.bg).items_center().gap(L)
         .pt(f.safe[0] + S).pr(f.safe[1]).pb(f.safe[2] + L).pl(f.safe[3])
-        .child(head).child(body)
+        .children(handle(f)).child(head).child(body)
 }
 
 fn lyrics(s: &App, f: &Frame) -> El {
@@ -634,6 +646,64 @@ fn add_to(s: &App, f: &Frame, song: &Song) -> El {
         .fill(f.t.bg).border(1.0, f.t.line).scroll(ScrollSpec::default())
         .child(heading(f.t, "Add to")).child(queue).child(offline).children(rows).child(new)
         .modal(true, |s: &mut App| s.sheet = Sheet::None);
+    // Only as tall as a title bar, because a press anywhere else beside the card closes it.
+    let handle = handle(f).map(|x| x.h(TITLEBAR).modal_exempt(true));
     el().key("scrim").absolute(0.0, 0.0).w_full().h_full().fill(rune::Color::srgba(0x00000099)).center()
-        .pb(f.safe[2]).child(card)
+        .pb(f.safe[2]).children(handle).child(card)
+}
+
+#[cfg(all(test, feature = "dev"))]
+mod tests {
+    use super::*;
+    use rune::{AppSpec, Env, Runtime, TitlebarAction};
+
+    /// Presses a grid of points at the top of every scene, as the window of a Mac shows it.
+    #[test]
+    fn only_the_empty_top_of_a_window_moves_it() {
+        let data = std::env::temp_dir().join(format!("acomusic-handle-{}", std::process::id()));
+        // SAFETY: no other test in this program reads or changes the environment.
+        unsafe { std::env::set_var("RUNE_DIRS_ROOT", &data) };
+        for size in [(1080.0, 760.0), (360.0, 560.0)] {
+            for (name, scene) in crate::scenes::ALL {
+                let mut app = App::new(rune::App::new(AppSpec::without_init("acomusic", size, root)).handle());
+                scene(&mut app);
+                let layer = if app.sheet != Sheet::None { "scrim/" } else if app.open { "now/" } else { "" };
+                let height = if app.sheet != Sheet::None { TITLEBAR } else { S * 4.0 + L + HIT };
+                let mut rt = Runtime::new(app, root, size, Env::new(true, 2.0));
+                rt.set_titlebar_inset(78.0);
+                for _ in 0..90 { rt.frame(1.0 / 60.0); }
+                let all = rt.elements();
+                let mut controls = vec![];
+                for e in all.iter().filter(|e| e.path.contains(layer) && matches!(&*e.role, "button" | "textbox" | "slider")) {
+                    controls.push(e.rect);
+                    // The box drawn around a text field belongs to it.
+                    if e.path.ends_with("/search") || e.path.ends_with("/history") {
+                        let around = e.path.rsplit_once('/').unwrap().0;
+                        controls.push(all.iter().find(|x| x.path == around).unwrap().rect);
+                    }
+                }
+                assert!(!controls.is_empty(), "{name}: no controls found");
+                for y in (2..height as usize + 40).step_by(8).map(|y| y as f32) {
+                    for x in (6..size.0 as usize - 6).step_by(18).map(|x| x as f32) {
+                        let on = |r: &[f32; 4]| x >= r[0] && x < r[0] + r[2] && y >= r[1] && y < r[1] + r[3];
+                        let empty = y < height && !controls.iter().any(on);
+                        rt.pointer_move(x, y);
+                        rt.pointer_down(x, y);
+                        // Linux waits for the pointer to move first, a Mac doesn't.
+                        rt.pointer_move(x + 10.0, y);
+                        let moves = rt.take_titlebar_action() == Some(TitlebarAction::Drag);
+                        assert_eq!(moves, empty, "{name} at {size:?}: a press at {x}, {y}");
+                        rt.cancel_pointer();
+                    }
+                }
+                // In full screen, and on a phone, there is no window to move.
+                rt.set_titlebar_inset(0.0);
+                rt.frame(1.0 / 60.0);
+                rt.pointer_down(300.0, 4.0);
+                rt.pointer_move(310.0, 4.0);
+                assert_eq!(rt.take_titlebar_action(), None, "{name}: moves without a title bar");
+            }
+        }
+        std::fs::remove_dir_all(data).ok();
+    }
 }

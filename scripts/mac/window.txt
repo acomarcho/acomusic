@@ -1,0 +1,219 @@
+# Moves and resizes the window as the mouse would. `frame N` wants the app to have asked macOS N times to move the window,
+# and says WRONG if not: once for an empty place at the top, never for a button, a text box or a list. From there macOS
+# follows the real pointer, so here the window stays where it is.
+peek
+# results: beside the window's buttons, between or beside the page's own, on one of those, and below them.
+scene results
+wait 0.6
+drag 300 14 20 10
+wait 0.2
+frame 1
+drag 1060 80 20 10
+wait 0.2
+frame 1
+drag 500 78 40 0
+wait 0.2
+frame 0
+drag 540 300 0 10
+wait 0.2
+frame 0
+# library: beside the window's buttons, between or beside the page's own, on one of those, and below them.
+scene library
+wait 0.6
+drag 300 14 20 10
+wait 0.2
+frame 1
+drag 1060 80 20 10
+wait 0.2
+frame 1
+drag 928 78 0 90
+wait 0.2
+frame 0
+drag 540 300 0 10
+wait 0.2
+frame 0
+# album: beside the window's buttons, between or beside the page's own, on one of those, and below them.
+scene album
+wait 0.6
+drag 300 14 20 10
+wait 0.2
+frame 1
+drag 1060 80 20 10
+wait 0.2
+frame 1
+drag 228 78 0 90
+wait 0.2
+frame 0
+drag 540 300 0 10
+wait 0.2
+frame 0
+# offline: beside the window's buttons, between or beside the page's own, on one of those, and below them.
+scene offline
+wait 0.6
+drag 300 14 20 10
+wait 0.2
+frame 1
+drag 1060 80 20 10
+wait 0.2
+frame 1
+drag 228 78 0 90
+wait 0.2
+frame 0
+drag 540 300 0 10
+wait 0.2
+frame 0
+# export: beside the window's buttons, between or beside the page's own, on one of those, and below them.
+scene export
+wait 0.6
+drag 300 14 20 10
+wait 0.2
+frame 1
+drag 1060 80 20 10
+wait 0.2
+frame 1
+drag 228 78 0 90
+wait 0.2
+frame 0
+drag 540 300 0 10
+wait 0.2
+frame 0
+# history: beside the window's buttons, between or beside the page's own, on one of those, and below them.
+scene history
+wait 0.6
+drag 300 14 20 10
+wait 0.2
+frame 1
+drag 1060 80 20 10
+wait 0.2
+frame 1
+drag 500 78 40 0
+wait 0.2
+frame 0
+drag 540 300 0 10
+wait 0.2
+frame 0
+# now: beside the window's buttons, between or beside the page's own, on one of those, and below them.
+scene now
+wait 0.6
+drag 300 14 20 10
+wait 0.2
+frame 1
+drag 540 48 20 10
+wait 0.2
+frame 1
+drag 50 62 0 90
+wait 0.2
+frame 0
+drag 540 300 0 10
+wait 0.2
+frame 0
+# lyrics: beside the window's buttons, between or beside the page's own, on one of those, and below them.
+scene lyrics
+wait 0.6
+drag 300 14 20 10
+wait 0.2
+frame 1
+drag 540 48 20 10
+wait 0.2
+frame 1
+drag 50 62 0 90
+wait 0.2
+frame 0
+drag 540 300 0 10
+wait 0.2
+frame 0
+# queue: beside the window's buttons, between or beside the page's own, on one of those, and below them.
+scene queue
+wait 0.6
+drag 300 14 20 10
+wait 0.2
+frame 1
+drag 540 48 20 10
+wait 0.2
+frame 1
+drag 50 62 0 90
+wait 0.2
+frame 0
+drag 540 300 0 10
+wait 0.2
+frame 0
+# tune: beside the window's buttons, between or beside the page's own, on one of those, and below them.
+scene tune
+wait 0.6
+drag 300 14 20 10
+wait 0.2
+frame 1
+drag 540 48 20 10
+wait 0.2
+frame 1
+drag 50 62 0 90
+wait 0.2
+frame 0
+drag 540 300 0 10
+wait 0.2
+frame 0
+# Over the Add to sheet.
+scene add
+wait 0.6
+drag 300 14 20 10
+wait 0.2
+frame 1
+# Every edge and corner, inwards.
+behind
+wait 0.3
+frame 0
+# left
+drag 1 300 20 0
+wait 0.5
+frame 0
+# right
+drag -1 300 -20 0
+wait 0.5
+frame 0
+# top
+drag 540 1 0 20
+wait 0.5
+frame 0
+# bottom
+drag 540 -1 0 -20
+wait 0.5
+frame 0
+# top left
+drag 2 2 10 10
+wait 0.5
+frame 0
+# top right
+drag -2 2 -10 10
+wait 0.5
+frame 0
+# bottom left
+drag 2 -2 10 -10
+wait 0.5
+frame 0
+# bottom right
+drag -2 -2 -10 -10
+wait 0.5
+frame 0
+# as small as it gets
+drag -2 -2 -900 -700
+wait 0.5
+frame 0
+# A double click does what System Settings says, zoom unless changed, and the next one undoes it. The first press of each asks
+# to move.
+double 200 14
+wait 1
+frame 1
+double 200 14
+wait 1
+frame 1
+# The yellow button, a Dock click, then the red one.
+button 1
+wait 1
+frame 0
+reopen
+wait 1
+frame 0
+button 0
+wait 1
+frame 0
+quit

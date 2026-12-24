@@ -20,7 +20,6 @@ unsafe extern "C" {
 /// Keeps the window drawing without covering anyone's work: above the others, but past the right
 /// edge of the screen with only a strip showing. Rune stops drawing a window that is fully covered.
 pub fn peek(number: u32) {
-    type Id = *const AnyObject;
     // SAFETY: documented AppKit calls on the main thread.
     unsafe {
         let app: Id = msg_send![class!(NSApplication), sharedApplication];
@@ -36,7 +35,6 @@ pub fn peek(number: u32) {
 /// A left click in this app's window, `x` and `y` points from its top left. Only the window hears of it: the
 /// pointer stays where it is and no focus moves.
 pub fn click(number: u32, x: f64, y: f64) {
-    type Id = *const AnyObject;
     #[link(name = "System")]
     unsafe extern "C" {
         static _dispatch_main_q: c_void;
@@ -66,16 +64,114 @@ pub fn click(number: u32, x: f64, y: f64) {
     unsafe { dispatch_async_f(&raw const _dispatch_main_q, Box::into_raw(Box::new((number, x, y))).cast(), press) }
 }
 
+/// Presses at `from`, moves by `by` and lets go, `clicks` times. Unlike `click` this goes through the app's event queue, as the
+/// mouse does, so macOS's own frame around the page gets its share: the edges resize the window. `from` is in points from
+/// the window's top left, or from the right and bottom when negative. Says what is under it.
+pub fn drag(number: u32, from: (f64, f64), by: (f64, f64), clicks: usize) -> String {
+    record_moves(number);
+    // SAFETY: documented AppKit calls on the main thread. 1 is the button going down, 6 dragged, 2 up.
+    unsafe {
+        let (app, window) = this(number);
+        let frame: CGRect = msg_send![window, frame];
+        let place = |at: f64, size: f64| if at < 0.0 { size + at } else { at };
+        let (x, y) = (place(from.0, frame.size.width), frame.size.height - place(from.1, frame.size.height));
+        let content: Id = msg_send![window, contentView];
+        let around: Id = msg_send![content, superview];
+        let hit: Id = msg_send![around, hitTest: CGPoint { x, y }];
+        let post = |kind: usize, part: f64, click: usize| {
+            let event: Id = msg_send![class!(NSEvent), mouseEventWithType: kind as NSUInteger, location: CGPoint { x: x + by.0 * part, y: y - by.1 * part },
+                modifierFlags: 0 as NSUInteger, timestamp: mach_absolute_time() as f64 / 24e6, windowNumber: number as NSInteger,
+                context: std::ptr::null::<AnyObject>(), eventNumber: 0 as NSInteger, clickCount: click as NSInteger, pressure: 1.0f32];
+            let _: () = msg_send![app, postEvent: event, atStart: BOOL::default()];
+        };
+        for click in 1..=clicks {
+            post(1, 0.0, click);
+            if by != (0.0, 0.0) { for step in 1..=5 { post(6, f64::from(step) / 5.0, click) } }
+            post(2, 1.0, click);
+        }
+        let class: Id = msg_send![hit, className];
+        format!("on {}", text(class))
+    }
+}
+
+/// How often the app asked macOS to move its window with the mouse since the last look, and how the window is now.
+pub fn frame(number: u32) -> (u32, String) {
+    // SAFETY: documented AppKit getters on the main thread. 1 << 14 is a window in full screen.
+    unsafe {
+        let (_, window) = this(number);
+        let f: CGRect = msg_send![window, frame];
+        let style: NSUInteger = msg_send![window, styleMask];
+        let state = if from_objc_bool(msg_send![window, isMiniaturized]) { " minimized" } else if !from_objc_bool(msg_send![window, isVisible]) { " closed" } else if style & (1 << 14) != 0 { " full screen" }
+            else if from_objc_bool(msg_send![window, isZoomed]) { " zoomed" } else { "" };
+        (MOVES.take(), format!("{}x{} at {},{}{state}", f.size.width, f.size.height, f.origin.x, f.origin.y))
+    }
+}
+
+/// Presses one of the window's own three buttons: 0 closes, 1 minimizes, 2 zooms or goes to full screen.
+pub fn button(number: u32, which: usize) {
+    // SAFETY: documented AppKit calls on the main thread.
+    unsafe {
+        let button: Id = msg_send![this(number).1, standardWindowButton: which as NSUInteger];
+        let _: () = msg_send![button, performClick: std::ptr::null::<AnyObject>()];
+    }
+}
+
+/// Puts the whole window on the screen but behind every other one, so it can change size without getting in anyone's way.
+pub fn behind(number: u32) {
+    // SAFETY: documented AppKit calls on the main thread.
+    unsafe {
+        let window = this(number).1;
+        let _: () = msg_send![window, setLevel: 0 as NSInteger];
+        let _: () = msg_send![window, orderBack: std::ptr::null::<AnyObject>()];
+        let screen: Id = msg_send![class!(NSScreen), mainScreen];
+        let area: CGRect = msg_send![screen, visibleFrame];
+        let _: () = msg_send![window, setFrameOrigin: CGPoint { x: area.origin.x + 100.0, y: area.origin.y + 50.0 }];
+    }
+}
+
+thread_local!(static MOVES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) });
+
+/// Counts the requests to move the window instead of passing them on: macOS would follow the real pointer.
+fn record_moves(number: u32) {
+    extern "C" fn count(_: Id, _: rune_objc::Sel, event: Id) {
+        // macOS only follows the pointer from the event of the button going down.
+        // SAFETY: a documented getter of a live NSEvent, or of nothing.
+        let kind: NSUInteger = unsafe { msg_send![event, type] };
+        if kind == 1 { MOVES.set(MOVES.get() + 1) }
+    }
+    // SAFETY: a live window, and a method that takes one object and returns nothing.
+    unsafe { class_replaceMethod(object_getClass(this(number).1), sel!(performWindowDragWithEvent:), count as *const c_void, c"v@:@".as_ptr()) };
+}
+
+type Id = *const AnyObject;
+
+/// The app and its window.
+fn this(number: u32) -> (Id, Id) {
+    // SAFETY: documented AppKit getters on the main thread.
+    unsafe {
+        let app: Id = msg_send![class!(NSApplication), sharedApplication];
+        (app, msg_send![app, windowWithWindowNumber: number as NSInteger])
+    }
+}
+
+#[link(name = "objc")]
+unsafe extern "C" {
+    fn object_getClass(of: Id) -> *const c_void;
+    fn class_replaceMethod(class: *const c_void, name: rune_objc::Sel, run: *const c_void, types: *const std::ffi::c_char) -> *const c_void;
+}
+
+fn text(s: Id) -> String {
+    // SAFETY: a live NSString. Its UTF-8 lives until the pool drains, after this copy.
+    unsafe {
+        let c: *const std::ffi::c_char = msg_send![s, UTF8String];
+        if c.is_null() { String::new() } else { std::ffi::CStr::from_ptr(c).to_string_lossy().into_owned() }
+    }
+}
+
 /// Closes the system's open or save window as if `path` was chosen in it. Its inside belongs to another process, which takes no
 /// scripted clicks, so the panel is made to answer with `path`.
 pub fn choose(path: &str) {
     use std::cell::RefCell;
-    type Id = *const AnyObject;
-    #[link(name = "objc")]
-    unsafe extern "C" {
-        fn object_getClass(of: Id) -> *const c_void;
-        fn class_replaceMethod(class: *const c_void, name: rune_objc::Sel, run: *const c_void, types: *const std::ffi::c_char) -> *const c_void;
-    }
     thread_local!(static CHOSEN: RefCell<String> = const { RefCell::new(String::new()) });
     extern "C" fn url(_: Id, _: rune_objc::Sel) -> Id {
         let url = CHOSEN.with_borrow(|path| NSURL::file_url_with_path(&NSString::from_str(path)));
@@ -99,7 +195,6 @@ pub fn choose(path: &str) {
 }
 
 fn file_panel() -> Option<*const AnyObject> {
-    type Id = *const AnyObject;
     // SAFETY: documented AppKit getters on the main thread. An NSOpenPanel is an NSSavePanel too.
     unsafe {
         let app: Id = msg_send![class!(NSApplication), sharedApplication];
@@ -113,14 +208,6 @@ fn file_panel() -> Option<*const AnyObject> {
 
 /// Every menu item with a shortcut, such as `Quit acomusic (q)`.
 pub fn menu() -> Vec<String> {
-    type Id = *const AnyObject;
-    let text = |s: Id| -> String {
-        // SAFETY: an NSString's UTF-8 lives until the pool drains, after this copy.
-        unsafe {
-            let c: *const std::ffi::c_char = msg_send![s, UTF8String];
-            if c.is_null() { String::new() } else { std::ffi::CStr::from_ptr(c).to_string_lossy().into_owned() }
-        }
-    };
     let mut all = Vec::new();
     // SAFETY: documented AppKit getters on the main thread.
     unsafe {
@@ -142,7 +229,6 @@ pub fn menu() -> Vec<String> {
 
 /// Presses Cmd and `key` as the menu bar sees it. False when no menu item has that shortcut.
 pub fn cmd(key: &str) -> bool {
-    type Id = *const AnyObject;
     let (key, none) = (NSString::from_str(key), CGPoint { x: 0.0, y: 0.0 });
     // SAFETY: documented AppKit calls on the main thread. 10 is a key press, 1 << 20 is Cmd.
     unsafe {
