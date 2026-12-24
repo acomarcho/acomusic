@@ -61,9 +61,11 @@ cargo build --manifest-path app/Cargo.toml && scripts/test_ui.py    # taps throu
 scripts/shots.sh OUT_DIR 390x844             # a picture of every screen
 scripts/test_android.py                      # taps through the APK in an emulator, see the top of the file
 scripts/mac-drive.sh play                    # plays real songs on the Mac, silently, see the top of the file
-scripts/marathon.py streamed                 # 24 songs from start to natural end on the Mac, also: saved
-scripts/marathon_android.py streamed         # the same in the emulator, about 3 hours
+scripts/playback_mac.py                      # the short playback check on the Mac
+scripts/playback_android.py                  # the same in the emulator
 ```
+
+**A test run takes about 2 minutes and never more than 5**, for releases too. Builds don't count. So there are no runs of whole playlists here: the playback checks play one short song from start to natural end and jump near the end of longer ones. They can't see trouble in the middle of a long song.
 
 Please don't run live searches in a loop. YouTube blocks the whole network address for a while, and it happened to us.
 
