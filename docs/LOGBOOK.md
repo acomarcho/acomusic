@@ -517,8 +517,8 @@ Marchotridyo, after using it on the Mac: the speed slider should move by 0.05; t
 
 | Check | Where | Result |
 |---|---|---|
-| Rust app tests | Linux | 14 of 14 |
-| Button tests (`test_ui.py`) | headless | 38 of 38 |
+| Rust app tests, with the window fix of #8 in | Linux | 15 of 15 |
+| Button tests (`test_ui.py`), with #8 in | headless | 38 of 38 |
 | `tune` script, dark and light | the real Mac app | pass, 36 s each |
 | `repeat_one_at_another_pitch_and_speed` | Android emulator | pass on the second try; the first pressed play while the song was still downloading |
 | `lock_screen_buttons` | Android emulator | pass in all three runs |
