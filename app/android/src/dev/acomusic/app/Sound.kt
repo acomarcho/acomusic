@@ -115,7 +115,7 @@ class Sound : Service() {
             .build())
         session.setPlaybackState(PlaybackState.Builder()
             // Not "buffering" while it waits for bytes: Android then takes the pause button away.
-            .setState(if (now.on) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED, now.at, if (now.waits) 0f else 1f)
+            .setState(if (now.on) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED, now.at, now.speed)
             .setActions(PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or
                 PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS or PlaybackState.ACTION_SEEK_TO)
             .build())

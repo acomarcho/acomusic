@@ -54,6 +54,9 @@ impl Reader {
         MediaSource::Stream(MediaStream::new(self.clone()))
     }
 
+    /// Whether the first `bytes` of the file are here, so reading them doesn't wait.
+    pub fn has(&self, bytes: u64) -> bool { *self.sound.have() >= bytes }
+
     pub fn close(&self) {
         // Under the lock, so a reader can't miss it between its look at the flag and its wait.
         let _have = self.sound.have();

@@ -6,11 +6,17 @@ version = 4
 name = "acomusic"
 version = "0.2.0"
 dependencies = [
+ "acomusic-stretch",
  "rune",
+ "rune-audio",
  "rune-core",
  "rune-json",
  "rune-objc",
 ]
+
+[[package]]
+name = "acomusic-stretch"
+version = "0.1.0"
 
 [[package]]
 name = "bumpalo"
@@ -172,6 +178,11 @@ dependencies = [
 
 [[package]]
 name = "rune-alloc"
+version = "0.1.0"
+source = "git+https://github.com/anomalyco/rune?rev=6e57ad774e94b3409cd24ba138678b43e7e9ff5a#6e57ad774e94b3409cd24ba138678b43e7e9ff5a"
+
+[[package]]
+name = "rune-audio"
 version = "0.1.0"
 source = "git+https://github.com/anomalyco/rune?rev=6e57ad774e94b3409cd24ba138678b43e7e9ff5a#6e57ad774e94b3409cd24ba138678b43e7e9ff5a"
 

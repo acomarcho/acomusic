@@ -19,6 +19,8 @@ drive = []
 rune = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a", default-features = false, features = [
     "full-runtime", "text-full", "text-edit", "icons", "jpeg", "media", "virtual-list",
 ] }
+rune-audio = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a" }
+acomusic-stretch = { path = "stretch" }
 rune-json = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a" }
 
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -51,3 +53,10 @@ lto = "fat"
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# Changing the pitch and speed is the only heavy work in here.
+[profile.release.package.acomusic-stretch]
+opt-level = 3
+
+[profile.release.package.rune-audio]
+opt-level = 3
