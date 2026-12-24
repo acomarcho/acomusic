@@ -1,4 +1,4 @@
-# pulse
+# acomusic
 
 A small YouTube Music player for macOS and Android. No account, no ads.
 
@@ -22,8 +22,8 @@ What someone downloads, and what it is made of.
 
 | | Download | Rust + Rune | Blood |
 |---|---|---|---|
-| Mac | 9.28 MB (`.app` unpacked: 14.85 MB) | one binary, 14.82 MB | inside it |
-| Android APK | 8.80 MB | 13.93 MB unpacked | 1.27 MB unpacked |
+| Mac | 9.28 MB (`.app` unpacked: 14.82 MB) | one binary, 14.79 MB | inside it |
+| Android APK | 8.80 MB | 13.93 MB unpacked | 1.26 MB unpacked |
 
 Most of it is Rune's own runtime. The Blood half, with its own HTTPS client, is a little over 1 MB.
 
@@ -44,7 +44,7 @@ Needs Rust 1.99.1 and Blood 0.0.19.
 
 ```sh
 cargo run --manifest-path app/Cargo.toml     # run it here
-scripts/build-mac.sh                         # Pulse.app
+scripts/build-mac.sh                         # acomusic.app
 scripts/build-android.sh                     # signed arm64 APK
 ```
 

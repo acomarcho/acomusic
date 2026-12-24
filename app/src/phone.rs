@@ -26,7 +26,7 @@ pub fn tell(s: &App) {
 }
 
 #[unsafe(no_mangle)]
-extern "system" fn Java_dev_pulse_app_Sound_next(env: *mut JNIEnv, _: jclass) -> jstring {
+extern "system" fn Java_dev_acomusic_app_Sound_next(env: *mut JNIEnv, _: jclass) -> jstring {
     let mut now = NEWS.wait_while(NOW.lock().unwrap(), |now| now.is_none()).unwrap();
     let text: Vec<u16> = now.take().unwrap_or_default().encode_utf16().collect();
     // SAFETY: Java passes its own live `env`, and `text` outlives the call that copies it.
@@ -34,7 +34,7 @@ extern "system" fn Java_dev_pulse_app_Sound_next(env: *mut JNIEnv, _: jclass) ->
 }
 
 #[unsafe(no_mangle)]
-extern "system" fn Java_dev_pulse_app_Sound_press(_: *mut JNIEnv, _: jclass, what: jint, ms: jlong) {
+extern "system" fn Java_dev_acomusic_app_Sound_press(_: *mut JNIEnv, _: jclass, what: jint, ms: jlong) {
     let Some(app) = APP.lock().unwrap().clone() else { return };
     app.update(move |s, _| {
         match what {

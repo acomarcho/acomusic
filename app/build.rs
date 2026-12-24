@@ -10,18 +10,18 @@ fn main() {
     let blood = env::var("BLOOD").unwrap_or_else(|_| format!("{}/.blood/bin/blood", env::var("HOME").unwrap()));
     let android = env::var("CARGO_CFG_TARGET_OS").unwrap() == "android";
     let (emit, file, kind) = if android {
-        ("cdylib", "libpulse_core.so", "dylib")
+        ("cdylib", "libacomusic_core.so", "dylib")
     } else {
-        ("staticlib", "libpulse_core.a", "static")
+        ("staticlib", "libacomusic_core.a", "static")
     };
     // Blood 0.0.19 can't link-time optimise on a Mac: "use of undefined value '@llvm.fshr.i64'".
     let lto = if cfg!(target_os = "macos") { "off" } else { "full" };
     let mut cmd = Command::new(blood);
-    cmd.current_dir(&core).args(["build", "pulse", "--release", "--opt", "z", "--lto", lto, "--emit", emit, "-o"]).arg(Path::new(&out).join(file));
+    cmd.current_dir(&core).args(["build", "acomusic", "--release", "--opt", "z", "--lto", lto, "--emit", emit, "-o"]).arg(Path::new(&out).join(file));
     if android {
         cmd.args(["--target", "android-arm64"]);
     }
     assert!(cmd.status().expect("run blood").success(), "the Blood core did not build");
     println!("cargo:rustc-link-search=native={out}");
-    println!("cargo:rustc-link-lib={kind}=pulse_core");
+    println!("cargo:rustc-link-lib={kind}=acomusic_core");
 }

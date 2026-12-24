@@ -1,4 +1,4 @@
-//! Named screens for headless screenshots: `pulse --snap out.png --scene results`.
+//! Named screens for headless screenshots: `acomusic --snap out.png --scene results`.
 //! The songs are a saved YouTube Music reply, so pictures don't depend on (or bother) its search.
 //! Everything else goes through the same core calls as the app. Left out of shipped builds.
 

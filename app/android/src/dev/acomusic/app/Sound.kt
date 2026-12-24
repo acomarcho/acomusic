@@ -1,4 +1,4 @@
-package dev.pulse.app
+package dev.acomusic.app
 
 import android.app.Notification
 import android.app.NotificationChannel
@@ -67,10 +67,10 @@ class Sound : Service() {
         getSystemService(NotificationManager::class.java).createNotificationChannel(
             NotificationChannel(CHANNEL, "Now playing", NotificationManager.IMPORTANCE_LOW))
         // Songs change while the screen is off, and nothing else keeps the phone awake in between.
-        awake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "pulse:sound")
+        awake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "acomusic:sound")
         awake.setReferenceCounted(false)
         audio = getSystemService(AudioManager::class.java)
-        session = MediaSession(this, "pulse")
+        session = MediaSession(this, "acomusic")
         session.setCallback(object : MediaSession.Callback() {
             override fun onPlay() = press(PLAY, 0)
             override fun onPause() = press(PAUSE, 0)

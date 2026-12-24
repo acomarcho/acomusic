@@ -1,7 +1,7 @@
-namespace pulse
+namespace acomusic
 
 shareable extern service Resolver {
-    fn lookup(host: std.ffi.CStr, mut out: [u8]) -> i64 = "pulse_lookup"
+    fn lookup(host: std.ffi.CStr, mut out: [u8]) -> i64 = "acomusic_lookup"
 }
 
 /// `http.DnsLookup`, except on Android, where `dns.c` answers. Blood 0.0.19 reads Android's

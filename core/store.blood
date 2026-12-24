@@ -1,4 +1,4 @@
-namespace pulse
+namespace acomusic
 
 const HISTORY_MAX: u64 = 5000
 

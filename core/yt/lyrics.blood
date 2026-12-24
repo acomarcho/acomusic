@@ -2,7 +2,7 @@
 ///
 /// YouTube Music's own come first. Of 159 songs it either had them synced or not at all. LRCLIB fills
 /// in vocal songs YouTube lacks, but limits how often you may ask, so it only hears about those.
-namespace pulse.yt
+namespace acomusic.yt
 
 /// `source` says who to credit. No lyrics is an empty list, not an error.
 @derive(std.Json, Eq, Show)
@@ -15,7 +15,7 @@ pub struct Line { pub ms: u64, pub text: str }
 /// Only the Android app is sent timed lyrics.
 const ANDROID: str = r#""clientName":"ANDROID_MUSIC","clientVersion":"7.21.50","androidSdkVersion":30,"hl":"en","gl":"US""#
 
-pub fn lyrics(song: pulse.Song) -> Lyrics needs { http.Client } fails { Error } {
+pub fn lyrics(song: acomusic.Song) -> Lyrics needs { http.Client } fails { Error } {
     let own = from_youtube(song.id)?
     if own.lines.is_empty() { from_lrclib(song)? } else { own }
 }
@@ -55,7 +55,7 @@ fn lyrics_page(reply: std.json.Value) -> Option<str> {
     .None
 }
 
-fn from_lrclib(song: pulse.Song) -> Lyrics needs { http.Client } fails { Error } {
+fn from_lrclib(song: acomusic.Song) -> Lyrics needs { http.Client } fails { Error } {
     let url = "https://lrclib.net/api/get?duration=${song.secs}&track_name="
     std.url.encode_component(mut url, song.title)
     url.push("&artist_name=")

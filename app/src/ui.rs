@@ -1,4 +1,4 @@
-//! The design system. Every size, colour, radius and type style in pulse comes from here, and the
+//! The design system. Every size, colour, radius and type style in acomusic comes from here, and the
 //! screens only combine these pieces, so nothing can drift.
 
 use crate::{App, core::Song, icons};

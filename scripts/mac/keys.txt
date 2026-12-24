@@ -1,4 +1,4 @@
-# Media keys. The first one must land in Pulse, or the script stops before it can start another app.
+# Media keys. The first one must land in acomusic, or the script stops before it can start another app.
 album 0
 until playing 0
 wait 2

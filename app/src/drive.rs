@@ -1,7 +1,7 @@
 //! Runs a list of commands against the real app and logs what it does, for tests on a machine
 //! nobody may touch. Only in builds with `--features drive`, which also keep the player silent.
 //!
-//! `Pulse --drive SCRIPT --log FILE`, one command a line. See scripts/mac/*.txt.
+//! `acomusic --drive SCRIPT --log FILE`, one command a line. See scripts/mac/*.txt.
 
 use crate::{App, Load, Page, Side, core::{self, Change, Repeat}, view};
 use rune::{AppHandle, Tx};

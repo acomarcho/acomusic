@@ -1,21 +1,21 @@
-namespace pulse
+namespace acomusic
 
 /// Sends one request and writes the reply to `out`. Returns the bytes written, or minus the size
 /// needed when `out` is too small. Zero means the call trapped. Blocks for as long as the network
 /// takes, so searches, streams and lyrics belong off the UI thread.
-@export("pulse_call")
-pub fn pulse_call(dir: [u8], req: [u8], mut out: [u8]) -> i64 {
+@export("acomusic_call")
+pub fn acomusic_call(dir: [u8], req: [u8], mut out: [u8]) -> i64 {
     provide { std.sys.Host, Names, http.ClientFetch(http.ClientFetchConfig.default()) } {
         let reply = call(std.text.from_utf8_slice(dir) ?? "", std.text.from_utf8_slice(req) ?? "")
         put(std.bytes.of_str(reply), mut out)
     }
 }
 
-/// Fetches an https URL into `out`, for cover art. Same return values as [[pulse_call]].
-@export("pulse_fetch")
-pub fn pulse_fetch(url: [u8], mut out: [u8]) -> i64 {
+/// Fetches an https URL into `out`, for cover art. Same return values as [[acomusic_call]].
+@export("acomusic_fetch")
+pub fn acomusic_fetch(url: [u8], mut out: [u8]) -> i64 {
     provide { std.sys.Host, Names, http.ClientFetch(http.ClientFetchConfig.default()) } {
-        let r = pulse.yt.send(http.ClientRequest.get(std.text.from_utf8_slice(url) ?? ""), "") ?? return 0
+        let r = acomusic.yt.send(http.ClientRequest.get(std.text.from_utf8_slice(url) ?? ""), "") ?? return 0
         if r.is_ok() { put(r.body, mut out) } else { 0 }
     }
 }

@@ -8,7 +8,7 @@
 #include <string.h>
 #include <sys/socket.h>
 
-long long pulse_lookup(const char *host, char *out, size_t cap) {
+long long acomusic_lookup(const char *host, char *out, size_t cap) {
     struct addrinfo hints = {.ai_family = AF_INET, .ai_socktype = SOCK_STREAM}, *list;
     size_t n = 0;
     if (getaddrinfo(host, NULL, &hints, &list) != 0) return 0;
@@ -21,7 +21,7 @@ long long pulse_lookup(const char *host, char *out, size_t cap) {
     return (long long)n;
 }
 #else
-long long pulse_lookup(const char *host, char *out, size_t cap) {
+long long acomusic_lookup(const char *host, char *out, size_t cap) {
     (void)host, (void)out, (void)cap;
     return 0;
 }

@@ -1,4 +1,4 @@
-namespace pulse
+namespace acomusic
 
 /// One request from the app. The wire shape is `{"op":"play","songs":[..],"at":0}`.
 @derive(std.Json)
@@ -35,7 +35,7 @@ pub enum ApiError {
     BadRequest
     NotFound
     Store { why: StoreError }
-    YouTube { why: pulse.yt.Error }
+    YouTube { why: acomusic.yt.Error }
 }
 
 /// Answers `{"ok":..}` or `{"err":".."}`. Never traps on bad input. `"refused":true` marks a song
@@ -76,9 +76,9 @@ fn handle(dir: str, move req: Request) -> str needs { std.sys.Fs, std.sys.Clock,
             }
             return "null"
         }
-        .Search { query } => return std.json.encode(online(try pulse.yt.search(query))?)
+        .Search { query } => return std.json.encode(online(try acomusic.yt.search(query))?)
         .Stream { id } => return std.json.encode(stream(dir, id)?)
-        .Lyrics { song } => return std.json.encode(online(try pulse.yt.lyrics(song))?)
+        .Lyrics { song } => return std.json.encode(online(try acomusic.yt.lyrics(song))?)
         _ => {}
     }
     let s = stored(try load_state(dir))?
@@ -88,16 +88,16 @@ fn handle(dir: str, move req: Request) -> str needs { std.sys.Fs, std.sys.Clock,
 }
 
 /// Only some visitor ids give links that play to the end, so a good one is kept for next time.
-fn stream(dir: str, id: str) -> pulse.yt.Stream needs { std.sys.Fs, http.Client } fails { ApiError } {
+fn stream(dir: str, id: str) -> acomusic.yt.Stream needs { std.sys.Fs, http.Client } fails { ApiError } {
     let path = std.path.join(dir, "visitor")
     let known = std.sys.Fs.read_text(path) ?? ""
     let visitor = known.clone()
-    let found = online(try pulse.yt.stream(id, mut visitor))?
+    let found = online(try acomusic.yt.stream(id, mut visitor))?
     if visitor != known { std.sys.write_text(path, visitor) ?? () }
     found
 }
 
-fn online<T>(move r: Result<T, pulse.yt.Error>) -> T fails { ApiError } {
+fn online<T>(move r: Result<T, acomusic.yt.Error>) -> T fails { ApiError } {
     match move r {
         .Ok(v) => v
         .Err(why) => fail .YouTube { why }

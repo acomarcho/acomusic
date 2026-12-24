@@ -1,7 +1,7 @@
-/// Live check against YouTube: `blood run pulse.yt.cli.main -- "song one" "song two"`.
+/// Live check against YouTube: `blood run acomusic.yt.cli.main -- "song one" "song two"`.
 ///
 /// It downloads the end of each song, because a bad link only fails after the first 1 MB or so.
-namespace pulse.yt.cli
+namespace acomusic.yt.cli
 
 const SONGS: [str; 8] = [
     "nujabes feather", "taylor swift cruel summer", "yoasobi idol", "bad bunny dtmf"
@@ -29,17 +29,17 @@ pub fn main() -> u8 fails { std.sys.IoError } {
     }
 }
 
-fn check(query: str, mut visitor: str) -> str needs { http.Client } fails { pulse.yt.Error } {
-    let found = pulse.yt.search(query)?
+fn check(query: str, mut visitor: str) -> str needs { http.Client } fails { acomusic.yt.Error } {
+    let found = acomusic.yt.search(query)?
     let .Some(song) = found.get_view(0) else { fail .Refused { why: "no results" } }
-    let s = pulse.yt.stream(song.id, mut visitor)?
+    let s = acomusic.yt.stream(song.id, mut visitor)?
     let (status, got) = tail(s)?
     if status != 206 || got != TAIL { fail .Network { why: "end of file: status $status, $got bytes" } }
-    let words = pulse.yt.lyrics(song)?
+    let words = acomusic.yt.lyrics(song)?
     "$song\n  ${s.bytes} bytes, ${s.secs} s, end of file 206 with $got bytes\n  ${words.lines.len()} lyric lines, synced ${words.synced}, from \"${words.source}\"\n "
 }
 
-fn tail(s: pulse.yt.Stream) -> (u16, u64) needs { http.Client } fails { pulse.yt.Error } {
-    let r = pulse.yt.send(http.ClientRequest.get(s.url), "bytes=${s.bytes - TAIL}-${s.bytes - 1}")?
+fn tail(s: acomusic.yt.Stream) -> (u16, u64) needs { http.Client } fails { acomusic.yt.Error } {
+    let r = acomusic.yt.send(http.ClientRequest.get(s.url), "bytes=${s.bytes - TAIL}-${s.bytes - 1}")?
     (r.status, r.body.len())
 }

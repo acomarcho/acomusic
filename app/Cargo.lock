@@ -3,6 +3,16 @@
 version = 4
 
 [[package]]
+name = "acomusic"
+version = "0.1.0"
+dependencies = [
+ "rune",
+ "rune-core",
+ "rune-json",
+ "rune-objc",
+]
+
+[[package]]
 name = "bumpalo"
 version = "3.20.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -82,16 +92,6 @@ version = "0.1.0"
 source = "git+https://github.com/anomalyco/rune?rev=6e57ad774e94b3409cd24ba138678b43e7e9ff5a#6e57ad774e94b3409cd24ba138678b43e7e9ff5a"
 dependencies = [
  "libc",
-]
-
-[[package]]
-name = "pulse"
-version = "0.1.0"
-dependencies = [
- "rune",
- "rune-core",
- "rune-json",
- "rune-objc",
 ]
 
 [[package]]

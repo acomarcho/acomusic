@@ -1,4 +1,4 @@
-namespace pulse
+namespace acomusic
 
 /// What is playing and what comes next. `at` is `.None` until something has been played,
 /// and stays on the last song when playback runs out.

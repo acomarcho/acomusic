@@ -1,5 +1,5 @@
 /// Asking a server and picking values out of its deeply nested replies.
-namespace pulse.yt
+namespace acomusic.yt
 
 /// Calls a YouTube endpoint as `client`. `ask` is the rest of the JSON body.
 fn post(url: str, fields: str, client: str, ask: str) -> std.json.Value needs { http.Client } fails { Error } {

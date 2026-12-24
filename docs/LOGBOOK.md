@@ -1,4 +1,6 @@
-# pulse logbook
+# acomusic logbook
+
+The app was called pulse until 2026-12-23. Older notes and the v0.1.0 release still use that name. The app id changed from `dev.pulse.app` to `dev.acomusic.app`, so Android installs it as a new app: the old one stays, and albums saved in it don't move over.
 
 ## Goal
 A YouTube Music client with no account and no ads, written in Blood (all logic) and Rune (all UI).

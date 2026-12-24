@@ -1,4 +1,4 @@
-namespace pulse
+namespace acomusic
 
 @derive(std.Json, Eq, Show)
 pub struct Song {

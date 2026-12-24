@@ -4,8 +4,8 @@ use rune_json::{Node, Value, json};
 use std::{path::PathBuf, sync::OnceLock};
 
 unsafe extern "C" {
-    fn pulse_call(dir: *const u8, dir_len: usize, req: *const u8, req_len: usize, out: *mut u8, cap: usize) -> i64;
-    fn pulse_fetch(url: *const u8, url_len: usize, out: *mut u8, cap: usize) -> i64;
+    fn acomusic_call(dir: *const u8, dir_len: usize, req: *const u8, req_len: usize, out: *mut u8, cap: usize) -> i64;
+    fn acomusic_fetch(url: *const u8, url_len: usize, out: *mut u8, cap: usize) -> i64;
 }
 
 /// Room for the largest reply. Zeroed pages cost nothing until used, and one fixed size means a
@@ -92,7 +92,7 @@ fn call<T>(req: Value, decode: impl FnOnce(Node<'_>) -> Option<T>) -> Result<T, 
     let req = rune_json::to_string(&req)?;
     // SAFETY: both inputs and the output outlive the call, and Blood writes at most `cap` bytes.
     let reply = read(REPLY_MAX, |out, cap| unsafe {
-        pulse_call(dir.as_ptr(), dir.len(), req.as_ptr(), req.len(), out, cap)
+        acomusic_call(dir.as_ptr(), dir.len(), req.as_ptr(), req.len(), out, cap)
     })?;
     let text = String::from_utf8(reply)?;
     let doc = rune_json::parse(&text)?;
@@ -111,7 +111,7 @@ pub fn fetch(url: &str, cap: usize) -> Result<Vec<u8>, String> {
     #[cfg(feature = "drive")]
     let began = std::time::Instant::now();
     // SAFETY: as in `call`.
-    let got = read(cap, |out, cap| unsafe { pulse_fetch(url.as_ptr(), url.len(), out, cap) });
+    let got = read(cap, |out, cap| unsafe { acomusic_fetch(url.as_ptr(), url.len(), out, cap) });
     #[cfg(feature = "drive")]
     eprintln!("fetch {:.2}s {:?} ...{}", began.elapsed().as_secs_f64(), got.as_ref().map(Vec::len), &url[url.len().saturating_sub(40)..]);
     got
@@ -231,9 +231,9 @@ pub fn history(query: &str) -> Result<Vec<Play>, Trouble> {
     })
 }
 
-/// Test runs set `PULSE_OFFLINE` so they never ask YouTube for songs or searches.
+/// Test runs set `ACOMUSIC_OFFLINE` so they never ask YouTube for songs or searches.
 fn offline() -> Result<(), Trouble> {
-    if cfg!(feature = "dev") && std::env::var_os("PULSE_OFFLINE").is_some() { return Err("offline".into()) }
+    if cfg!(feature = "dev") && std::env::var_os("ACOMUSIC_OFFLINE").is_some() { return Err("offline".into()) }
     Ok(())
 }
 

@@ -1,4 +1,4 @@
-namespace pulse
+namespace acomusic
 
 fn song(id: str) -> Song {
     Song { id: id.clone(), title: "Title $id", artist: "Nujabes", secs: 100 }

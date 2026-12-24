@@ -1,7 +1,7 @@
 /// YouTube Music without an account. Every call blocks.
 ///
 /// Requests name the reply fields they want (`fields=`), which cuts a lyrics reply from 634 KB to 5 KB.
-namespace pulse.yt
+namespace acomusic.yt
 
 @derive(Eq, Show)
 pub enum Error {
@@ -33,12 +33,12 @@ pub fn visitor() -> str needs { http.Client } fails { Error } {
 }
 
 /// Songs matching `query`, best first. No match is an empty list.
-pub fn search(query: str) -> Vec<pulse.Song> needs { http.Client } fails { Error } {
+pub fn search(query: str) -> Vec<acomusic.Song> needs { http.Client } fails { Error } {
     let fields = "contents.tabbedSearchResultsRenderer.tabs.tabRenderer.content.sectionListRenderer.contents.musicShelfRenderer.contents.musicResponsiveListItemRenderer(playlistItemData.videoId,thumbnail.musicThumbnailRenderer.thumbnail.thumbnails.url,flexColumns.musicResponsiveListItemFlexColumnRenderer.text.runs(text,navigationEndpoint.browseEndpoint.browseId))"
     // `params` is YouTube's code for the "Songs" filter.
     let ask = "\"query\":${std.json.encode(query)},\"params\":\"EgWKAQIIAWoKEAkQBRAKEAMQBA==\""
     let reply = post("$MUSIC/search", fields, WEB, ask)?
-    let songs: Vec<pulse.Song> = []
+    let songs: Vec<acomusic.Song> = []
     let .Some(rows) = find(reply, "musicShelfRenderer") else { return songs }
     let .Some(list) = rows.get_view("contents") else { return songs }
     for i in 0..list.len() {
@@ -49,11 +49,11 @@ pub fn search(query: str) -> Vec<pulse.Song> needs { http.Client } fails { Error
 }
 
 /// Rows without an id can't be played, so they give `.None`.
-fn song_from(row: std.json.Value) -> Option<pulse.Song> {
+fn song_from(row: std.json.Value) -> Option<acomusic.Song> {
     let id = text(row, "videoId")?
     let columns = find(row, "flexColumns")?
     let title = text(find(columns.at_view(0)?, "runs")?, "text")?
-    let s = pulse.Song { id, title, art: cover(row) }
+    let s = acomusic.Song { id, title, art: cover(row) }
     // The second column reads "Artist & Artist • Album • 3:59", split into pieces.
     let runs = find(columns.at_view(1)?, "runs")?
     let part: u64 = 0
@@ -84,7 +84,7 @@ fn cover(row: std.json.Value) -> str {
 /// keep what's in it afterwards.
 pub fn stream(id: str, mut visitor: str) -> Stream needs { http.Client } fails { Error } {
     for _ in 0..VISITOR_TRIES {
-        if visitor.is_empty() { visitor = pulse.yt.visitor()? }
+        if visitor.is_empty() { visitor = acomusic.yt.visitor()? }
         if link(id, visitor)? is .Some(s) && reaches_end(s)? { return s }
         visitor = ""
     }

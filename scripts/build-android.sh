@@ -3,13 +3,13 @@
 #   scripts/build-android.sh            build
 #   scripts/build-android.sh --install  build, then install and open it in the emulator
 # For testing only:
-#   PULSE_OPEN=1   the same code, but scripts/test_android.py can get into the app's data folder
-#   PULSE_QUICK=1  that, and skip the slow link step (a bigger APK)
+#   ACOMUSIC_OPEN=1   the same code, but scripts/test_android.py can get into the app's data folder
+#   ACOMUSIC_QUICK=1  that, and skip the slow link step (a bigger APK)
 # Without RUNE_ANDROID_KEYSTORE and RUNE_ANDROID_STORE_PASS it signs with a debug key.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 app=$root/app
-work=${PULSE_WORK:-$HOME/bloodtube-work}
+work=${ACOMUSIC_WORK:-$HOME/bloodtube-work}
 export ANDROID_HOME=${ANDROID_HOME:-$work/android-sdk}
 export ANDROID_NDK_HOME=${ANDROID_NDK_HOME:-$(ls -d "$ANDROID_HOME"/ndk/* | sort -V | tail -1)}
 export PATH=$HOME/.blood/bin:$HOME/.cargo/bin:$work/rune-cli/bin:$ANDROID_HOME/kotlinc/bin:$PATH
@@ -17,17 +17,17 @@ export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$work/android-target}
 out=$CARGO_TARGET_DIR/apk
 libs=$CARGO_TARGET_DIR/extra/lib/arm64-v8a
 open=()
-apk=$out/pulse.apk
+apk=$out/acomusic.apk
 tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
 strip=$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip
 mkdir -p "$libs" "$out"
 
-if [ -n "${PULSE_QUICK:-}" ]; then
+if [ -n "${ACOMUSIC_QUICK:-}" ]; then
   export CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 CARGO_PROFILE_RELEASE_OPT_LEVEL=1
-  PULSE_OPEN=1
+  ACOMUSIC_OPEN=1
 fi
-if [ -n "${PULSE_OPEN:-}" ]; then
-  apk=$out/pulse-open.apk
+if [ -n "${ACOMUSIC_OPEN:-}" ]; then
+  apk=$out/acomusic-open.apk
   sed 's/android:allowBackup=/android:debuggable="true" &/' "$app/android/AndroidManifest.xml" > "$CARGO_TARGET_DIR/open.xml"
   open=(--android-manifest "$CARGO_TARGET_DIR/open.xml")
 fi
@@ -47,17 +47,17 @@ export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-C force-unwind-tables=no -
 echo "== Blood, Rust, Kotlin and APK"
 # Quiets a JDK 25 warning from apksigner.
 export JAVA_TOOL_OPTIONS=--enable-native-access=ALL-UNNAMED
-# The library check only knows NDK libraries, so it would reject libpulse_core.so.
+# The library check only knows NDK libraries, so it would reject libacomusic_core.so.
 log=$CARGO_TARGET_DIR/build.log
 rune android build --manifest-path "$app/Cargo.toml" --release --strip symbols \
   --skip-so-check "${open[@]}" -o "$out" > "$log" 2>&1 || { tail -40 "$log" >&2; exit 1; }
 
-echo "== Add libpulse_core.so and sign"
+echo "== Add libacomusic_core.so and sign"
 # rune packs one library per ABI, so the Blood library goes in afterwards.
-core=$(ls -t "$CARGO_TARGET_DIR"/aarch64-linux-android/release/build/pulse-*/out/libpulse_core.so | head -1)
-"$strip" --strip-all "$core" -o "$libs/libpulse_core.so"
-cp "$out/pulse-arm64-v8a.apk" "$out/unaligned.apk"
-(cd "$CARGO_TARGET_DIR/extra" && zip -q -9 "$out/unaligned.apk" lib/arm64-v8a/libpulse_core.so)
+core=$(ls -t "$CARGO_TARGET_DIR"/aarch64-linux-android/release/build/acomusic-*/out/libacomusic_core.so | head -1)
+"$strip" --strip-all "$core" -o "$libs/libacomusic_core.so"
+cp "$out/acomusic-arm64-v8a.apk" "$out/unaligned.apk"
+(cd "$CARGO_TARGET_DIR/extra" && zip -q -9 "$out/unaligned.apk" lib/arm64-v8a/libacomusic_core.so)
 "$tools/zipalign" -f -P 16 4 "$out/unaligned.apk" "$apk"
 if [ -n "${RUNE_ANDROID_KEYSTORE:-}" ]; then
   "$tools/apksigner" sign --ks "$RUNE_ANDROID_KEYSTORE" --ks-pass env:RUNE_ANDROID_STORE_PASS \
@@ -77,5 +77,5 @@ printf '%-34s %9d bytes\n' "total APK" "$(stat -c %s "$apk")"
 echo "$apk"
 
 if [ "${1:-}" = --install ]; then
-  "$root/scripts/android-install.sh" "$apk" dev.pulse.app/.Screen
+  "$root/scripts/android-install.sh" "$apk" dev.acomusic.app/.Screen
 fi

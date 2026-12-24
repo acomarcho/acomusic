@@ -1,4 +1,4 @@
-namespace pulse.yt
+namespace acomusic.yt
 
 /// Every endpoint answers as it did for a song that works.
 fn all_well() needs { http.ClientStubCtrl } {
@@ -11,8 +11,8 @@ fn all_well() needs { http.ClientStubCtrl } {
     http.ClientStubCtrl.on_post("$api/browse", 200, LYRICS)
 }
 
-fn song(title: str, artist: str) -> pulse.Song {
-    pulse.Song { id: "9RfVp-GhKfs", title: title.clone(), artist: artist.clone(), secs: 197 }
+fn song(title: str, artist: str) -> acomusic.Song {
+    acomusic.Song { id: "9RfVp-GhKfs", title: title.clone(), artist: artist.clone(), secs: 197 }
 }
 
 fn asked(path: str) -> u64 needs { http.ClientStubCtrl } {
@@ -42,7 +42,7 @@ test "search reads title, artists, album, length and cover" {
         all_well()
         let songs = search("say \"feather\"")?
         assert songs.len() == 3
-        assert songs[0] == pulse.Song {
+        assert songs[0] == acomusic.Song {
             id: "0_M2JX-Olv8", title: "Feather (feat. Cise Starr & Akin Yai)", artist: "Nujabes", album: "Modal Soul", secs: 176
             art: "https://yt3.googleusercontent.com/b9CLrm_6_PYOxfV5B5xoVhOxkn_T7y6D7Ht47LeYthRX-VR2CqHHzDT-Mghh_bwo7tyk1rMsygkhlR6y=w544-h544-l90-rj"
         }

@@ -11,7 +11,7 @@ import json, os, subprocess, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-APP = f"{ROOT}/app/target/debug/pulse"
+APP = f"{ROOT}/app/target/debug/acomusic"
 WORK = os.path.expanduser("~/bloodtube-work/ui-tests")
 
 SONGS = json.load(open(f"{ROOT}/app/fixtures/songs.json"))
@@ -25,7 +25,7 @@ def row(at, title):
 class Run:
     def __init__(self, folder, words):
         self.words = words
-        load = lambda name: json.load(open(f"{folder}/dev.pulse.app/{name}"))
+        load = lambda name: json.load(open(f"{folder}/dev.acomusic.app/{name}"))
         self.lib, self.plays = load("library.json"), load("history.json")
         self.queue = [s["title"] for s in self.lib["queue"]["songs"]]
         self.at = self.lib["queue"]["at"]
@@ -46,7 +46,7 @@ def run(scene, *steps, size="1080x760"):
         json.dump(events, open(f"{d}/script.json", "w"))
         p = subprocess.run(
             [APP, "--tree", f"{d}/tree.json", "--scene", scene, "--size", size, "--script", f"{d}/script.json", "--at", str(t)],
-            env=os.environ | {"RUNE_DIRS_ROOT": d, "PULSE_OFFLINE": "1"}, capture_output=True, text=True, timeout=50)
+            env=os.environ | {"RUNE_DIRS_ROOT": d, "ACOMUSIC_OFFLINE": "1"}, capture_output=True, text=True, timeout=50)
         assert p.returncode == 0, p.stderr[-600:]
         return Run(f"{d}/data", open(f"{d}/tree.json").read())
 

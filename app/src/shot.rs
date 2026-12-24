@@ -33,7 +33,7 @@ pub fn peek(number: u32) {
     }
 }
 
-/// Every menu item with a shortcut, such as `Quit Pulse (q)`.
+/// Every menu item with a shortcut, such as `Quit acomusic (q)`.
 pub fn menu() -> Vec<String> {
     type Id = *const AnyObject;
     let text = |s: Id| -> String {

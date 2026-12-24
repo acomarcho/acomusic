@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """What fills the Mac binary, from the linker's map: scripts/mac-sizes.py LINK_MAP [top N]
 
-build-mac.sh leaves the map at ~/pulse-build/$OUT/link.map on the Mac.
+build-mac.sh leaves the map at ~/acomusic-build/$OUT/link.map on the Mac.
 """
 import collections, re, sys
 

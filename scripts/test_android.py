@@ -5,7 +5,7 @@ Buttons are found by the names a screen reader gets. Playback is checked in Andr
 and audio mixer. The songs are real, put in library.json beforehand, so YouTube's search is left alone.
 The one case that does search, find_a_song_and_keep_it, only runs when named.
 
-  scripts/android-emu.sh; PULSE_OPEN=1 scripts/build-android.sh --install; scripts/test_android.py [case ...]
+  scripts/android-emu.sh; ACOMUSIC_OPEN=1 scripts/build-android.sh --install; scripts/test_android.py [case ...]
 
 Cases share one emulator, so they run one after another. Screenshots go to ~/bloodtube-work/android-shots.
 """
@@ -14,8 +14,8 @@ import base64, json, os, re, shlex, subprocess, sys, time
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WORK = os.path.expanduser("~/bloodtube-work")
 SHOTS = f"{WORK}/android-shots"
-HOST, PORT = os.environ.get("PULSE_ANDROID_HOST", "macbook"), os.environ.get("PULSE_EMU_PORT", "5582")
-APP, DATA = "dev.pulse.app", "files/data/dev.pulse.app"
+HOST, PORT = os.environ.get("ACOMUSIC_ANDROID_HOST", "macbook"), os.environ.get("ACOMUSIC_EMU_PORT", "5582")
+APP, DATA = "dev.acomusic.app", "files/data/dev.acomusic.app"
 SSH = ["ssh", "-o", f"ControlPath={WORK}/scratch/ssh-%C", HOST]
 
 
@@ -86,10 +86,10 @@ def key(name): sh(f"input keyevent KEYCODE_{name}")
 def library(): return json.loads(text(f"run-as {APP} cat {DATA}/library.json"))
 
 def session():
-    """(state, position in seconds, title) of pulse's media session, as the lock screen sees it."""
+    """(state, position in seconds, title) of acomusic's media session, as the lock screen sees it."""
     s = text("dumpsys media_session; echo; cat /proc/uptime")
     s, _, up = s.rpartition("\n\n")
-    part = s[s.find("pulse " + APP):] if "pulse " + APP in s else ""
+    part = s[s.find("acomusic " + APP):] if "acomusic " + APP in s else ""
     m = re.search(r"state=PlaybackState \{state=(\w+)\(?(\d)?\)?, position=(\d+).*?speed=([\d.]+), updated=(\d+)", part)
     if not m: return None, 0.0, ""
     t = re.search(r"description=(.*?), ", part)
@@ -384,6 +384,7 @@ CASES = [play_from_library, next_song_by_itself, repeat_one_twice, repeat_all_go
 
 if __name__ == "__main__":
     os.makedirs(SHOTS, exist_ok=True)
+    os.makedirs(f"{WORK}/scratch", exist_ok=True)
     wanted = sys.argv[1:]
     bad = 0
     # One connection for everything, so each command doesn't have to log in again.

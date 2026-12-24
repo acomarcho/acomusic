@@ -1,4 +1,4 @@
-//! pulse: a small YouTube Music client. Blood does the thinking, Rune does the drawing.
+//! acomusic: a small YouTube Music client. Blood does the thinking, Rune does the drawing.
 
 mod core;
 #[cfg(feature = "drive")]
@@ -99,7 +99,7 @@ pub struct App {
 
 impl App {
     fn new(handle: AppHandle<App>) -> App {
-        let dirs = rune::dirs::AppDirs::new("dev.pulse.app");
+        let dirs = rune::dirs::AppDirs::new("dev.acomusic.app");
         core::set_data_dir(dirs.map(|d| d.data().to_path_buf()).unwrap_or_else(|| ".".into()));
         let wake = handle.clone();
         #[cfg(target_os = "android")]
@@ -417,7 +417,7 @@ pub fn start() {
         #[cfg(feature = "dev")]
         scenes: scenes::ALL,
         min_size: Some((360.0, 560.0)),
-        ..AppSpec::without_init("pulse", (1080.0, 760.0), view::root)
+        ..AppSpec::without_init("acomusic", (1080.0, 760.0), view::root)
     };
     let app = rune::App::new(spec).titlebar(Titlebar::new(ui::HIT + ui::S));
     let handle = app.handle();

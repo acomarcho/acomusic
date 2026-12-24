@@ -1,2 +1,2 @@
 # phone.rs answers these by name.
--keepclasseswithmembernames class dev.pulse.app.** { native <methods>; }
+-keepclasseswithmembernames class dev.acomusic.app.** { native <methods>; }

@@ -1,4 +1,4 @@
-package dev.pulse.app
+package dev.acomusic.app
 
 import android.app.Application
 import android.content.Intent
@@ -26,10 +26,10 @@ class Screen : RuneActivity() {
     }
 }
 
-class Pulse : Application() {
+class App : Application() {
     override fun onCreate() {
         super.onCreate()
-        System.loadLibrary("pulse")
+        System.loadLibrary("acomusic")
         val main = Handler(Looper.getMainLooper())
         thread(isDaemon = true) { while (true) { val now = Now(Sound.next()); main.post { hear(now) } } }
     }
