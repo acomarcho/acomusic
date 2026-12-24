@@ -1,13 +1,10 @@
-# No network for 6 minutes, longer than the app waits before it pauses. Nothing starts by itself afterwards,
-# and pressing play goes on at once. Run with LIMIT=460.
+# No network for 6 minutes. Apple's player gives up after 4.5 and gets a successor, and the music goes on
+# from the same second. Run with LIMIT=460.
 album 0
 until playing 0
 network off
 wait 390
-until still
 network on
-wait 4
-toggle
 until playing 0
 wait 5
 quit

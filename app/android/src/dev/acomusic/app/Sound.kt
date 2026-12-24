@@ -114,7 +114,8 @@ class Sound : Service() {
             .putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, cover)
             .build())
         session.setPlaybackState(PlaybackState.Builder()
-            .setState(if (now.on) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED, now.at, 1f)
+            .setState(if (!now.on) PlaybackState.STATE_PAUSED else if (now.waits) PlaybackState.STATE_BUFFERING
+                else PlaybackState.STATE_PLAYING, now.at, 1f)
             .setActions(PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or
                 PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS or PlaybackState.ACTION_SEEK_TO)
             .build())

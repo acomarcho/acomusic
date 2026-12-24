@@ -281,7 +281,7 @@ def rests_after_a_long_outage():
         key("HOME")
         awake = lambda: "acomusic:sound" in text("dumpsys power | grep -A20 'Wake Locks'")
         time.sleep(5)
-        assert session()[0] == "PLAYING" and awake()
+        assert session()[0] == "BUFFERING" and awake(), session()
         until("a pause", lambda: session()[0] == "PAUSED" and not awake(), 420)
         time.sleep(30)
     finally: online(True)
@@ -295,6 +295,38 @@ def rests_after_a_long_outage():
     assert folder() != before, "nothing is being fetched"
     until("music from there", lambda: playing("Four Seasons") and session()[1] > 1500, 60)
     assert session()[0] == "PLAYING"
+
+def rests_when_the_next_song_never_comes():
+    """About 6 minutes too."""
+    sh(f"run-as {APP} rm -rf {DATA}/songs")
+    start()
+    until("the next song to be here already", lambda: folder().count(".m4a") == 2, 20)
+    try:
+        online(False)
+        press(BIG["Next"]); time.sleep(1); press(BIG["Next"])
+        key("HOME")
+        until("a wait", lambda: session()[0] == "BUFFERING" and session()[2].startswith("1st samurai"))
+        until("a pause", lambda: session()[0] == "PAUSED", 420)
+        assert "acomusic:sound" not in text("dumpsys power | grep -A20 'Wake Locks'")
+    finally: online(True)
+    time.sleep(15)
+    key("MEDIA_PLAY")
+    until("music", lambda: playing("1st samurai"))
+
+def the_lock_screen_clock_stops_while_waiting():
+    sh(f"run-as {APP} rm -rf {DATA}/songs")
+    start("Long", "Four Seasons")
+    try:
+        online(False)
+        seek(0.4)
+        key("HOME")
+        until("a wait", lambda: session()[0] == "BUFFERING")
+        time.sleep(15)
+        a, b = session()[1], (time.sleep(3), session()[1])[1]
+        assert abs(a - b) < 1, f"the clock runs without sound: {a} {b}"
+    finally: online(True)
+    until("music", lambda: playing("Four Seasons") and session()[0] == "PLAYING", 45)
+    assert -1 < session()[1] - b < 20, f"{b} then {session()[1]}"
 
 def next_song_with_the_screen_off():
     start()
@@ -520,12 +552,12 @@ def pictures():
     time.sleep(4)
     both("lyrics")
 
-ASKED = [find_a_song_and_keep_it, pictures, rests_after_a_long_outage]
+ASKED = [find_a_song_and_keep_it, pictures, rests_after_a_long_outage, rests_when_the_next_song_never_comes]
 CASES = [play_from_library, next_song_by_itself, repeat_one_twice, repeat_all_goes_round, stops_after_the_last_song,
          ends_and_replays_many_times, quiet_after_the_end,
          paused_stays_paused, next_song_with_the_screen_off, plays_on_after_home, lock_screen_buttons, lyrics,
          back_closes_one_thing_at_a_time, turning_the_phone, comes_back_after_being_killed,
-         network_lost_and_back, network_lost_mid_song, pauses_for_a_phone_call,
+         network_lost_and_back, network_lost_mid_song, the_lock_screen_clock_stops_while_waiting, pauses_for_a_phone_call,
          keep_an_album_and_play_it_without_network, saving_goes_on_after_home, saving_survives_a_kill_and_a_lost_network,
          letting_go_deletes]
 

@@ -46,6 +46,8 @@ pub struct Playback {
     presses: Arc<AtomicU64>,
     /// The next song, being fetched or already here.
     warmed: String,
+    /// Counts next songs, so only the latest is being fetched.
+    warms: Arc<AtomicU64>,
     opened: Option<Instant>,
     repaired: Option<Instant>,
     loading: bool,
@@ -60,7 +62,9 @@ pub struct Playback {
     pub secs: f64,
     /// Counts jumps, which the lock screen has to hear about.
     jumps: u64,
-    seen: (u64, u64, bool, bool, bool),
+    seen: (u64, u64, bool, bool, bool, bool),
+    /// The position at the last change, and when that was.
+    told: Option<(f64, Instant)>,
 }
 
 impl Playback {
@@ -76,6 +80,7 @@ impl Playback {
         self.deck = None;
         self.sound = None;
         self.warmed.clear();
+        self.warms.fetch_add(1, Relaxed);
         let id = self.id.fetch_add(1, Relaxed) + 1;
         // Skipping through ten songs would ask YouTube for all ten, and too many questions get us blocked.
         let hurried = self.opened.replace(Instant::now()).is_some_and(|last| last.elapsed() < SKIM);
@@ -86,7 +91,7 @@ impl Playback {
         self.over = false;
         self.from = at;
         self.secs = song.secs as f64;
-        let wanted = self.wanted(id);
+        let wanted = Wanted { latest: self.id.clone(), id, presses: self.presses.clone() };
         let (song, handle) = (song.id.clone(), handle.clone());
         std::thread::spawn(move || {
             if hurried { std::thread::sleep(SKIM) }
@@ -106,8 +111,6 @@ impl Playback {
         self.failed = true;
     }
 
-    fn wanted(&self, id: u64) -> Wanted { Wanted { latest: self.id.clone(), id, presses: self.presses.clone() } }
-
     /// All of the current song is here.
     pub fn is_whole(&self) -> bool { self.sound.as_ref().is_some_and(|s| s.part() >= 1.0) }
 
@@ -115,13 +118,17 @@ impl Playback {
     pub fn warm(&mut self, song: String) {
         if self.warmed == song { return }
         self.warmed.clone_from(&song);
-        let wanted = self.wanted(self.id.load(Relaxed));
+        let id = self.warms.fetch_add(1, Relaxed) + 1;
+        let wanted = Wanted { latest: self.warms.clone(), id, presses: self.presses.clone() };
         std::thread::spawn(move || {
+            // Clearing out the queue makes many songs the next one for a moment.
+            std::thread::sleep(SKIM);
             let mut tries = 0;
             while wanted.still() {
+                let presses = wanted.presses.load(Relaxed);
                 match core::piece(&song) {
                     Ok(piece) if piece.have < piece.bytes => tries = 0,
-                    Err(t) if !t.full && !t.refused => wanted.pause(&mut tries),
+                    Err(t) if !t.full && !t.refused => wanted.pause(&mut tries, presses),
                     _ => break,
                 }
             }
@@ -251,10 +258,19 @@ impl Playback {
         else if let Some(d) = &self.deck { d.player.seek(secs) }
     }
 
-    /// True once after the song, playing, loading or failing changes, or a jump.
+    /// True once after the song, playing, loading or failing changes, a jump, or when the position isn't
+    /// where a clock running since then would be. Rune's Android player tells an old one right after play.
     pub fn changed(&mut self) -> bool {
-        let now = (self.id.load(Relaxed), self.jumps, self.is_playing(), self.is_loading(), self.has_failed());
-        std::mem::replace(&mut self.seen, now) != now
+        let now = (self.id.load(Relaxed), self.jumps, self.is_on(), self.is_playing(), self.is_loading(), self.has_failed());
+        let runs = self.is_playing() && !self.is_loading();
+        let at = self.time();
+        let astray = self.told.is_none_or(|(told, when)| {
+            (told + if runs { when.elapsed().as_secs_f64() } else { 0.0 } - at).abs() > 1.5
+        });
+        if self.seen == now && !astray { return false }
+        self.seen = now;
+        self.told = Some((at, Instant::now()));
+        true
     }
 }
 
@@ -265,10 +281,10 @@ struct Wanted { latest: Arc<AtomicU64>, id: u64, presses: Arc<AtomicU64> }
 impl Wanted {
     fn still(&self) -> bool { self.latest.load(Relaxed) == self.id }
 
-    /// Waits before the next try, unless the song is skipped meanwhile. Pressing play starts over.
-    fn pause(&self, tries: &mut usize) {
+    /// Waits before the next try, unless the song is skipped meanwhile. A press of play since `presses`
+    /// starts over.
+    fn pause(&self, tries: &mut usize, presses: u64) {
         let until = Instant::now() + wait(*tries);
-        let presses = self.presses.load(Relaxed);
         *tries += 1;
         while self.still() && Instant::now() < until {
             if self.presses.load(Relaxed) != presses { *tries = 0; return }
@@ -296,20 +312,26 @@ fn get(song: &str, wanted: &Wanted, handle: &AppHandle<App>) {
     let mut sound: Option<Arc<Sound>> = None;
     let mut tries = 0;
     while wanted.still() {
+        let presses = wanted.presses.load(Relaxed);
         let piece = match core::piece(song) {
             Ok(piece) => piece,
             // A lost network is only a wait, so an album plays on after a tunnel.
             Err(t) if !t.full && !t.refused => {
                 if tries == 1 && sound.is_none() { tell(wanted, handle, |s| s.say(t.why)) }
-                wanted.pause(&mut tries);
-                if tries >= PATIENCE { tell(wanted, handle, |s| s.playback.rest()) }
+                wanted.pause(&mut tries, presses);
+                let enough = tries >= PATIENCE;
+                // Also so the lock screen hears that the music waits for bytes.
+                tell(wanted, handle, move |s| if enough { s.playback.rest() });
                 continue;
             }
             Err(t) => return tell(wanted, handle, move |s| s.stuck(t)),
         };
-        tries = 0;
         match &sound {
-            Some(sound) => if !sound.grow(&piece) { return tell(wanted, handle, App::play_other_file) },
+            Some(sound) => {
+                if !sound.grow(&piece) { return tell(wanted, handle, App::play_other_file) }
+                // A wait may be over, and the lock screen draws no frames to notice.
+                tell(wanted, handle, |_| ());
+            }
             None => match Sound::open(&piece) {
                 Ok(new) => {
                     sound = Some(new.clone());
@@ -318,6 +340,7 @@ fn get(song: &str, wanted: &Wanted, handle: &AppHandle<App>) {
                 Err(why) => return tell(wanted, handle, move |s| s.stuck(why.into())),
             },
         }
+        tries = 0;
         if piece.have == piece.bytes { return tell(wanted, handle, App::ready_next) }
     }
 }

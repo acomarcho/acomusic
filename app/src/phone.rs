@@ -20,8 +20,8 @@ pub fn tell(s: &App) {
     let p = &s.playback;
     let art = if s.library.saved.contains(&song.id) { format!("file://{}", core::cover_file(&song.id).display()) } else { song.art.clone() };
     *NOW.lock().unwrap() = Some(format!(
-        "{}\n{}\n{}\n{}\n{}\n{}",
-        p.is_on(), ms(p.time()), ms(p.duration()), song.title, song.artist, art,
+        "{}\n{}\n{}\n{}\n{}\n{}\n{}",
+        p.is_on(), p.is_loading(), ms(p.time()), ms(p.duration()), song.title, song.artist, art,
     ));
     NEWS.notify_one();
 }

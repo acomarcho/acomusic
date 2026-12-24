@@ -46,11 +46,16 @@ pub fn fetch(dir: str, id: str) -> Piece needs { std.sys.Fs, http.Client } fails
     let got = try { grow(dir, id)? } catch {
         SongError.Disk { full } if full => {
             // Songs that are only here to save a download make way.
-            let again: Option<Piece> = if trim_cache(dir, id, 0) == 0 { .None } else { (try grow(dir, id)).ok() }
-            again ?? {
-                // Without a little room the library can't be saved either, and no song would play.
-                for ending in ["part", "link"] { std.sys.Fs.remove(song_file(dir, id, ending)) ?? () }
-                fail .Disk { full }
+            try {
+                if trim_cache(dir, id, 0) == 0 { fail .Disk { full } }
+                grow(dir, id)?
+            } catch {
+                SongError.Disk { full } if full => {
+                    // Without a little room the library can't be saved either, and no song would play.
+                    for ending in ["part", "link"] { std.sys.Fs.remove(song_file(dir, id, ending)) ?? () }
+                    fail .Disk { full }
+                }
+                _ => ?
             }
         }
         _ => ?
@@ -113,7 +118,7 @@ fn grow(dir: str, id: str) -> Piece needs { std.sys.Fs, http.Client } fails { So
 
 fn link_died(got: Result<Vec<u8>, acomusic.yt.Error>) -> bool {
     match got {
-        .Err(.Network { why }) => why.starts_with("status 4")
+        .Err(.Network { why }) => why.starts_with("status 4") && why != "status 429"
         _ => false
     }
 }
