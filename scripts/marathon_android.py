@@ -24,7 +24,7 @@ def split(songs, parts):
 def prepare(songs, kept):
     lib = {"queue": {"songs": songs, "at": 0, "repeat": "off"}, "next_id": 1, "albums": [], "kept": songs if kept else []}
     packed = base64.b64encode(json.dumps(lib).encode()).decode()
-    t.sh(f"am force-stop {t.APP}; run-as {t.APP} rm -rf {t.DATA}/songs")
+    t.sh(f"am force-stop {t.APP}; run-as {t.APP} rm -rf {t.DATA}/songs; run-as {t.APP} mkdir -p {t.DATA}")
     for i in range(0, len(packed), 60000):
         t.sh(f"echo {packed[i:i + 60000]} | run-as {t.APP} sh -c 'cat {'>' if i == 0 else '>>'} {t.DATA}/l.b64'")
     t.sh(f"run-as {t.APP} sh -c 'base64 -d {t.DATA}/l.b64 > {t.DATA}/library.json; rm {t.DATA}/l.b64'")

@@ -16,7 +16,7 @@ pub enum Error {
 /// `url` only works from the device that asked for it, and for about six hours. Two links with the same
 /// `version` and size lead to the same file.
 @derive(std.Json, Eq, Show)
-pub struct Stream { pub url: str, pub bytes: u64, pub secs: u64, pub version: str = "" }
+pub struct Stream { pub url: str, pub bytes: u64, pub version: str = "" }
 
 /// Enough that a run of bad ids is about 1 in 1000.
 const VISITOR_TRIES: u64 = 10
@@ -124,7 +124,7 @@ pub fn stream(id: str, mut visitor: str) -> Stream needs { http.Client } fails {
 
 /// `.None` when YouTube doesn't accept this visitor id.
 fn link(id: str, visitor: str) -> Option<Stream> needs { http.Client } fails { Error } {
-    let fields = "playabilityStatus(status,reason),streamingData.adaptiveFormats(itag,url,contentLength,approxDurationMs,lastModified)"
+    let fields = "playabilityStatus(status,reason),streamingData.adaptiveFormats(itag,url,contentLength,lastModified)"
     let who = "$VISION,\"visitorData\":${std.json.encode(visitor)}"
     let ask = "\"videoId\":${std.json.encode(id)},\"contentCheckOk\":true,\"racyCheckOk\":true"
     let reply = post("https://www.youtube.com/youtubei/v1/player", fields, who, ask)?
@@ -143,16 +143,18 @@ fn audio(reply: std.json.Value) -> Option<Stream> {
         if number(f, "itag") == .Some(140) {
             let url = text(f, "url")?
             let bytes = number(f, "contentLength")?
-            return .Some(Stream { url, bytes, secs: number(f, "approxDurationMs")? / 1000, version: text(f, "lastModified") ?? "" })
+            return .Some(Stream { url, bytes, version: text(f, "lastModified") ?? "" })
         }
     }
     .None
 }
 
-/// Asks for the last byte only.
+/// Asks for the last byte only. A busy server says nothing about the link.
 fn reaches_end(s: Stream) -> bool needs { http.Client } fails { Error } {
     let last = s.bytes - 1
-    send(http.ClientRequest.get(s.url), "bytes=$last-$last")?.status == 206
+    let status = send(http.ClientRequest.get(s.url), "bytes=$last-$last")?.status
+    if status == 429 || status >= 500 { fail .Network { why: "status $status" } }
+    status == 206
 }
 
 /// Bytes `from` up to `to` of the song. Asked for in the link itself, because YouTube slows other

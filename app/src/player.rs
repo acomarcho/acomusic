@@ -11,14 +11,15 @@ use std::{sync::{Arc, atomic::{AtomicU64, Ordering::Relaxed}}, time::{Duration, 
 
 /// Songs skipped faster than this are never asked for.
 const SKIM: Duration = Duration::from_millis(400);
-/// Pauses between tries when a piece doesn't come. The last one repeats.
-const WAITS: [Duration; 3] = [Duration::from_secs(1), Duration::from_secs(3), Duration::from_secs(10)];
-
 /// Tries before the music is paused, about five minutes. Much later it would only startle, and a phone
 /// that waits to play can't sleep.
 const PATIENCE: usize = 30;
 
-pub fn wait(tries: usize) -> Duration { WAITS[tries.min(WAITS.len() - 1)] }
+/// The pause after so many tries that brought nothing.
+pub fn wait(tries: usize) -> Duration {
+    Duration::from_secs(match tries { 0 => 1, 1 => 3, 2..PATIENCE => 10, _ => 60 })
+}
+
 /// A song whose player breaks off again this soon stays broken until someone presses the button.
 const REPAIR: Duration = Duration::from_secs(30);
 
@@ -46,7 +47,7 @@ pub struct Playback {
     loading: bool,
     failed: bool,
     /// Whether the user wants sound right now, which can change while the song is still loading.
-    on: bool,
+    pub on: bool,
     /// The song reached its end and its player is gone.
     over: bool,
     /// Where to start once there is a player.
@@ -102,9 +103,18 @@ impl Playback {
     /// Fetches the song that comes next, so it starts at once even if the network is gone by then.
     pub fn warm(&self, song: String) {
         let wanted = Wanted { latest: self.id.clone(), id: self.id.load(Relaxed) };
-        std::thread::spawn(move || while wanted.still() {
-            if core::piece(&song).is_ok_and(|p| p.have < p.bytes) { continue }
-            break;
+        std::thread::spawn(move || {
+            let mut tries = 0;
+            while wanted.still() {
+                match core::piece(&song) {
+                    Ok(piece) if piece.have < piece.bytes => tries = 0,
+                    Err(t) if !t.full && !t.refused => {
+                        wanted.pause(tries);
+                        tries += 1;
+                    }
+                    _ => break,
+                }
+            }
         });
     }
 
@@ -173,7 +183,7 @@ impl Playback {
     pub fn at_end(&self) -> bool { self.over }
 
     /// True once each time a song reaches its end. Its player goes, because Rune's Android player keeps
-    /// a processor core busy after the end (rune#11947) and can report the same end again after a jump.
+    /// a processor core busy after the end (rune#11948) and can report the same end again after a jump (rune#11947).
     pub fn ended(&mut self) -> bool {
         if !matches!(self.state(), Some(PlayerState::Ended)) { return false }
         self.secs = self.duration();
@@ -256,7 +266,11 @@ fn tell(wanted: &Wanted, handle: &AppHandle<App>, act: impl FnOnce(&mut App) + S
     let wanted = wanted.clone();
     handle.update_if(move |s, _| {
         let still = wanted.still();
-        if still { act(s) }
+        if still {
+            act(s);
+            // Android's lock screen hears of it even when no frames run.
+            s.follow_sound();
+        }
         still
     });
 }

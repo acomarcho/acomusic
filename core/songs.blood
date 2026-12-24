@@ -46,12 +46,12 @@ pub fn fetch(dir: str, id: str) -> Piece needs { std.sys.Fs, http.Client } fails
     let got = try { grow(dir, id)? } catch {
         SongError.Disk { full } if full => {
             // Songs that are only here to save a download make way.
-            if trim_cache(dir, id, 0) == 0 {
+            let again: Option<Piece> = if trim_cache(dir, id, 0) == 0 { .None } else { (try grow(dir, id)).ok() }
+            again ?? {
                 // Without a little room the library can't be saved either, and no song would play.
                 for ending in ["part", "link"] { std.sys.Fs.remove(song_file(dir, id, ending)) ?? () }
                 fail .Disk { full }
             }
-            grow(dir, id)?
         }
         _ => ?
     }
@@ -179,11 +179,13 @@ pub fn save_song(dir: str, song: Song) -> Piece needs { std.sys.Fs, http.Client 
 /// The cover is worth another try when the network is back. Lyrics that don't come are not, and the
 /// empty file says so: opening them online fills it later.
 fn save_extras(dir: str, song: Song) needs { std.sys.Fs, http.Client } fails { SongError } {
-    let cover = try acomusic.yt.send(http.ClientRequest.get(song.art), "")
-    match cover {
-        .Ok(r) => { if r.is_ok() { std.sys.Fs.write(song_file(dir, song.id, "jpg"), r.body) ?? () } }
-        .Err(.Network { why }) => fail .YouTube { why: .Network { why: why.clone() } }
-        .Err(_) => {}
+    if !song.art.is_empty() {
+        let cover = try acomusic.yt.send(http.ClientRequest.get(song.art), "")
+        match cover {
+            .Ok(r) => { if r.is_ok() { std.sys.Fs.write(song_file(dir, song.id, "jpg"), r.body) ?? () } }
+            .Err(.Network { why }) => fail .YouTube { why: .Network { why: why.clone() } }
+            .Err(_) => {}
+        }
     }
     let found = (try acomusic.yt.lyrics(song)).ok()
     std.sys.write_text(song_file(dir, song.id, "lyrics"), match found { .Some(l) => std.json.encode(l), .None => "" }) ?? ()

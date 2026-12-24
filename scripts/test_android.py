@@ -122,7 +122,7 @@ def fresh(queue="", at=0, repeat="off"):
     lib = {"queue": {"songs": albums.get(queue, []), "at": at if queue else None, "repeat": repeat}, "next_id": 3,
            "albums": [{"id": i + 1, "title": t, "songs": s} for i, (t, s) in enumerate(albums.items())]}
     packed = base64.b64encode(json.dumps(lib).encode()).decode()
-    sh(f"am force-stop {APP}; run-as {APP} rm -f {DATA}/history.json; "
+    sh(f"am force-stop {APP}; run-as {APP} mkdir -p {DATA}; run-as {APP} rm -f {DATA}/history.json; "
        f"echo {packed} | base64 -d | run-as {APP} sh -c 'cat > {DATA}/library.json'")
     launch()
 
@@ -270,6 +270,25 @@ def network_lost_mid_song():
         time.sleep(4)
     finally: online(True)
     until("sound by itself after the network is back", lambda: playing("Four Seasons") and session()[1] > 800, 60)
+
+def rests_after_a_long_outage():
+    """About 6 minutes, so only when asked for. The phone must be free to sleep, and nothing starts by itself later."""
+    sh(f"run-as {APP} rm -rf {DATA}/songs")
+    start("Long", "Four Seasons")
+    try:
+        online(False)
+        seek(0.8)
+        key("HOME")
+        awake = lambda: "acomusic:sound" in text("dumpsys power | grep -A20 'Wake Locks'")
+        time.sleep(5)
+        assert session()[0] == "PLAYING" and awake()
+        until("a pause", lambda: session()[0] == "PAUSED" and not awake(), 420)
+    finally: online(True)
+    until("the rest of the song", lambda: ".m4a" in folder(), 150)
+    assert session()[0] == "PAUSED" and not sounding()
+    launch()
+    press(BIG["Play"])
+    until("music from there", lambda: playing("Four Seasons") and session()[1] > 1500)
 
 def next_song_with_the_screen_off():
     start()
@@ -488,7 +507,7 @@ def pictures():
     time.sleep(4)
     both("lyrics")
 
-ASKED = [find_a_song_and_keep_it, pictures]
+ASKED = [find_a_song_and_keep_it, pictures, rests_after_a_long_outage]
 CASES = [play_from_library, next_song_by_itself, repeat_one_twice, repeat_all_goes_round, stops_after_the_last_song,
          ends_and_replays_many_times, quiet_after_the_end,
          paused_stays_paused, next_song_with_the_screen_off, plays_on_after_home, lock_screen_buttons, lyrics,

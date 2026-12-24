@@ -36,7 +36,7 @@ fn check(query: str, mut visitor: str) -> str needs { http.Client } fails { acom
     let (status, got) = tail(s)?
     if status != 206 || got != TAIL { fail .Network { why: "end of file: status $status, $got bytes" } }
     let words = acomusic.yt.lyrics(song)?
-    "$song\n  ${s.bytes} bytes, ${s.secs} s, end of file 206 with $got bytes\n  ${words.lines.len()} lyric lines, synced ${words.synced}, from \"${words.source}\"\n "
+    "$song\n  ${s.bytes} bytes, end of file 206 with $got bytes\n  ${words.lines.len()} lyric lines, synced ${words.synced}, from \"${words.source}\"\n "
 }
 
 fn tail(s: acomusic.yt.Stream) -> (u16, u64) needs { http.Client } fails { acomusic.yt.Error } {

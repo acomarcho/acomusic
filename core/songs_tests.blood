@@ -148,6 +148,17 @@ test "a song that was only cached gets its cover and lyrics when it is kept" {
     }
 }
 
+test "a song without a cover is saved too" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()), OneSong } {
+        acomusic.yt.all_well()
+        let song = json(ID).replace("https://a.test/cover", "")
+        let keep = "{\"op\":\"keep\",\"songs\":[$song]}"
+        let _ = call("d", keep)
+        for _ in 0..6 { let _ = call("d", "{\"op\":\"save\",\"song\":$song}") }
+        assert call("d", keep).ends_with("\"saved\":[\"$ID\"]}}")
+    }
+}
+
 test "letting go of the song that plays keeps its file for now" {
     provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()), OneSong } {
         acomusic.yt.all_well()
@@ -183,6 +194,19 @@ test "bytes from an unknown file are not kept" {
         std.sys.Fs.write("d/songs/$ID.part", bytes_of(5, 300_005))?
         while fetch("d", ID)?.have < BYTES {}
         assert std.sys.Fs.read("d/songs/$ID.m4a")? == bytes_of(0, BYTES)
+    }
+}
+
+test "a disk that stays full after clearing up leaves room for the library" {
+    provide { std.sim.SimDisk, std.sys.SimFs, std.sys.Clock.Test, http.Client.Stub(.empty()), OneSong } {
+        acomusic.yt.all_well()
+        std.sys.Fs.make_dir_all("d/songs")?
+        std.sys.Fs.write("d/songs/cached00000.m4a", bytes_of(0, 1000))?
+        std.sim.Disk.faults(std.sim.SimFsFaults { eio_at: 0, space: 270_000 })
+        assert fetch("d", ID)?.have == 262144
+        assert (try fetch("d", ID)).err() == .Some(.Disk { full: true })
+        assert !std.sys.Fs.exists("d/songs/$ID.part")?
+        assert call("d", "{\"op\":\"play\",\"songs\":[${json(ID)}],\"at\":0}").contains("\"start\":true")
     }
 }
 

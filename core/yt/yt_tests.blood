@@ -116,7 +116,7 @@ test "stream picks the AAC file and keeps a visitor id that works" {
         all_well()
         let visitor = ""
         let s = stream("9RfVp-GhKfs", mut visitor)?
-        assert s.url.contains("itag=140") && s.bytes == 3864998 && s.secs == 238
+        assert s.url.contains("itag=140") && s.bytes == 3864998
         let sent = http.ClientStubCtrl.requests()
         let check = sent[sent.len() - 1].clone()
         assert check.url == s.url && check.headers.get("range") == .Some("bytes=3864997-3864997")
@@ -133,6 +133,16 @@ test "stream replaces a visitor id whose links stop early" {
         let visitor = ""
         assert stream("9RfVp-GhKfs", mut visitor)?.bytes == 3864998
         assert asked("/visitor_id") == 2 && asked("/cut-short") == 1
+    }
+}
+
+test "a busy server is no reason for another visitor id" {
+    provide { http.Client.Stub(.empty()), FirstIdIsBad } {
+        all_well()
+        http.ClientStubCtrl.on_get("/cut-short", 503, "")
+        let visitor = "good so far"
+        assert (try stream("9RfVp-GhKfs", mut visitor)).err() == .Some(.Network { why: "status 503" })
+        assert asked("/cut-short") == 1 && visitor == "good so far"
     }
 }
 

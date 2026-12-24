@@ -64,7 +64,9 @@ fn run((lock, news): &(Mutex<Work>, Condvar), handle: &AppHandle<App>) {
                 handle.update(move |s, _| s.not_saved(&song, t));
             }
             Err(_) => {
-                let work = lock.lock().unwrap();
+                let mut work = lock.lock().unwrap();
+                // The others may have more luck.
+                if work.todo.first().is_some_and(|x| x.id == song.id) { work.todo.rotate_left(1) }
                 let _ = news.wait_timeout(work, player::wait(tries)).unwrap();
                 tries += 1;
             }

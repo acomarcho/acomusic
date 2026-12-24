@@ -181,7 +181,9 @@ impl App {
         self.say(trouble.why);
         if trouble.refused && self.refused < self.library.queue.len() {
             self.refused += 1;
+            let on = self.playback.on;
             self.change(Change::Next);
+            self.playback.on = on;
         }
     }
 
@@ -298,8 +300,10 @@ impl App {
 
     /// YouTube swapped the song's file while it played, so what is left of the old one is no use.
     pub fn play_other_file(&mut self) {
+        let on = self.playback.on;
         self.playback.fail();
         self.play_from(self.playback.time());
+        self.playback.on = on;
     }
 
     /// The current song is whole. The one after it can come now.
@@ -373,7 +377,7 @@ impl App {
     }
 
     /// Play or pause. After a restart nothing is loaded yet, so the first press loads the song. A song
-    /// that broke off, like when its link ran out, picks up where it was.
+    /// that broke off picks up where it was.
     pub fn toggle(&mut self) {
         if self.playback.has_failed() || self.playback.is_empty() { self.play_from(self.playback.time()) }
         else { self.playback.toggle(&self.handle) }
