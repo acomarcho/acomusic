@@ -76,7 +76,7 @@ fn watch(handle: AppHandle<App>, seen: Arc<Mutex<Seen>>, note: impl Fn(&str) + C
             let now = Seen {
                 at: s.library.at, playing: p.is_playing() && !p.is_loading(), loading: p.is_loading(),
                 pos: p.time(), lyrics: matches!(s.lyrics, Load::Ready(_)),
-                found: matches!(&s.results, Load::Ready(r) if !r.is_empty()),
+                found: matches!(&s.results, Load::Ready(r) if !r.songs.is_empty()),
                 over: p.at_end(), unsaved: s.library.kept.len() - s.library.saved.len(),
             };
             if i % 5 == 0 {
@@ -154,7 +154,8 @@ fn act(s: &mut App, tx: &mut Tx, app: &AppHandle<App>, window: Option<u32>, cmd:
         }
         "results" => {
             s.query = rune::TextEdit::new("nujabes feather");
-            s.results = Load::Ready(core::read_songs(&std::fs::read_to_string(rest).expect("read songs")));
+            let songs = core::read_songs(&std::fs::read_to_string(rest).expect("read songs"));
+            s.results = Load::Ready(core::Found { songs, next: None });
         }
         // Asks YouTube for real. Keep these few: too many get the address blocked.
         "search" => {
@@ -163,7 +164,7 @@ fn act(s: &mut App, tx: &mut Tx, app: &AppHandle<App>, window: Option<u32>, cmd:
             s.search();
         }
         "play-result" | "add-result" => {
-            let Load::Ready(found) = &s.results else { return note("no results") };
+            let Load::Ready(core::Found { songs: found, .. }) = &s.results else { return note("no results") };
             let song = found[n()].clone();
             note(&format!("result {} of {}: {} by {}", rest, found.len(), song.title, song.artist));
             if cmd == "play-result" { return s.change(Change::Play { songs: vec![song], at: 0 }) }

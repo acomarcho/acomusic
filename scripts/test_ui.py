@@ -3,7 +3,7 @@
 
 Each case opens a screen with saved songs (app/src/scenes.rs), taps real buttons by their key, then
 looks at library.json, history.json and the words on screen. Cases run side by side, each with its own
-data folder. No sound and no YouTube search are involved.
+data folder. No sound is involved, and searches are answered from saved replies.
 
   cargo build --manifest-path app/Cargo.toml && scripts/test_ui.py
 """
@@ -15,6 +15,8 @@ APP = f"{ROOT}/app/target/debug/acomusic"
 WORK = os.path.expanduser("~/bloodtube-work/ui-tests")
 
 SONGS = json.load(open(f"{ROOT}/app/fixtures/songs.json"))
+MORE = json.load(open(f"{ROOT}/app/fixtures/more.json"))
+ROW = 64
 
 
 def row(at, title):
@@ -30,23 +32,38 @@ class Run:
         self.queue = [s["title"] for s in self.lib["queue"]["songs"]]
         self.at = self.lib["queue"]["at"]
         self.albums = {a["title"]: [s["title"] for s in a["songs"]] for a in self.lib["albums"]}
+        self.asked = [json.load(open(f"{folder}/../searches/{n}")) for n in sorted(os.listdir(f"{folder}/../searches")) if n.endswith(".asked")]
+        # Search rows in view as {key: top}, and how many rows the whole list has.
+        found = {e["path"].split("/results/")[1]: e["rect"] for e in json.loads(words)["elements"] if "/results/rows" in e["path"]}
+        box = next((e["rect"] for e in json.loads(words)["elements"] if e.get("key") == "results"), None)
+        self.rows = {k[5:]: r[1] for k, r in found.items() if k.count("/") == 1 and r[1] + r[3] > box[1] and r[1] < box[1] + box[3]}
+        self.count = found["rows"][3] / ROW if found else 0
+        self.loading = "more" in self.rows and "load-more" not in words
 
 
-def run(scene, *steps, size="1080x760"):
-    """A step is a key to tap, ("double-tap", key), ("type", text) or ("key", name)."""
+def run(scene, *steps, size="1080x760", searches=()):
+    """A step is a key to tap, ("double-tap", key), ("type", text), ("key", name), ("scroll", points) in
+    the results, or ("wait", seconds). `searches` answers each search or page in turn."""
     events, t = [], 0.4
     for step in steps:
         if isinstance(step, str):
             events.append({"t": t, "type": "tap", "key": step})
+        elif step[0] == "scroll":
+            events.append({"t": t, "type": "scroll", "key": "results", "dy": -step[1]})
+        elif step[0] == "wait":
+            t += step[1] - 0.7
         else:
             field = {"type": "text", "key": "name"}.get(step[0], "key")
             events.append({"t": t, "type": step[0], field: step[1]})
         t += 0.7
     with tempfile.TemporaryDirectory(dir=WORK) as d:
         json.dump(events, open(f"{d}/script.json", "w"))
+        os.mkdir(f"{d}/searches")
+        for i, reply in enumerate(searches, 1):
+            json.dump(reply, open(f"{d}/searches/{i}.json", "w"))
         p = subprocess.run(
-            [APP, "--tree", f"{d}/tree.json", "--scene", scene, "--size", size, "--script", f"{d}/script.json", "--at", str(t)],
-            env=os.environ | {"RUNE_DIRS_ROOT": d, "ACOMUSIC_OFFLINE": "1"}, capture_output=True, text=True, timeout=50)
+            [APP, "--tree", f"{d}/tree.json", "--scene", scene, "--size", size, "--script", f"{d}/script.json", "--at", str(t)] + ["--realtime"] * bool(searches),
+            env=os.environ | {"RUNE_DIRS_ROOT": d, "ACOMUSIC_OFFLINE": "1", "ACOMUSIC_SEARCHES": f"{d}/searches"}, capture_output=True, text=True, timeout=50)
         assert p.returncode == 0, p.stderr[-600:]
         return Run(f"{d}/data", open(f"{d}/tree.json").read())
 
@@ -118,8 +135,74 @@ def phone_opens_and_closes_the_player():
     r = run("now", "close", size="390x844")
     assert "now-play" not in r.words
 
+def found(songs, next=None, wait_ms=0):
+    return {"ok": {"songs": songs, "next": next}, "wait_ms": wait_ms}
 
-CASES = [play_from_search, play_an_album_and_skip, next_stops_at_the_end, repeat_goes_round, add_to_an_album_and_take_out,
+DOWN = {"err": "can't reach YouTube"}
+# Types nothing new, just searches again for what the scene has in the field.
+SEARCH = ["search", ("key", "Enter")]
+FOUR_PAGES = [found(SONGS, "2"), found(MORE[0], "3"), found(MORE[1], "4"), found(MORE[2])]
+
+def scrolling_loads_more_before_the_end():
+    r = run("results", *SEARCH, searches=FOUR_PAGES)
+    assert len(r.asked) == 1 and r.count == 21, (len(r.asked), r.count)
+    r = run("results", *SEARCH, ("scroll", 200), searches=FOUR_PAGES)
+    assert len(r.asked) == 2 and r.count == 20 + len(MORE[0]) + 1, (len(r.asked), r.count)
+    assert "more" not in r.rows, "the reader saw the end"
+    assert r.asked[1] == {"op": "more", "next": "2", "have": [s["id"] for s in SONGS]}, r.asked[1]
+
+def rows_keep_their_place_when_more_arrive():
+    for size in ["1080x760", "390x844"]:
+        slow = [found(SONGS, "2"), found(MORE[0], "3", 2500)]
+        before = run("results", *SEARCH, ("scroll", 3000), ("scroll", -90), ("scroll", 30), size=size, searches=slow)
+        after = run("results", *SEARCH, ("scroll", 3000), ("scroll", -90), ("scroll", 30), ("wait", 2.5), size=size, searches=slow)
+        assert before.loading and len(before.asked) == 2, "one request however much is scrolled"
+        assert after.count > before.count == 21, (before.count, after.count)
+        songs = {k: y for k, y in before.rows.items() if k != "more"}
+        assert len(songs) > 5 and songs.items() <= after.rows.items(), (songs, after.rows)
+
+def the_list_ends():
+    down = [("scroll", 3000)] * 5
+    r = run("results", *SEARCH, *down, ("scroll", -500), ("scroll", 900), searches=FOUR_PAGES)
+    assert len(r.asked) == 4 and r.count == 20 + sum(map(len, MORE)), (len(r.asked), r.count)
+    assert "more" not in r.rows
+    assert list(r.rows)[-1].endswith(MORE[2][-1]["id"]), r.rows
+
+def a_failed_page_waits_for_a_tap():
+    pages = [found(SONGS, "2"), DOWN, found(MORE[0], "3")]
+    steps = [*SEARCH, ("scroll", 3000), ("scroll", -900), ("scroll", 3000)]
+    r = run("results", *steps, searches=pages)
+    assert len(r.asked) == 2 and "can't reach YouTube" in r.words, (len(r.asked), r.rows)
+    assert r.count == 21 and list(r.rows)[-2].endswith(SONGS[-1]["id"]), r.rows
+    r2 = run("results", *steps, "load-more", searches=pages)
+    assert len(r2.asked) == 3 and r2.asked[1] == r2.asked[2]
+    assert "can't reach YouTube" not in r2.words and r2.count > 21
+    assert {k: y for k, y in r.rows.items() if k != "more"}.items() <= r2.rows.items(), (r.rows, r2.rows)
+
+def nothing_new_can_be_asked_again():
+    pages = [found(SONGS, "2"), found([], "5"), found(MORE[0], "6")]
+    r = run("results", *SEARCH, ("scroll", 3000), ("scroll", -900), ("scroll", 3000), searches=pages)
+    assert len(r.asked) == 2 and "load-more" in r.words, len(r.asked)
+    r = run("results", *SEARCH, ("scroll", 3000), "load-more", searches=pages)
+    assert r.asked[2]["next"] == "5" and r.count == 20 + len(MORE[0]) + 1, r.count
+
+def a_new_search_never_mixes_with_a_late_page():
+    pages = [found(SONGS, "2"), found(MORE[0], "3", 3000), found(MORE[1])]
+    r = run("results", *SEARCH, ("scroll", 3000), "search", ("type", " two"), ("key", "Enter"), ("wait", 3), searches=pages)
+    assert [a["op"] for a in r.asked] == ["search", "more", "search"], r.asked
+    assert r.count == len(MORE[1]), r.count
+    assert list(r.rows)[0] == f"0-{MORE[1][0]['id']}", "starts at the top"
+
+def clearing_the_field_keeps_one_list():
+    pages = [found(SONGS, "2"), found(MORE[0], None, 2000)]
+    r = run("results", *SEARCH, ("scroll", 3000), "search-clear", ("wait", 2.5), searches=pages)
+    assert "nujabes feather" not in r.words and len(r.asked) == 2
+    assert r.count == 20 + len(MORE[0]), r.count
+
+
+CASES = [scrolling_loads_more_before_the_end, rows_keep_their_place_when_more_arrive, the_list_ends, a_failed_page_waits_for_a_tap,
+         nothing_new_can_be_asked_again, a_new_search_never_mixes_with_a_late_page, clearing_the_field_keeps_one_list,
+         play_from_search, play_an_album_and_skip, next_stops_at_the_end, repeat_goes_round, add_to_an_album_and_take_out,
          add_to_the_queue, take_out_of_the_queue, make_name_and_delete_an_album, a_double_tap_removes_no_more_than_one_thing, find_in_history, typing_never_reaches_the_player, phone_opens_and_closes_the_player]
 
 def check(case):

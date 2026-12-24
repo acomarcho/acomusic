@@ -22,6 +22,8 @@ pub enum Request {
     RemoveSong { album: u64, song: str }
     History { query: str }
     Search { query: str }
+    /// The next page of a search, without the songs whose ids are in `have`.
+    More { next: str, have: Vec<str> }
     /// Gets the next piece of a song. The app reads the file itself.
     Fetch { id: str }
     /// Songs to have offline, and songs not to.
@@ -94,6 +96,7 @@ fn handle(dir: str, move req: Request) -> str needs { std.sys.Fs, std.sys.Clock,
             return "null"
         }
         .Search { query } => return std.json.encode(online(try acomusic.yt.search(query))?)
+        .More { next, have } => return std.json.encode(online(try acomusic.yt.more(next, have))?)
         .Fetch { id } => return std.json.encode(got(try fetch(dir, id))?)
         .Save { song } => return std.json.encode(got(try save_song(dir, song))?)
         .Lyrics { song } => return std.json.encode(online(try lyrics(dir, song))?)
@@ -136,7 +139,7 @@ fn stored<T>(move r: Result<T, StoreError>) -> T fails { ApiError } {
 /// Changes the state and says whether the current song should start from the top.
 fn apply(mut s: State, move req: Request) -> bool fails { ApiError } {
     match move req {
-        .Load | .Played | .History { .. } | .Search { .. } | .Fetch { .. } | .Save { .. } | .Lyrics { .. } => false
+        .Load | .Played | .History { .. } | .Search { .. } | .More { .. } | .Fetch { .. } | .Save { .. } | .Lyrics { .. } => false
         .Play { songs, at } => s.queue.play(move songs, at)
         .Next => s.queue.next()
         .Prev { position_ms } => s.queue.prev(position_ms)

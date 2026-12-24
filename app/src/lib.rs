@@ -18,7 +18,7 @@ mod sound;
 mod ui;
 mod view;
 
-use crate::core::{Change, Library, Lyrics, Play, Repeat, Song};
+use crate::core::{Change, Found, Library, Lyrics, Play, Repeat, Song};
 use player::Playback;
 use saver::Saver;
 use rune::{AppHandle, AppSpec, Image, ImageCache, Key, KeyEvent, MediaKey, TextEdit, Titlebar, Tx};
@@ -68,7 +68,10 @@ pub struct App {
     pub library: Library,
     pub page: Page,
     pub query: TextEdit,
-    pub results: Load<Vec<Song>>,
+    /// Every song found so far.
+    pub results: Load<Found>,
+    /// The page after those. `Ready` when it had nothing new, so going on takes a tap.
+    pub more: Load<()>,
     pub history_query: TextEdit,
     pub history: Vec<Play>,
     pub album_title: TextEdit,
@@ -94,7 +97,7 @@ pub struct App {
     covers: ImageCache,
     /// Covers by link and size, with when each was asked for.
     held: RefCell<HashMap<(String, u32), (Image, Instant)>>,
-    search_id: u64,
+    pub search_id: u64,
     tick: (u64, Option<usize>),
     /// What macOS was last told: song, playing, length, position, and when.
     #[cfg(target_os = "macos")]
@@ -117,6 +120,7 @@ impl App {
             page: Page::default(),
             query: TextEdit::new(""),
             results: Load::Idle,
+            more: Load::Idle,
             history_query: TextEdit::new(""),
             history: vec![],
             album_title: TextEdit::new(""),
@@ -225,12 +229,49 @@ impl App {
         if query.is_empty() { return }
         self.search_id += 1;
         self.results = Load::Busy;
+        self.more = Load::Idle;
         let (id, handle) = (self.search_id, self.handle.clone());
         std::thread::spawn(move || {
             let found = core::search(&query);
             handle.update_if(move |s, _| {
                 if s.search_id != id { return false }
                 s.results = found.map_or_else(|t| Load::Failed(t.why), Load::Ready);
+                true
+            });
+        });
+    }
+
+    /// The results are in view up to row `end`. Asks for more a little before the reader runs out.
+    /// After a failure, or pages with nothing new, only a tap on the last row asks again.
+    pub fn saw_results(&mut self, end: usize) -> bool {
+        let Load::Ready(found) = &self.results else { return false };
+        let near = end + AHEAD >= found.songs.len() && found.next.is_some();
+        if !near || !matches!(self.more, Load::Idle) { return false }
+        self.find_more();
+        true
+    }
+
+    pub fn find_more(&mut self) {
+        let Load::Ready(Found { songs, next: Some(next) }) = &self.results else { return };
+        if matches!(self.more, Load::Busy) { return }
+        let (next, have) = (next.clone(), songs.iter().map(|x| x.id.clone()).collect());
+        self.more = Load::Busy;
+        let (id, handle) = (self.search_id, self.handle.clone());
+        std::thread::spawn(move || {
+            let page = core::more(&next, have);
+            handle.update_if(move |s, _| {
+                // The list may have been replaced by a newer search meanwhile.
+                if s.search_id != id { return false }
+                let Load::Ready(found) = &mut s.results else { return false };
+                s.more = match page {
+                    Ok(page) => {
+                        let nothing_new = page.songs.is_empty();
+                        found.songs.extend(page.songs);
+                        found.next = page.next;
+                        if nothing_new { Load::Ready(()) } else { Load::Idle }
+                    }
+                    Err(trouble) => Load::Failed(trouble.why),
+                };
                 true
             });
         });
@@ -397,6 +438,8 @@ impl App {
     }
 }
 
+/// Rows left below the ones in view when more are asked for. A page takes about half a second.
+const AHEAD: usize = 8;
 const NOTICE: Duration = Duration::from_secs(4);
 /// Enough for every cover in sight. Past this the older half goes, to be fetched again when needed.
 const COVERS_HELD: usize = 100;
