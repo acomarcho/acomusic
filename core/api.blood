@@ -19,6 +19,8 @@ pub enum Request {
     /// The current song has played long enough to go in the history.
     Played
     SetRepeat { mode: Repeat }
+    /// For every song from now on.
+    SetTune { tune: Tune }
     CreateAlbum { title: str }
     RenameAlbum { id: u64, title: str }
     DeleteAlbum { id: u64 }
@@ -190,6 +192,7 @@ fn apply(mut s: State, move req: Request) -> bool fails { ApiError } {
         .Searched { query } => { s.searched(move query); false }
         .ForgetSearch { query } => { s.forget_search(query); false }
         .SetRepeat { mode } => { s.queue.repeat = mode; false }
+        .SetTune { tune } => { s.tune = tune.within(); false }
         .CreateAlbum { title } => {
             s.albums.push(Album { id: s.next_id, title: move title })
             s.next_id += 1

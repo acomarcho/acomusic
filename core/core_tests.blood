@@ -118,6 +118,25 @@ test "albums, playback and history survive between calls" {
     }
 }
 
+test "pitch and speed stay in reach, and stay for the next song and the next start" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
+        std.sys.Fs.make_dir_all("d")?
+        // A library from before there was such a thing.
+        std.sys.write_text("d/library.json", r#"{"queue":{"songs":[],"at":null},"albums":[{"id":1,"title":"Rain"}],"next_id":2}"#)?
+        assert call("d", r#"{"op":"load"}"#).contains(r#""tune":{"semitones":0,"percent":100}"#)
+        assert call("d", r#"{"op":"set_tune","tune":{"semitones":-3,"percent":115}}"#).contains("\"start\":false")
+        let _ = call("d", "{\"op\":\"play\",\"songs\":[$NUJABES,$QUEEN],\"at\":0}")
+        let _ = call("d", r#"{"op":"next"}"#)
+        let s = load_state("d")?
+        assert s.tune == Tune { semitones: -3, percent: 115 } && s.albums.len() == 1
+        let _ = call("d", r#"{"op":"set_tune","tune":{"semitones":99,"percent":-5}}"#)
+        assert load_state("d")?.tune == Tune { semitones: 7, percent: 50 }
+        let _ = call("d", r#"{"op":"set_tune","tune":{"semitones":-99,"percent":100000}}"#)
+        assert load_state("d")?.tune == Tune { semitones: -7, percent: 200 }
+        assert call("d", r#"{"op":"set_tune","tune":{"semitones":"high"}}"#) == r#"{"err":"bad request"}"#
+    }
+}
+
 test "bad input is an error reply, never a crash" {
     provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
         std.sys.Fs.make_dir_all("d")?

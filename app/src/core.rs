@@ -32,6 +32,17 @@ pub enum Repeat {
     One,
 }
 
+/// How the music plays: this many semitones higher, at this percentage of its speed.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Tune {
+    pub semitones: i64,
+    pub percent: i64,
+}
+
+impl Default for Tune {
+    fn default() -> Tune { Tune { semitones: 0, percent: 100 } }
+}
+
 #[derive(Clone, Default)]
 pub struct Album {
     pub id: u64,
@@ -50,6 +61,7 @@ pub struct Library {
     pub albums: Vec<Album>,
     /// What was searched for, newest first.
     pub searches: Vec<String>,
+    pub tune: Tune,
 }
 
 #[derive(Clone, Default)]
@@ -200,6 +212,8 @@ pub enum Change {
     Enqueue(Song),
     Dequeue(usize),
     Repeat(Repeat),
+    /// The core moves values that are out of reach to the nearest one.
+    Tune(Tune),
     CreateAlbum(String),
     RenameAlbum(u64, String),
     DeleteAlbum(u64),
@@ -236,6 +250,7 @@ impl Change {
                 let mode = match r { Repeat::Off => "off", Repeat::All => "all", Repeat::One => "one" };
                 json!({ "op": "set_repeat", "mode": mode })
             }
+            Change::Tune(t) => json!({ "op": "set_tune", "tune": json!({ "semitones": t.semitones, "percent": t.percent }) }),
             Change::CreateAlbum(title) => json!({ "op": "create_album", "title": title.as_str() }),
             Change::RenameAlbum(id, title) => json!({ "op": "rename_album", "id": *id, "title": title.as_str() }),
             Change::DeleteAlbum(id) => json!({ "op": "delete_album", "id": *id }),
@@ -275,6 +290,7 @@ pub fn apply(change: &Change) -> Result<(Library, bool), Trouble> {
                 songs: list(a.get("songs")?, Song::read),
             })),
             searches: list(state.get("searches")?, |q| Some(q.as_str()?.to_owned())),
+            tune: { let t = state.get("tune")?; Tune { semitones: t.get("semitones")?.as_i64()?, percent: t.get("percent")?.as_i64()? } },
         };
         Some((library, start))
     })
