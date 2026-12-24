@@ -510,3 +510,20 @@ Marchotridyo, after using it on the Mac: the speed slider should move by 0.05; t
 ## Log of this round
 - Numbers have digits of one width (`digits`), or the value wobbles while it is dragged.
 - On a phone on its side the panel ran under the header. Below 560 points of height it scrolls now. From 800 points on it stands in the middle, below that it starts higher, so all of it fits on a 360 by 740 phone.
+- `cmd uimode night yes` returns before the app has changed colour. A picture taken right after it can still be light, so check its brightness first.
+- `connect()` in the emulator's `test_local.py` starts a `sleep infinity`. When a run breaks off, that sleep stays behind and keeps the output open, so `all.sh` and any `| tail` never end. End the leftover sleep.
+
+## Results
+
+| Check | Where | Result |
+|---|---|---|
+| Rust app tests | Linux | 14 of 14 |
+| Button tests (`test_ui.py`) | headless | 38 of 38 |
+| `tune` script, dark and light | the real Mac app | pass, 36 s each |
+| `repeat_one_at_another_pitch_and_speed` | Android emulator | pass on the second try; the first pressed play while the song was still downloading |
+| `lock_screen_buttons` | Android emulator | pass in all three runs |
+| `pictures` | Android emulator | broke off at "the album offline" (slow download), before the pages of this round |
+
+In two of the runs the other emulator gave up before its first case ("'Library' on screen"). Android's log shows the app open and idle there. The emulator's own Google services were busy after the start, one look at the screen took about 11 s, and the test waits 12.
+
+The sound code is untouched, so the full sound tests weren't run again. Not tried: a real phone.
