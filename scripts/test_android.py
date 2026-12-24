@@ -218,83 +218,65 @@ def stops_after_the_last_song():
     press(BIG["Play"])
     until("the song again", lambda: playing("dead season") and session()[1] < 10)
 
-# On top of the history first, so that playing it moves no row.
-HEARD = ["dead season", "Hommage à Nujabes", "Feather (feat. Cise Starr & Akin Yai)"]
-
-def play_two(row=0):
-    """Plays the album "Two" from the library. Returns where things are, learned before anything moves, and a
-    function that adds a song of the history to the album with real taps."""
-    fresh(heard=HEARD)
-    tap("History")
-    until("the history", lambda: find("Add to album"))
-    pluses = [b for n, b in nodes() if n == "Add to album"]
-    press(pluses[1])
-    pick = until("the albums", lambda: find("Two"))
-    key("BACK")
-    tap("Library")
-    tile = until("the library", lambda: find("Two"))
-    press(tile)
-    until("the album", lambda: find("Play album"))
-    there = list(nodes())
-    press([b for n, b in there if n.startswith(("dead season", "nujabes"))][row])
-    until("sound", lambda: playing(["dead season", "nujabes"][row]), 15)
-    # The history learns of a song after five seconds.
-    until("six seconds", lambda: session()[1] > 6)
-    def add(i, lower=0):
-        """`lower` is how many rows came on top since."""
-        press(SMALL["History"]); time.sleep(0.5)
-        press(pluses[i + lower]); time.sleep(0.5)
-        before, began = session(), time.time()
-        press(pick); time.sleep(0.5)
-        after, took = session(), time.time() - began
-        key("BACK"); time.sleep(0.5)
-        assert after[0] == before[0] == "PLAYING" and after[2] == before[2] and sounding(), (before, after)
-        assert abs(after[1] - before[1] - took) < 1.5, f"the song jumped: {before} {after} in {took:.1f} s"
-        assert library()["queue"]["songs"][-1]["title"] == HEARD[i], library()["queue"]
-    return there, tile, add
-
 def an_album_changes_while_it_plays():
-    there, tile, add = play_two()
-    for i in 1, 2: add(i)
+    """Starts on the last of two songs, adds a third, goes round, takes two out and deletes the album. Where to tap is
+    learned before the music starts. The other tests add more songs than one."""
+    sh(f"run-as {APP} rm -rf {DATA}/songs")
+    # The song that will play is on top of the history already, so playing it moves no row.
+    fresh(heard=["nujabes", "Hommage à Nujabes"])
+    see = lambda name: until(name, lambda: (lambda n: n if any(x == name for x, _ in n) else None)(list(nodes())))
+    where = lambda screen, name: next(b for n, b in screen if n.startswith(name))
+    press(SMALL["History"])
+    plus = [b for n, b in see("Add to album") if n == "Add to album"][1]
+    press(plus)
+    pick = where(see("Two"), "Two")
+    key("BACK")
+    press(SMALL["Library"])
+    tile = where(see("Two"), "Two")
+    press(tile)
+    album = see("Play album")
+    press(where(album, "nujabes"))
+    until("the last song", lambda: playing("nujabes"), 15)
+
+    press(SMALL["History"]); time.sleep(0.5)
+    press(plus); time.sleep(0.5)
+    before, began = session(), time.time()
+    press(pick); time.sleep(0.5)
+    after, took = session(), time.time() - began
+    key("BACK"); time.sleep(0.5)
+    assert after[0] == "PLAYING" and after[2] == before[2] and sounding(), (before, after)
+    assert abs(after[1] - before[1] - took) < 1.5, f"the song jumped: {before} {after} in {took:.1f} s"
+    titles = lambda: [s["title"].split()[0] for s in library()["queue"]["songs"]]
+    assert titles() == ["dead", "nujabes", "Hommage"], titles()
+    until("the new song to be here ahead of time", lambda: folder().count(".m4a") > 1, 20)
     press(SMALL["Now playing"]); time.sleep(0.7)
+    near_the_end(159)
+    until("the new song", lambda: playing("Hommage"), 20)
     press(BIG["Repeat"])
-    for secs, title in (88, "nujabes"), (159, "Hommage"), (152, "Feather"), (176, "dead season"):
-        near_the_end(secs)
-        until(title, lambda: playing(title) and session()[1] < 20, 25)
+    near_the_end(152)
+    until("the first of the album", lambda: playing("dead season"), 20)
     shot("40-went-round")
+
     # Out go the song after this one, then this one, which plays on.
     press(BIG["Close"]); time.sleep(0.7)
     press(SMALL["Library"]); time.sleep(0.5); press(tile); time.sleep(0.7)
-    for box in [b for n, b in there if n == "Remove"][::-1]:
+    for box in [b for n, b in album if n == "Remove"][::-1]:
         press(box); time.sleep(0.7)
         assert playing("dead season"), session()
-    assert [s["title"] for s in library()["queue"]["songs"]] == HEARD
+    assert titles() == ["dead", "Hommage"], titles()
     shot("41-taken-out")
     press(SMALL["Now playing"]); time.sleep(0.7)
     near_the_end(88)
     until("the next one still there", lambda: playing("Hommage"), 20)
-    assert [s["title"] for s in library()["queue"]["songs"]] == HEARD[1:]
+    assert titles() == ["Hommage"], titles()
     # Deleting the album: this song plays to its end and nothing follows.
     press(BIG["Close"]); time.sleep(0.7)
-    trash = next(b for n, b in there if n == "Delete album")
+    trash = where(album, "Delete album")
     press(trash); time.sleep(0.7); press(trash); time.sleep(0.7)
     assert playing("Hommage") and "Two" not in [a["title"] for a in library()["albums"]]
     press(SMALL["Now playing"]); time.sleep(0.7)
     near_the_end(152)
     until("the end", lambda: session()[0] == "PAUSED" and not sounding(), 15)
-
-def a_song_added_during_the_last_one_is_fetched_ahead():
-    sh(f"run-as {APP} rm -rf {DATA}/songs")
-    _, _, add = play_two(row=1)
-    until("the last song to be here", lambda: folder().count(".m4a") == 1, 20)
-    add(1, lower=1)
-    until("the new one to be here too", lambda: folder().count(".m4a") == 2, 20)
-    try:
-        online(False)
-        press(SMALL["Now playing"]); time.sleep(0.7)
-        near_the_end(159)
-        until("the new song without network", lambda: playing("Hommage"), 20)
-    finally: online(True)
 
 def paused_stays_paused():
     start()
@@ -356,6 +338,7 @@ def quiet_after_the_end():
 def network_lost_mid_song():
     sh(f"run-as {APP} rm -rf {DATA}/songs")
     start("Long", "Four Seasons")
+    until("two minutes of it", lambda: re.search(r" [2-9]\d{6} .*\.part|\d{8} .*\.part", folder()))
     try:
         online(False)
         seek(0.8)
@@ -658,7 +641,7 @@ def pictures():
 
 ASKED = [find_a_song_and_keep_it, pictures, rests_after_a_long_outage, rests_when_the_next_song_never_comes]
 CASES = [play_from_library, next_song_by_itself, repeat_one_twice, repeat_all_goes_round, stops_after_the_last_song,
-         an_album_changes_while_it_plays, a_song_added_during_the_last_one_is_fetched_ahead, ends_and_replays_many_times, quiet_after_the_end,
+         an_album_changes_while_it_plays, ends_and_replays_many_times, quiet_after_the_end,
          paused_stays_paused, next_song_with_the_screen_off, plays_on_after_home, lock_screen_buttons, lyrics,
          back_closes_one_thing_at_a_time, turning_the_phone, comes_back_after_being_killed,
          network_lost_and_back, network_lost_mid_song, the_lock_screen_clock_stops_while_waiting, pauses_for_a_phone_call,

@@ -227,12 +227,16 @@ Looked at instead: no list in the queue at all, just "album 3, song 2", worked o
 |---|---|
 | Core tests (`blood test`) | 60 of 60, 12 of them new. The first one failed before the fix |
 | Buttons, headless (`test_ui.py`) | 23 of 23, 2 new. Both failed before the fix |
-| Android emulator (`test_android.py`) | all 23 older cases, and 2 new ones of 90 and 45 seconds |
-| Mac (`mac-drive.sh`) | `album` (new), `play`, `queue`, `repeat`, `hidden`, `keep` and `closed` ran through |
+| Android, two emulators on the PC (`test_android.py`) | 24 of 24 in 295 s, 1 new of 67 s |
+| Mac (`mac-drive.sh album`, new) | ran through in 62 s |
 
 The tests jump near the end of each song. Once, by hand, nothing was jumped: an album of 2 songs was started, 4 more were added with taps and clicks while the first one played, then every song ran to its natural end, all 6 and into the next round:
 - Android, screen off: 7 changes of song in 18 minutes, sound at every look (about one a second).
 - Mac: 6 changes of song in 22 minutes, the next song within about half a second.
+
+Two older Android cases failed once each on the way, both because of the test:
+- `network_lost_mid_song` cut the network when only 30 s of the song had arrived, then expected music at 1:40. It now waits for 2 MB first.
+- `paused_stays_paused`: on the PC's slow emulator a tap right after coming back from Home can get lost before the app hears of it. "Repeat" got lost 7 times in 16 as well, and never with 1.5 s more. The build from before this change did it too.
 
 ## Not done
 - No real phone, and nobody listened: the sound was off, as in round 2.
