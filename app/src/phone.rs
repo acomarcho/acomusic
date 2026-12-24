@@ -1,9 +1,9 @@
 //! Android's side of playback: tells `Sound.kt` what is playing, and does what its buttons ask.
 
-use crate::{App, core::{self, Change}};
+use crate::{App, core::{self, Change}, tuned::Run};
 use rune::AppHandle;
-use rune_core::android_ffi::{JNIEnv, jclass, jint, jlong, jstring};
-use std::sync::{Condvar, Mutex};
+use rune_core::android_ffi::{JNIEnv, jboolean, jclass, jint, jlong, jobject, jstring};
+use std::sync::{Arc, Condvar, Mutex, atomic::{AtomicU32, Ordering::Relaxed}};
 
 static APP: Mutex<Option<AppHandle<App>>> = Mutex::new(None);
 /// The latest news for `Sound.kt`, until it takes it.
@@ -21,9 +21,57 @@ pub fn tell(s: &App) {
     let art = if s.library.saved.contains(&song.id) { format!("file://{}", core::cover_file(&song.id).display()) } else { song.art.clone() };
     *NOW.lock().unwrap() = Some(format!(
         "{}\n{}\n{}\n{}\n{}\n{}\n{}",
-        p.is_on(), p.is_loading(), ms(p.time()), ms(p.duration()), song.title, song.artist, art,
+        p.is_on(), if p.is_loading() { 0.0 } else { p.speed() }, ms(p.time()), ms(p.duration()), song.title, song.artist, art,
     ));
     NEWS.notify_one();
+}
+
+/// Sound that waits for `Speaker.kt` to play it.
+static RUNS: Mutex<Vec<Arc<Run>>> = Mutex::new(vec![]);
+static RUN_NEWS: Condvar = Condvar::new();
+/// Milliseconds between what Rune's player tells as its position and what is heard.
+static LAG: AtomicU32 = AtomicU32::new(0);
+
+pub fn speak(run: Arc<Run>) {
+    RUNS.lock().unwrap().push(run);
+    RUN_NEWS.notify_one();
+}
+
+pub fn speaker_lag() -> f64 { f64::from(LAG.load(Relaxed)) / 1000.0 }
+
+/// Waits for the next sound to play and hands it over. `Speaker.kt` gives it back to `fill`, and at last to `close`.
+#[unsafe(no_mangle)]
+extern "system" fn Java_dev_acomusic_app_Speaker_next(_: *mut JNIEnv, _: jclass) -> jlong {
+    let mut runs = RUN_NEWS.wait_while(RUNS.lock().unwrap(), |runs| runs.is_empty()).unwrap();
+    Arc::into_raw(runs.remove(0)) as jlong
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_dev_acomusic_app_Speaker_lag(_: *mut JNIEnv, _: jclass, ms: jint) { LAG.store(ms.max(0) as u32, Relaxed) }
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_dev_acomusic_app_Speaker_rate(_: *mut JNIEnv, _: jclass, run: jlong) -> jint {
+    // SAFETY: from `next`, and not closed yet.
+    unsafe { &*(run as *const Run) }.rate as jint
+}
+
+/// Puts the next `frames` of sound in `to`, a direct buffer. False when all of it was heard.
+#[unsafe(no_mangle)]
+extern "system" fn Java_dev_acomusic_app_Speaker_fill(env: *mut JNIEnv, _: jclass, run: jlong, to: jobject, frames: jint, heard: jlong) -> jboolean {
+    // SAFETY: `run` is from `next` and not closed yet. Slot 230 of Java's table, which Rune leaves without a name, is
+    // `GetDirectBufferAddress`. Only the calling thread has the buffer, it has room for `frames`, and any bytes are floats.
+    unsafe {
+        let address: extern "system" fn(*mut JNIEnv, jobject) -> *mut acomusic_stretch::Frame = std::mem::transmute((**env)._pad_229_232[1]);
+        let to = std::slice::from_raw_parts_mut(address(env, to), frames as usize);
+        (*(run as *const Run)).fill(to, heard as u64) as jboolean
+    }
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_dev_acomusic_app_Speaker_close(_: *mut JNIEnv, _: jclass, run: jlong, broke: jboolean) {
+    // SAFETY: from `next`, and this is the only call that takes it back.
+    let run = unsafe { Arc::from_raw(run as *const Run) };
+    if broke != 0 { run.fail() }
 }
 
 /// How many songs are still to come for offline, and what `Saving.kt` knows of that.

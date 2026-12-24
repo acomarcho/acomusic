@@ -3,9 +3,9 @@
 //! YouTube's files are cut into fragments of ten seconds. Given such a file, Apple's player visits every
 //! fragment before the first sound, which takes longer than the song's first minute when it is long and
 //! still arriving. It also counts the length twice. A playlist tells it where each fragment is and how
-//! long it lasts, so it starts with the first one. The file's own index (`sidx`) has all of that.
+//! long it lasts, so it starts with the first one.
 
-use crate::sound::Reader;
+use crate::{index::{Fragment, Index}, sound::Reader};
 use rune::ByteStream;
 use std::{collections::HashMap, fmt::Write as _, io::{self, BufRead, BufReader, Write}, net::{Ipv4Addr, TcpListener, TcpStream}, sync::{Arc, Mutex, OnceLock, Weak, atomic::{AtomicU64, Ordering::Relaxed}}};
 
@@ -76,40 +76,17 @@ fn answer(mut to: &TcpStream) -> io::Result<bool> {
     Ok(true)
 }
 
-/// The song's fragments as a playlist, from the index near the start of the file.
+/// The song's fragments as a playlist.
 fn playlist(song: &Reader) -> Option<String> {
-    let mut at = 0;
-    let index = loop {
-        let mut head = [0; 8];
-        song.read_at(at, &mut head).ok().filter(|n| *n == 8)?;
-        let size = number(&head, 0)?;
-        if &head[4..] == b"sidx" {
-            let mut index = vec![0; size as usize];
-            break song.read_at(at, &mut index).ok().filter(|n| *n == index.len()).map(|_| index)?;
-        }
-        // The index comes before the music.
-        if size < 8 || &head[4..] == b"moof" { return None }
-        at += u64::from(size);
-    };
-    let scale = f64::from(number(&index, 16)?);
-    // Two of the fields are longer in version 1.
-    let rows = if index[8] == 0 { 32 } else { 40 };
-    let count = number(&index, rows - 4)? & 0xffff;
+    let index = Index::read(song)?;
     let (mut parts, mut longest) = (String::new(), 0.0_f64);
-    let mut next = at + index.len() as u64 + u64::from(number(&index, rows - 8)?);
-    for i in 0..count as usize {
-        let (size, secs) = (number(&index, rows + i * 12)? & 0x7fff_ffff, f64::from(number(&index, rows + i * 12 + 4)?) / scale);
+    for Fragment { at, bytes, len, .. } in &index.fragments {
+        let secs = f64::from(*len) / f64::from(index.scale);
         longest = longest.max(secs);
-        writeln!(parts, "#EXTINF:{secs:.5},\n#EXT-X-BYTERANGE:{size}@{next}\nSONG").ok()?;
-        next += u64::from(size);
+        writeln!(parts, "#EXTINF:{secs:.5},\n#EXT-X-BYTERANGE:{bytes}@{at}\nSONG").ok()?;
     }
-    let longest = longest.ceil();
-    // Before the index is what the player needs to understand the fragments.
-    Some(format!("#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:{longest}\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-MAP:URI=\"SONG\",BYTERANGE=\"{at}@0\"\n{parts}#EXT-X-ENDLIST\n"))
-}
-
-fn number(bytes: &[u8], at: usize) -> Option<u32> {
-    Some(u32::from_be_bytes(bytes.get(at..at + 4)?.try_into().ok()?))
+    let (longest, head) = (longest.ceil(), index.head.len());
+    Some(format!("#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:{longest}\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-MAP:URI=\"SONG\",BYTERANGE=\"{head}@0\"\n{parts}#EXT-X-ENDLIST\n"))
 }
 
 #[cfg(test)]

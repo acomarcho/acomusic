@@ -11,8 +11,8 @@ import kotlin.concurrent.thread
 class Now(line: String) {
     private val parts = line.split("\n")
     val on = parts[0] == "true"
-    /** On, but the sound isn't here yet. */
-    val waits = parts[1] == "true"
+    /** How fast the position moves on. 0 while the sound isn't here yet. */
+    val speed = parts[1].toFloat()
     val at = parts[2].toLong()
     val length = parts[3].toLong()
     val title = parts[4]
@@ -34,6 +34,7 @@ class App : Application() {
         System.loadLibrary("acomusic")
         val main = Handler(Looper.getMainLooper())
         thread(isDaemon = true) { while (true) { val now = Now(Sound.next()); main.post { hear(now) } } }
+        thread(isDaemon = true) { Speaker.listen() }
         thread(isDaemon = true) { while (true) { val left = Saving.next(); main.post { Saving.hear(this, left) } } }
     }
 

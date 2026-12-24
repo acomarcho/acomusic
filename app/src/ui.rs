@@ -14,6 +14,8 @@ pub const HIT: f32 = 44.0;
 pub const ICON: f32 = 20.0;
 pub const COVER: f32 = 48.0;
 pub const ROW: f32 = 64.0;
+/// Width of the big cover, and of the controls that go with it.
+pub const CARD: f32 = 400.0;
 /// Text columns stop growing here so wide windows keep their white space.
 pub const COLUMN: f32 = 720.0;
 
@@ -52,9 +54,13 @@ pub fn button(t: Theme, key: &str, label: &str, i: &'static Icon, on: bool) -> E
 /// easy to miss.
 pub fn toggle(t: Theme, key: &str, label: &str, i: &'static Icon, on: bool) -> El {
     let button = button(t, key, label, i, on);
-    if !on { return button }
-    let dot = el().size(S / 2.0, S / 2.0).radius(S / 4.0).fill(t.text);
-    button.child(col().absolute(0.0, 0.0).size(HIT, HIT).justify_end().items_center().pb(S / 2.0).child(dot))
+    if on { button.child(dot(t)) } else { button }
+}
+
+/// The dot under the icon of a button.
+pub fn dot(t: Theme) -> El {
+    col().absolute(0.0, 0.0).size(HIT, HIT).justify_end().items_center().pb(S / 2.0)
+        .child(el().size(S / 2.0, S / 2.0).radius(S / 4.0).fill(t.text))
 }
 
 /// Space that lines the icon of an edge button up with the content below it.
@@ -66,6 +72,30 @@ pub fn primary(t: Theme, key: &str, label: &str, i: &'static Icon) -> El {
         .size(HIT, HIT).center().radius(RADIUS).fill(t.text).press_scale(0.96)
         .child(icon(i, ICON).color(t.bg))
 }
+
+/// Thickness of a line to drag.
+pub const LINE: f32 = 4.0;
+/// The knob on a slider.
+pub const KNOB: f32 = M;
+
+pub fn track(t: Theme) -> El { row().w_full().h(LINE).radius(LINE / 2.0).fill(t.line) }
+
+/// The look of a slider with stops: a track, a dot at each of `stops`, and a knob at `at`. It fills from `from`, the
+/// value that changes nothing. All of these go from 0 to 1.
+pub fn slider(t: Theme, stops: impl Iterator<Item = f32>, from: f32, at: f32) -> El {
+    let (low, high) = (from.min(at), from.max(at));
+    let layer = |side: f32| row().absolute(0.0, 0.0).w_full().h(HIT).px(side).center_y();
+    let gap = |share: f32| el().grow(share).min_w(0.0);
+    let dots = stops.map(|x| el().size(LINE, LINE).radius(LINE / 2.0).fill(if (low..=high).contains(&x) { t.text } else { t.faint }));
+    el().w_full().h(HIT)
+        .child(layer(0.0).child(track(t)))
+        .child(layer(KNOB / 2.0).child(gap(low)).child(gap(high - low).h(LINE).fill(t.text)).child(gap(1.0 - high)))
+        .child(layer((KNOB - LINE) / 2.0).justify_between().children(dots))
+        .child(layer(0.0).child(gap(at)).child(el().size(KNOB, KNOB).radius(KNOB / 2.0).fill(t.text)).child(gap(1.0 - at)))
+}
+
+/// Where on a slider `w` wide a finger at `x` is, from 0 to 1.
+pub fn slid(x: f32, w: f32) -> f32 { ((x - KNOB / 2.0) / (w - KNOB).max(1.0)).clamp(0.0, 1.0) }
 
 /// The thin edge keeps a white cover from melting into a white page.
 pub fn cover(t: Theme, art: Option<&Pixels>, size: f32) -> El {

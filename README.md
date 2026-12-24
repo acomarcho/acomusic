@@ -4,22 +4,25 @@ A small YouTube Music player for macOS and Android. No account, no ads.
 
 Search songs without an end to the list, keep them in albums, play an album through, repeat all, one or nothing, follow synced lyrics, and look back through everything you played.
 
+Turn a song up to 7 semitones higher or lower, or play it at half to double speed, each without the other. Voices keep their character. Drag for the usual values, tap a value for an exact one.
+
 Press the arrow on a song or a whole album to have it offline, with its cover and lyrics. When the network goes away while a song plays, the music waits and goes on from the same spot.
 
 Changing phones? Export albums from the library, one, some or all, into a small JSON file, and import it on the other device. Albums that are there already are not doubled.
 
 ![Now playing with lyrics on the Mac](docs/shots/mac-lyrics-dark.webp)
 
-| | Search | Library | Offline | Album | Now playing | Lyrics |
-|---|---|---|---|---|---|---|
-| Android | ![](docs/shots/android-search-light.webp) | ![](docs/shots/android-library-light.webp) | ![](docs/shots/android-offline-light.webp) | ![](docs/shots/android-album-light.webp) | ![](docs/shots/android-now-playing-light.webp) | ![](docs/shots/android-lyrics-light.webp) |
-| | ![](docs/shots/android-search-dark.webp) | ![](docs/shots/android-library-dark.webp) | ![](docs/shots/android-offline-dark.webp) | ![](docs/shots/android-album-dark.webp) | ![](docs/shots/android-now-playing-dark.webp) | ![](docs/shots/android-lyrics-dark.webp) |
+| | Search | Library | Offline | Album | Now playing | Lyrics | Pitch and speed |
+|---|---|---|---|---|---|---|---|
+| Android | ![](docs/shots/android-search-light.webp) | ![](docs/shots/android-library-light.webp) | ![](docs/shots/android-offline-light.webp) | ![](docs/shots/android-album-light.webp) | ![](docs/shots/android-now-playing-light.webp) | ![](docs/shots/android-lyrics-light.webp) | ![](docs/shots/android-tune-light.webp) |
+| | ![](docs/shots/android-search-dark.webp) | ![](docs/shots/android-library-dark.webp) | ![](docs/shots/android-offline-dark.webp) | ![](docs/shots/android-album-dark.webp) | ![](docs/shots/android-now-playing-dark.webp) | ![](docs/shots/android-lyrics-dark.webp) | ![](docs/shots/android-tune-dark.webp) |
 
 | Mac, light | Mac, dark |
 |---|---|
 | ![](docs/shots/mac-results-light.webp) | ![](docs/shots/mac-library-dark.webp) |
 | ![](docs/shots/mac-album-light.webp) | ![](docs/shots/mac-now-dark.webp) |
 | ![](docs/shots/mac-offline-light.webp) | ![](docs/shots/mac-offline-dark.webp) |
+| ![](docs/shots/mac-tune-light.webp) | ![](docs/shots/mac-tune-dark.webp) |
 
 ## Size
 
@@ -27,8 +30,8 @@ What someone downloads, and what it is made of.
 
 | | Download | Rust + Rune | Blood |
 |---|---|---|---|
-| Mac | 9.38 MB (`.app` unpacked: 15.01 MB) | one binary, 14.98 MB | inside it |
-| Android APK | 8.94 MB | 13.97 MB unpacked | 1.46 MB unpacked |
+| Mac | 9.48 MB (`.app` unpacked: 15.18 MB) | one binary, 15.15 MB | inside it |
+| Android APK | 9.03 MB | 14.11 MB unpacked | 1.48 MB unpacked |
 
 Most of it is Rune's own runtime. The Blood half, with its own HTTPS client, is about 1.4 MB.
 
@@ -38,6 +41,7 @@ Most of it is Rune's own runtime. The Blood half, with its own HTTPS client, is 
 |---|---|---|
 | `core/` | [Blood](https://github.com/anomalyco/blood) | Talks to YouTube, fetches songs into files, decides what plays next, keeps albums and history |
 | `app/` | Rust + [Rune](https://github.com/anomalyco/rune) | Draws the screens and lets the system's player read the song file while it grows |
+| `app/stretch/` | Rust | Changes the pitch and speed of the music, only used when one of them isn't normal |
 
 Both apps share all of it. The two halves meet in two C functions, described in [docs/CONTRACT.md](docs/CONTRACT.md).
 

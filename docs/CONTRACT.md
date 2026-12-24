@@ -21,6 +21,8 @@ Changes (`load`, `play`, `next`, `keep`, ...) answer `{"state","start","saved"}`
 
 `play {songs, at}` plays loose songs. `play_list {list, at}` plays an album (`{"kind":"album","id":3}`) or the Offline page (`{"kind":"offline"}`), and the queue remembers which (`queue.source`). From then on every change to that list changes the queue too: `add_song`, `remove_song` and `delete_album` for an album, `keep` and `let_go` for the Offline page. A song taken out while it plays stays current with `queue.leaving` true, and goes at the next move.
 
+`set_tune {tune: {semitones, percent}}` changes the pitch and speed of the music, `state.tune`. It keeps semitones from -7 to 7 and percent from 50 to 200, and stays until the next change, also after a restart.
+
 `missing` says that the current song can't be fetched now. If the Offline page plays and a later song in the queue is on the device, that one becomes current. Otherwise nothing changes, and the app keeps trying.
 
 `export {albums: [ids]}` answers the text of an album file, and `import {text}` adds such a file to the library, answering like any change. The file, `acomusic-albums.json`, is plain JSON:

@@ -45,7 +45,8 @@ class Run:
 
 def run(scene, *steps, size="1080x760", searches=()):
     """A step is a key to tap, ("double-tap", key), ("type", text), ("key", name), ("scroll", points) in
-    the results, ("file", path) to answer the system's file window with (None cancels), or ("wait", seconds).
+    the results, ("drag", key, points) from its middle to the right,
+    ("flick", key, other) pressing on one and letting go on the other without a move between, ("focus", key), ("file", path) to answer the system's file window with (None cancels), or ("wait", seconds).
     `searches` answers each search or page in turn."""
     events, t = [], 0.4
     for step in steps:
@@ -53,6 +54,12 @@ def run(scene, *steps, size="1080x760", searches=()):
             events.append({"t": t, "type": "tap", "key": step})
         elif step[0] == "scroll":
             events.append({"t": t, "type": "scroll", "key": "results", "dy": -step[1]})
+        elif step[0] == "drag":
+            events.append({"t": t, "type": "drag", "key": step[1], "dx": step[2]})
+        elif step[0] == "flick":
+            events += [{"t": t, "type": "down", "key": step[1]}, {"t": t + 0.05, "type": "up", "key": step[2]}]
+        elif step[0] == "focus":
+            events.append({"t": t, "focus_key": step[1]})
         elif step[0] == "wait":
             t += step[1] - 0.7
         elif step[0] == "file":
@@ -242,6 +249,49 @@ def a_wrong_file_or_none_changes_nothing():
     assert "couldn't save the file" in r.words and "1 album" in r.words, "the ticks stay, to try again"
     assert "1 album" in moved(path, "export", "album-1", "export-picked", ("file", None)).words
 
+# The sliders are 400 points wide on a desktop, with half a knob of 8 points on each side.
+SEMITONE, HALF = 384 / 14, 384 / 3
+
+def tune(r): return r.lib["tune"]["semitones"], r.lib["tune"]["percent"]
+
+def sliders_stop_at_semitones_and_half_speeds():
+    r = run("playing", "bar-tune", ("drag", "pitch-slider", 3.3 * SEMITONE), ("drag", "speed-slider", 0.8 * HALF))
+    assert tune(r) == (3, 150), tune(r)
+    assert "+3  1.5\u00d7" in r.words or "+3  1.5×" in r.words, "shown beside the clock"
+    # As far as the hand goes, and further.
+    r = run("tune", ("drag", "pitch-slider", -500), ("drag", "speed-slider", 500))
+    assert tune(r) == (-7, 200), tune(r)
+    r = run("tune", ("drag", "speed-slider", -0.3 * HALF), size="390x844")
+    assert tune(r) == (0, 100), "a tap or a drag that ends at 1 changes nothing"
+    r = run("tune", ("flick", "pitch-slider", "pitch-value"))
+    assert tune(r)[0] > 3, "a finger too quick for a move still sets where it lets go"
+
+def exact_values_can_be_typed_and_nonsense_changes_nothing():
+    r = run("tune", "speed-value", ("type", "1.15"), ("key", "Enter"), "pitch-value", ("type", "-4"), ("key", "Enter"))
+    assert tune(r) == (-4, 115) and "speed-typed" not in r.words and "pitch-typed" not in r.words, tune(r)
+    # Leaving the box takes the value too.
+    assert tune(run("tune", "speed-value", ("type", "0,85"), "pitch-value")) == (0, 85)
+    assert tune(run("tune-on", "speed-value", ("type", "1.7"), ("key", "Escape"))) == (3, 125)
+    for typed, percent in {"fast": 125, "99": 200, "0": 50, "-3": 50, "1e400": 125}.items():
+        r = run("tune-on", "speed-value", ("type", typed), ("key", "Enter"))
+        assert tune(r) == (3, percent), (typed, tune(r))
+
+def small_steps_and_keys():
+    r = run("tune", "speed-value", "speed-up", "speed-up", "speed-down", "speed-up", "pitch-value", "pitch-down")
+    assert tune(r) == (-1, 110), tune(r)
+    r = run("tune", ("focus", "speed-slider"), ("key", "ArrowRight"), ("focus", "pitch-slider"), ("key", "ArrowLeft"), ("key", "ArrowDown"))
+    assert tune(r) == (-2, 105), tune(r)
+    r = run("tune", ("focus", "speed-slider"), ("key", "End"), ("focus", "pitch-slider"), ("key", "Home"))
+    assert tune(r) == (-7, 200), tune(r)
+    # Typed first, then stepped.
+    assert tune(run("tune", "speed-value", ("type", "1.2"), "speed-up")) == (0, 125)
+
+def back_to_normal_and_kept_for_the_next_song():
+    r = run("tune-on", "tune-reset")
+    assert tune(r) == (0, 100)
+    r = run("tune-on", "now-next", "close", "nav-library", "album-3", "play-album")
+    assert tune(r) == (3, 125) and r.queue == r.albums["Late night"]
+
 def phone_opens_and_closes_the_player():
     r = run("playing", "bar", size="390x844")
     assert "now-play" in r.words
@@ -341,7 +391,7 @@ def blank_pages_lead_on():
     assert r.asked[0]["query"] == "nujabes" and r.count == 20, r.asked
 
 def every_icon_button_has_a_tooltip():
-    for scene in "recent", "results", "library", "export", "album", "offline", "history", "now", "queue":
+    for scene in "recent", "results", "library", "export", "album", "offline", "history", "now", "queue", "tune-on", "tune-type":
         icons = [e for e in json.loads(run(scene).words)["elements"] if e.get("role") == "button" and e["rect"][2:] == [44, 44]]
         assert len(icons) > 3 and all(e.get("help") for e in icons), (scene, [e["path"] for e in icons if not e.get("help")])
 
@@ -353,7 +403,8 @@ CASES = [scrolling_loads_more_before_the_end, rows_keep_their_place_when_more_ar
          songs_added_while_an_album_plays_join_it, songs_taken_out_while_an_album_plays_leave_it,
          add_to_the_queue, take_out_of_the_queue, make_name_and_delete_an_album, a_double_tap_removes_no_more_than_one_thing, find_in_history, typing_never_reaches_the_player, keep_songs_offline, the_offline_page,
          songs_kept_while_the_offline_page_plays_join_it, songs_let_go_while_the_offline_page_plays_leave_it,
-         export_one_some_or_all_albums, albums_move_to_a_fresh_install, importing_again_doubles_nothing, a_wrong_file_or_none_changes_nothing, phone_opens_and_closes_the_player]
+         export_one_some_or_all_albums, albums_move_to_a_fresh_install, importing_again_doubles_nothing, a_wrong_file_or_none_changes_nothing,
+         sliders_stop_at_semitones_and_half_speeds, exact_values_can_be_typed_and_nonsense_changes_nothing, small_steps_and_keys, back_to_normal_and_kept_for_the_next_song, phone_opens_and_closes_the_player]
 
 def check(case):
     try:

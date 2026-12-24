@@ -79,6 +79,12 @@ fn lyrics(s: &mut App, found: Load<core::Lyrics>) {
     s.lyrics = found;
 }
 
+fn tune(s: &mut App, semitones: i64, percent: i64) {
+    now(s);
+    s.side = Side::Tune;
+    s.change(Change::Tune(core::Tune { semitones, percent }));
+}
+
 const DOWN: &str = "can't reach YouTube";
 
 pub const ALL: &[(&str, fn(&mut App))] = &[
@@ -94,6 +100,20 @@ pub const ALL: &[(&str, fn(&mut App))] = &[
         if let Some(song) = s.song().cloned() {
             s.lyrics = core::lyrics(&song).map_or_else(|t| Load::Failed(t.why), Load::Ready);
         }
+    }),
+    ("tune", |s| tune(s, 0, 100)),
+    ("tune-on", |s| tune(s, 3, 125)),
+    ("tune-type", |s| {
+        tune(s, -3, 85);
+        crate::tune::type_in(s, crate::tune::Dial::Speed);
+    }),
+    ("tune-cover", |s| {
+        tune(s, 3, 125);
+        s.side = Side::Cover;
+    }),
+    ("tune-bar", |s| {
+        tune(s, 3, 125);
+        s.open = false;
     }),
     ("queue", |s| {
         now(s);

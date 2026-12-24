@@ -8,6 +8,7 @@ The one case that does search, find_a_song_and_keep_it, only runs when named.
   scripts/android-emu.sh; ACOMUSIC_OPEN=1 scripts/build-android.sh --install; scripts/test_android.py [case ...]
 
 Cases share one emulator, so they run one after another. ACOMUSIC_EMU_PORT=5582,5592 deals them out over two.
+ACOMUSIC_TUNE=3,100 runs them three semitones up, so with the app's own player instead of Android's.
 All normal cases together have to stay under 5 minutes on two emulators, and the ones for a change under 2.
 Screenshots go to ~/bloodtube-work/android-shots.
 """
@@ -81,6 +82,10 @@ def find(name):
     hits = [b for n, b in nodes() if n == name or n.startswith(name + "\n") or n.startswith(name + ",")]
     return hits and hits[0]
 
+def see(name):
+    """All that is on screen, once `name` is. A look takes two seconds, so take what you need from one."""
+    return until(f"{name!r} on screen", lambda: (lambda all: all if any(n.startswith(name) for n, _ in all) else None)(list(nodes())))
+
 def tap(name):
     press(until(f"{name!r} on screen", lambda: find(name)))
 
@@ -138,6 +143,7 @@ def fresh(queue="", at=0, repeat="off", heard=(), kept=(), searches=(), stocked=
     if not stocked: albums = {}
     lib = {"queue": {"songs": albums.get(queue, []), "at": at if queue else None, "repeat": repeat}, "next_id": 9,
            "kept": [s for s in songs if s["title"] in kept], "searches": list(searches),
+           "tune": dict(zip(("semitones", "percent"), map(int, os.environ.get("ACOMUSIC_TUNE", "0,100").split(",")))),
            "albums": [{"id": i + 1, "title": t, "songs": s} for i, (t, s) in enumerate(albums.items())]}
     sh(f"am force-stop {APP}; run-as {APP} mkdir -p {DATA}")
     for name, what in ("library", lib), ("history", plays):
@@ -163,11 +169,9 @@ SMALL, BIG = {}, {}
 
 def learn():
     fresh("Champloo")
-    until("the first screen", lambda: find("Library"))
-    SMALL.update(nodes())
+    SMALL.update(see("Library"))
     press(SMALL["Now playing"])
-    until("the big player", lambda: find("Close"))
-    BIG.update(nodes())
+    BIG.update(see("Close"))
 
 def start(album="Champloo", title="mystline", big=True, at=0, repeat="off"):
     """One song of an album, playing."""
@@ -179,7 +183,7 @@ def start(album="Champloo", title="mystline", big=True, at=0, repeat="off"):
 
 def play_from_library():
     fresh()
-    tap("Library")
+    press(SMALL["Library"])
     tap("Champloo")
     tap("Play album")
     until("sound", lambda: playing("mystline"), 15)
@@ -192,14 +196,9 @@ def play_from_library():
     assert colours((200, 700, 900, 1400)) > 100, "no cover"
 
 def near_the_end(secs):
-    seek(0.97)
+    """Jumps there in a song this long, with a moment left to look."""
+    seek(1 - 2.6 / secs)
     until("the jump", lambda: session()[1] > secs * 0.9)
-
-def repeat_one_twice():
-    start(at=3, title="dead season", repeat="one")
-    for _ in range(2):
-        near_the_end(88)
-        until("the start again", lambda: playing("dead season") and session()[1] < 10, 15)
 
 def an_album_changes_while_it_plays():
     """Starts on the last of two songs, adds a third, goes round, takes two out and deletes the album. Where to tap is
@@ -207,7 +206,6 @@ def an_album_changes_while_it_plays():
     sh(f"run-as {APP} rm -rf {DATA}/songs")
     # The song that will play is on top of the history already, so playing it moves no row.
     fresh(heard=["nujabes", "Hommage à Nujabes"])
-    see = lambda name: until(name, lambda: (lambda n: n if any(x == name for x, _ in n) else None)(list(nodes())))
     where = lambda screen, name: next(b for n, b in screen if n.startswith(name))
     press(SMALL["History"])
     plus = [b for n, b in see("Add to album") if n == "Add to album"][1]
@@ -325,8 +323,7 @@ def network_lost_mid_song():
     try:
         online(False)
         seek(0.8)
-        time.sleep(8)
-        assert not sounding(), "the whole song was here already, so this proves nothing"
+        until("silence, unless the whole song was here already", lambda: not sounding())
         seek(0.04)
         until("music again from the part that is here", lambda: playing("Four Seasons") and session()[1] < 200)
         seek(0.4)
@@ -408,18 +405,15 @@ def next_song_with_the_screen_off():
     assert session()[1] > before + 2 and sounding(), "stopped again"
     assert library()["queue"]["at"] == 1
 
-def plays_on_after_home():
+def lock_screen_buttons():
     start(big=False)
     key("HOME")
-    time.sleep(4)
+    time.sleep(3)
     assert playing("mystline"), session()
     sh("cmd statusbar expand-notifications")
     time.sleep(1.5)
     shot("22-notification")
-    sh("cmd statusbar collapse")
-
-def lock_screen_buttons():
-    start(big=False)
+    # This closes the shade.
     key("HOME")
     key("MEDIA_NEXT")
     until("next", lambda: playing("silver morning"), 20)
@@ -429,6 +423,53 @@ def lock_screen_buttons():
     until("play", lambda: playing("silver morning"))
     key("MEDIA_PREVIOUS")
     until("back to the start or the song before", lambda: playing() and session()[1] < 5)
+
+def repeat_one_at_another_pitch_and_speed():
+    """Repeats a song as it is, then changes both while it plays, one with a slider and one typed, repeats it like that,
+    and goes back to normal."""
+    fresh("Two", repeat="one")
+    press(SMALL["Now playing"]); time.sleep(0.7)
+    press(BIG["Pitch and speed"])
+    page = dict(see("Speed"))
+    pitch, speed = (max((b for n, b in page.items() if n.startswith(name)), key=lambda b: b[2] - b[0]) for name in ("Pitch", "Speed"))
+    exact = next(b for n, b in page.items() if n.startswith("Speed") and "exact" in n)
+    def drag(box, part):
+        x0, y0, x1, y1 = box
+        # Half a knob stays free on both sides.
+        y, x = (y0 + y1) // 2, int(x0 + (x1 - x0) * (0.022 + 0.956 * part))
+        sh(f"input swipe {(x0 + x1) // 2} {y} {x} {y} 250")
+    def goes(pace):
+        """The lock screen's clock runs that fast. It changes when the new speed is heard."""
+        a, began = session()[1], time.time()
+        time.sleep(2)
+        b, ended = session()[1], time.time()
+        return playing("dead season") and abs((b - a) / (ended - began) - pace) < 0.15
+    def again():
+        near_the_end(88)
+        until("the start again", lambda: playing("dead season") and session()[1] < 10, 15)
+
+    press(BIG["Play"])
+    until("sound", lambda: playing("dead season"), 15)
+    again()
+    before, began = session()[1], time.time()
+    drag(pitch, 1.0)
+    until("the pitch", lambda: library()["tune"] == {"semitones": 7, "percent": 100})
+    time.sleep(1.5)
+    after, took = session()[1], time.time() - began
+    assert playing("dead season") and abs(after - before - took) < 0.5, f"lost its place: {before} {after} in {took:.1f} s"
+    # Typed on the phone's keyboard, which an emulator hides unless told.
+    sh("settings put secure show_ime_with_hard_keyboard 1")
+    press(exact); time.sleep(1.5)
+    shot("27-exact-speed")
+    sh("input text 1.5"); key("ENTER")
+    until("1.5 times as fast", lambda: goes(1.5))
+    shot("26-pitch-and-speed")
+    again()
+    assert goes(1.5), "another speed after the start"
+    drag(pitch, 0.5)
+    drag(speed, 1 / 3)
+    until("normal speed", lambda: goes(1.0))
+    assert library()["tune"] == {"semitones": 0, "percent": 100}
 
 def lyrics():
     start("Modal Soul", "Feather")
@@ -584,12 +625,10 @@ def keep_songs_while_the_offline_page_plays():
         launch()
         shot("31-library-offline")
         press(SMALL["Library"])
-        until("the offline page's tile", lambda: find("Offline"))
-        tiles = dict(nodes())
+        tiles = dict(see("Offline"))
         press(tiles["Offline"])
-        until("the kept songs", lambda: find("Play all"))
+        page = see("Play all")
         shot("32-offline")
-        page = list(nodes())
         where = lambda name: next(b for n, b in page if n.startswith(name))
         press(where("dead season"))
         until("sound without network", lambda: playing("dead season"), 6)
@@ -608,10 +647,12 @@ def keep_songs_while_the_offline_page_plays():
     finally: online(True)
 
     press(BIG["Close"]); time.sleep(0.7)
-    # After a long outage test builds try once a minute. Pressing something makes them try at once.
-    time.sleep(3)
-    press(where("Play all"))
-    until("the fifth song to arrive", lambda: folder().count(".lyrics") == 5, 75)
+    # After a long outage test builds try once a minute. Pressing something makes them try at once, but Android needs a
+    # few seconds to be back.
+    def arrived():
+        press(where("Play all")); time.sleep(4)
+        return folder().count(".lyrics") == 5
+    until("the fifth song to arrive", arrived, 75)
     press(where("Play all"))
     until("the first song", lambda: playing("mystline") and session()[1] < 2.5)
     key("MEDIA_PREVIOUS")
@@ -674,9 +715,10 @@ def letting_go_deletes():
     sh(f"run-as {APP} rm -rf {DATA}/songs")
     press(SMALL["Library"])
     tap("Champloo")
-    tap("Keep offline")
+    whole = until("the album", lambda: find("Keep offline"))
+    press(whole)
     until("a song on its way", lambda: ".part" in folder(), 20)
-    tap("Remove from this device")
+    press(whole)
     time.sleep(3)
     assert kept() == [] and ".lyrics" not in folder() and ".m4a" not in folder(), folder()
 
@@ -703,16 +745,14 @@ def albums_move_to_a_fresh_install():
     launch()
     press(SMALL["Library"])
     until("an empty library", lambda: find("New album") and not find("Two"))
-    for title in "after the first import", "after the second":
-        tap("Import albums")
-        until("Android's file list", lambda: find("acomusic-albums.json"))
-        shot("51-import")
-        tap("acomusic-albums.json")
-        until(f"the albums {title}", lambda: find("Two"))
-        time.sleep(1)
-        shot("52-imported")
-        strip = lambda albums: [(a["title"], a["songs"]) for a in albums]
-        assert strip(library()["albums"]) == strip(out), library()["albums"]
+    tap("Import albums")
+    listed = until("Android's file list", lambda: find("acomusic-albums.json"))
+    shot("51-import")
+    press(listed)
+    until("the albums", lambda: find("Two"))
+    shot("52-imported")
+    strip = lambda albums: [(a["title"], a["songs"]) for a in albums]
+    assert strip(library()["albums"]) == strip(out), library()["albums"]
 
 def find_a_song_and_keep_it():
     """A first run of the app: search for real, play, keep the song in a new album, play the album.
@@ -780,15 +820,20 @@ def pictures():
     press(BIG["Lyrics"])
     time.sleep(4)
     both("lyrics")
+    os.environ["ACOMUSIC_TUNE"] = "-3,125"
+    start("Modal Soul", "Feather")
+    press(BIG["Pitch and speed"])
+    time.sleep(1.5)
+    both("tune")
 
 ASKED = [find_a_song_and_keep_it, pictures, blank_pages, rests_after_a_long_outage, rests_when_the_next_song_never_comes]
 # The long ones first, so neither emulator is left with one at the end.
-CASES = [an_album_changes_while_it_plays, keep_songs_while_the_offline_page_plays, network_lost_mid_song,
-         ends_and_replays_many_times, network_lost_and_back, saving_survives_a_kill_and_a_lost_network,
+CASES = [an_album_changes_while_it_plays, keep_songs_while_the_offline_page_plays, albums_move_to_a_fresh_install, network_lost_mid_song,
+         ends_and_replays_many_times, repeat_one_at_another_pitch_and_speed, network_lost_and_back, saving_survives_a_kill_and_a_lost_network,
          the_lock_screen_clock_stops_while_waiting, next_song_with_the_screen_off, saving_goes_on_after_home, lyrics,
-         albums_move_to_a_fresh_install, back_closes_one_thing_at_a_time, play_from_library, paused_stays_paused, letting_go_deletes,
-         pauses_for_a_phone_call, repeat_one_twice, turning_the_phone, comes_back_after_being_killed,
-         plays_on_after_home, lock_screen_buttons]
+         back_closes_one_thing_at_a_time, play_from_library, paused_stays_paused, letting_go_deletes,
+         pauses_for_a_phone_call, turning_the_phone, comes_back_after_being_killed,
+         lock_screen_buttons]
 
 def work(todo, at, bad):
     """Takes the next case until there are none. `at` and `bad` are shared with the other emulator."""

@@ -1,4 +1,4 @@
-# CPU and memory: playing in sight, playing hidden, paused hidden.
+# CPU and memory: playing in sight, playing hidden, the same at another pitch and speed, paused hidden.
 peek
 album 0
 until playing 0
@@ -6,6 +6,9 @@ wait 3
 usage 10
 hide
 wait 1
+usage 10
+tune 3 125
+wait 3
 usage 10
 toggle
 wait 2

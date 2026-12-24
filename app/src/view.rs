@@ -1,16 +1,14 @@
 //! The screens. One layout that adapts: icons run down the side on wide windows and along the
 //! bottom on phones.
 
-use crate::core::{Album, Change, Repeat, Song, Source};
+use crate::core::{Album, Change, Repeat, Song, Source, Tune};
 use crate::ui::*;
-use crate::{App, Load, Page, Sheet, Side, albums, icons};
+use crate::{App, Load, Page, Sheet, Side, albums, icons, tune};
 use rune::{BackGestureEvent, Cx, Drag, El, GrowthSpec, Icon, Phase, ScrollSpec, Tx, col, el, icon, row, text};
 
 const WIDE: f32 = 720.0;
 /// Height of the player along the bottom of a wide window.
 const BAR: f32 = COVER + M * 2.0;
-/// Width of the big cover and the controls under it.
-const CARD: f32 = 400.0;
 
 #[derive(Clone, Copy)]
 struct Frame {
@@ -21,6 +19,8 @@ struct Frame {
     safe: [f32; 4],
     width: f32,
     height: f32,
+    /// A phone's keyboard covers the lower half.
+    keyboard: bool,
 }
 
 pub fn root(s: &App, cx: &mut Cx<App>) -> El {
@@ -34,6 +34,7 @@ pub fn root(s: &App, cx: &mut Cx<App>) -> El {
         safe: [top + bar, right, bottom.max(cx.keyboard_inset()), left],
         width,
         height,
+        keyboard: cx.keyboard_inset() > 0.0,
     };
     let page = match s.page {
         Page::Search => search(s, &f),
@@ -454,6 +455,13 @@ fn transport(s: &App, f: &Frame, prefix: &str) -> El {
         }))
 }
 
+/// Has its dot whenever the music doesn't play as it was made.
+fn tune_button(s: &App, f: &Frame, key: &str) -> El {
+    let on = s.library.tune != Tune::default();
+    let button = button(f.t, key, "Pitch and speed", &icons::TUNE, on || s.open && s.side == Side::Tune);
+    if on { button.child(dot(f.t)) } else { button }
+}
+
 /// Where the song is, or where it would jump to while the line is being dragged.
 fn position(s: &App) -> f64 {
     s.drag.unwrap_or_else(|| s.playback.time())
@@ -471,10 +479,7 @@ fn scrubber(s: &App, f: &Frame, key: &str) -> El {
             if d.phase == Phase::Up && !d.cancelled() { s.seek(to) }
             tx.instant();
         })
-        .child(
-            row().w_full().h(4.0).radius(2.0).fill(f.t.line)
-                .child(el().h(4.0).w_frac(part).radius(2.0).fill(f.t.text)),
-        )
+        .child(track(f.t).child(el().h(LINE).w_frac(part).radius(LINE / 2.0).fill(f.t.text)))
 }
 
 fn bar_wide(s: &App, f: &Frame) -> El {
@@ -488,7 +493,10 @@ fn bar_wide(s: &App, f: &Frame) -> El {
     let middle = row().grow(1.0).min_w(0.0).gap(M).center_y()
         .child(clock(position(s))).child(scrubber(s, f, "bar-seek").shrink().min_w(0.0)).child(clock(s.playback.duration().ceil()));
     row().key("bar").w_full().h(BAR).px(L).gap(XL).center_y().border_sides([1.0, 0.0, 0.0, 0.0], f.t.line)
-        .child(left).child(transport(s, f, "bar")).child(middle)
+        .child(left).child(transport(s, f, "bar")).child(middle.child(tune_button(s, f, "bar-tune").mr(-EDGE).on_press(|s: &mut App| {
+            s.side = Side::Tune;
+            s.open = true;
+        })))
 }
 
 fn bar_small(s: &App, f: &Frame) -> El {
@@ -498,7 +506,7 @@ fn bar_small(s: &App, f: &Frame) -> El {
     el().w_full().px(S).child(
         row().key("bar").w_full().h(ROW).pl(S).pr(S).gap(M).center_y().radius(RADIUS).fill(f.t.raised)
             .role("button").label("Now playing")
-            .child(cover(f.t, art.as_ref(), COVER)).child(names(f.t, &song.title, &song.artist))
+            .child(cover(f.t, art.as_ref(), COVER)).child(names(f.t, &song.title, &song.artist)).children(tune::summary(s, f.t))
             .child(button(f.t, "bar-play", label, i, !s.playback.is_loading()).on_press(|s: &mut App| s.toggle()))
             .on_press(|s: &mut App| s.open = true),
     )
@@ -511,6 +519,7 @@ fn now_playing(s: &App, f: &Frame) -> El {
         .child(button(f.t, "close", "Close", &icons::DOWN, true).on_press(|s: &mut App| s.open = false))
         .child(row().gap(S)
             .child(toggle(f.t, "queue", "Queue", &icons::QUEUE, s.side == Side::Queue).on_press(|s: &mut App| s.show(Side::Queue)))
+            .child(tune_button(s, f, "tune").on_press(|s: &mut App| s.show(Side::Tune)))
             .child(keep_button(s, f, "keep", vec![song.clone()]))
             .child({
                 let song = song.clone();
@@ -522,7 +531,7 @@ fn now_playing(s: &App, f: &Frame) -> El {
         .child(names(f.t, &song.title, &song.artist).grow(0.0))
         .child(col().w_full()
             .child(scrubber(s, f, "seek"))
-            .child(row().w_full().justify_between().child(clock(position(s))).child(clock(s.playback.duration().ceil()))))
+            .child(row().w_full().justify_between().child(clock(position(s))).children(tune::summary(s, f.t)).child(clock(s.playback.duration().ceil()))))
         .child(transport(s, f, "now").w_full().justify_between());
     // What the header, controls and gaps leave for the cover.
     let free = (f.height - f.safe[0] - f.safe[2] - 320.0).clamp(120.0, CARD);
@@ -530,6 +539,7 @@ fn now_playing(s: &App, f: &Frame) -> El {
         Side::Cover => None,
         // Beside the cover both start at the column's edge. On a phone they line up with the controls below.
         Side::Lyrics => Some(col().w_full().grow(1.0).min_h(0.0).px(if f.wide { 0.0 } else { side }).child(lyrics(s, f))),
+        Side::Tune => Some(col().w_full().grow(1.0).min_h(0.0).px(side).child(tune::page(s, f.t))),
         Side::Queue => {
             let mut list = songs(f, "queue-list", List::Queue, s.library.queue.len());
             // In line with the titles above it.
@@ -546,7 +556,9 @@ fn now_playing(s: &App, f: &Frame) -> El {
                 .child(col().w(card).gap(L).child(art(card.min(free))).child(controls))
                 .child(col().grow(1.0).min_w(0.0).h_full().child(words))
         }
-        Some(words) => col().w_full().grow(1.0).min_h(0.0).gap(L).items_center().child(words).child(col().w_full().px(side).items_center().child(controls)),
+        // The words stay in the same place of the tree, or a text box in there loses the keyboard as soon as it shows.
+        Some(words) => col().w_full().grow(1.0).min_h(0.0).gap(L).items_center().child(words)
+            .children((!f.keyboard).then(|| col().w_full().px(side).items_center().child(controls))),
         None => col().w_full().grow(1.0).min_h(0.0).px(side).gap(L).items_center()
             .child(el().w_full().grow(1.0).min_h(0.0).center().child(art(free.min(f.width - side * 2.0)))).child(controls),
     };

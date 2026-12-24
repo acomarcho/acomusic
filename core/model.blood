@@ -14,6 +14,18 @@ pub struct Song {
 @std.Json(rename_all: "snake_case")
 pub enum Repeat { Off, All, One }
 
+/// How the music plays: this many semitones higher, at this percentage of its speed.
+@derive(std.Json, Copy, Eq, Show)
+pub struct Tune {
+    pub semitones: i64 = 0
+    pub percent: i64 = 100
+}
+
+/// The nearest one that can be played. Further away, music falls apart.
+pub fn Tune.within(t: Tune) -> Tune {
+    Tune { semitones: std.num.clamp(t.semitones, -7, 7), percent: std.num.clamp(t.percent, 50, 200) }
+}
+
 @derive(std.Json, Eq, Show)
 pub struct Album {
     pub id: u64

@@ -12,6 +12,7 @@ pub struct State {
     pub kept: Vec<Song> = []
     /// What was searched for, newest first.
     pub searches: Vec<str> = []
+    pub tune: Tune = Tune {}
 }
 
 const SEARCHES_MAX: u64 = 6
