@@ -22,13 +22,22 @@ pub enum Request {
     RemoveSong { album: u64, song: str }
     History { query: str }
     Search { query: str }
-    Stream { id: str }
+    /// The next page of a search, without the songs whose ids are in `have`.
+    More { next: str, have: Vec<str> }
+    /// Gets the next piece of a song. The app reads the file itself.
+    Fetch { id: str }
+    /// Songs to have offline, and songs not to.
+    Keep { songs: Vec<Song> }
+    LetGo { ids: Vec<str> }
+    /// One step of getting such a song. It is there when `have` reaches `bytes`.
+    Save { song: Song }
     Lyrics { song: Song }
 }
 
-/// `start` tells the player to begin the current song from the top.
+/// `start` tells the player to begin the current song from the top. `saved` lists the kept songs that
+/// are there.
 @derive(std.Json)
-struct View { state: State, start: bool }
+struct View { state: State, start: bool, saved: Vec<str> }
 
 @derive(Eq, Show)
 pub enum ApiError {
@@ -36,6 +45,7 @@ pub enum ApiError {
     NotFound
     Store { why: StoreError }
     YouTube { why: acomusic.yt.Error }
+    Song { why: SongError }
 }
 
 /// Answers `{"ok":..}` or `{"err":".."}`. Never traps on bad input. `"refused":true` marks a song
@@ -51,21 +61,31 @@ pub fn call(dir: str, body: str) -> str needs { std.sys.Fs, std.sys.Clock, http.
             .Io => "{\"err\":\"can't save on this device\"}"
             .Damaged => "{\"err\":\"a saved file was damaged, starting a new one\"}"
         }
-        ApiError.YouTube { why } => match why {
-            .Network { why } => if why.starts_with("status 4") {
-                "{\"err\":\"YouTube is turning this network away, try again later\"}"
-            } else {
-                "{\"err\":\"can't reach YouTube\"}"
-            }
-            .Refused { why } => "{\"err\":${std.json.encode(why)},\"refused\":true}"
-            .Changed { .. } => "{\"err\":\"YouTube changed something\"}"
+        ApiError.Song { why } => match why {
+            .Disk { full } => if full { "{\"err\":\"no space left\",\"full\":true}" } else { "{\"err\":\"can't save on this device\"}" }
+            .BadId => "{\"err\":\"this song can't be played\",\"refused\":true}"
+            .YouTube { why } => trouble(why)
         }
+        ApiError.YouTube { why } => trouble(why)
+    }
+}
+
+fn trouble(why: acomusic.yt.Error) -> str {
+    match why {
+        .Network { why } => if why.starts_with("status 4") {
+            "{\"err\":\"YouTube is turning this network away, try again later\"}"
+        } else {
+            "{\"err\":\"can't reach YouTube\"}"
+        }
+        .Refused { why } => "{\"err\":${std.json.encode(why)},\"refused\":true}"
+        // For this song at least, so the rest of an album goes on.
+        .Changed { .. } => "{\"err\":\"YouTube changed something\",\"refused\":true}"
     }
 }
 
 fn handle(dir: str, move req: Request) -> str needs { std.sys.Fs, std.sys.Clock, http.Client } fails { ApiError } {
     match req {
-        .Load => return std.json.encode(View { state: stored(try load_state(dir))?, start: false })
+        .Load => return std.json.encode(view_of(dir, stored(try load_state(dir))?, false))
         .History { query } => {
             let plays = stored(try load_history(dir))?
             return std.json.encode([p.clone() for p in plays if p.song.matches(query)])
@@ -77,30 +97,37 @@ fn handle(dir: str, move req: Request) -> str needs { std.sys.Fs, std.sys.Clock,
             return "null"
         }
         .Search { query } => return std.json.encode(online(try acomusic.yt.search(query))?)
-        .Stream { id } => return std.json.encode(stream(dir, id)?)
-        .Lyrics { song } => return std.json.encode(online(try acomusic.yt.lyrics(song))?)
+        .More { next, have } => return std.json.encode(online(try acomusic.yt.more(next, have))?)
+        .Fetch { id } => return std.json.encode(got(try fetch(dir, id))?)
+        .Save { song } => return std.json.encode(got(try save_song(dir, song))?)
+        .Lyrics { song } => return std.json.encode(online(try lyrics(dir, song))?)
         _ => {}
     }
+    let gone: Vec<str> = match req { .LetGo { ids } => ids.clone(), _ => [] }
     let s = stored(try load_state(dir))?
     let start = apply(mut s, move req)?
+    // First, because on a full disk this is what makes room to save.
+    for id in gone { if !(s.queue.current() is .Some(now) && now.id == id) { drop_files(dir, id) } }
     stored(try save_state(dir, s))?
-    std.json.encode(View { state: move s, start })
+    std.json.encode(view_of(dir, move s, start))
 }
 
-/// Only some visitor ids give links that play to the end, so a good one is kept for next time.
-fn stream(dir: str, id: str) -> acomusic.yt.Stream needs { std.sys.Fs, http.Client } fails { ApiError } {
-    let path = std.path.join(dir, "visitor")
-    let known = std.sys.Fs.read_text(path) ?? ""
-    let visitor = known.clone()
-    let found = online(try acomusic.yt.stream(id, mut visitor))?
-    if visitor != known { std.sys.write_text(path, visitor) ?? () }
-    found
+fn view_of(dir: str, move state: State, start: bool) -> View needs { std.sys.Fs } {
+    let whole = saved(dir, state.kept)
+    View { state: move state, start, saved: whole }
 }
 
 fn online<T>(move r: Result<T, acomusic.yt.Error>) -> T fails { ApiError } {
     match move r {
         .Ok(v) => v
         .Err(why) => fail .YouTube { why }
+    }
+}
+
+fn got(move r: Result<Piece, SongError>) -> Piece fails { ApiError } {
+    match move r {
+        .Ok(v) => v
+        .Err(why) => fail .Song { why }
     }
 }
 
@@ -114,7 +141,7 @@ fn stored<T>(move r: Result<T, StoreError>) -> T fails { ApiError } {
 /// Changes the state and says whether the current song should start from the top.
 fn apply(mut s: State, move req: Request) -> bool fails { ApiError } {
     match move req {
-        .Load | .Played | .History { .. } | .Search { .. } | .Stream { .. } | .Lyrics { .. } => false
+        .Load | .Played | .History { .. } | .Search { .. } | .More { .. } | .Fetch { .. } | .Save { .. } | .Lyrics { .. } => false
         .Play { songs, at } => s.queue.play(move songs, at)
         .Next => s.queue.next()
         .Prev { position_ms } => s.queue.prev(position_ms)
@@ -122,6 +149,11 @@ fn apply(mut s: State, move req: Request) -> bool fails { ApiError } {
         .Jump { at } => s.queue.jump(at)
         .Enqueue { song } => s.queue.add(move song)
         .Dequeue { at } => { s.queue.drop(at); false }
+        .Keep { songs } => {
+            for song in move songs { if !s.kept.any({ x => x.id == song.id }) { s.kept.push(move song) } }
+            false
+        }
+        .LetGo { ids } => { s.kept.retain { x => !ids.contains(x.id) }; false }
         .SetRepeat { mode } => { s.queue.repeat = mode; false }
         .CreateAlbum { title } => {
             s.albums.push(Album { id: s.next_id, title: move title })

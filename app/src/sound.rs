@@ -1,0 +1,117 @@
+//! A song file that grows while the player reads it. The Blood core adds a piece per call, so the
+//! player only ever sees a local file, and a slow or lost network is a wait and never an error.
+
+use crate::core::Piece;
+use rune::{ByteStream, MediaSource, MediaStream};
+use std::{fs::File, io, os::unix::fs::FileExt, sync::{Arc, Condvar, Mutex, MutexGuard, atomic::{AtomicBool, Ordering::Relaxed}}};
+
+pub struct Sound {
+    file: File,
+    bytes: u64,
+    have: Mutex<u64>,
+    grew: Condvar,
+}
+
+impl Sound {
+    pub fn open(piece: &Piece) -> io::Result<Arc<Sound>> {
+        Ok(Arc::new(Sound {
+            // Keeps working when the finished file gets its final name.
+            file: File::open(&piece.file)?,
+            bytes: piece.bytes,
+            have: Mutex::new(piece.have),
+            grew: Condvar::new(),
+        }))
+    }
+
+    fn have(&self) -> MutexGuard<'_, u64> { self.have.lock().unwrap() }
+
+    /// False when the core had to start over because YouTube now has another file for this song.
+    pub fn grow(&self, piece: &Piece) -> bool {
+        let mut have = self.have();
+        if piece.bytes != self.bytes || piece.have < *have { return false }
+        *have = piece.have;
+        self.grew.notify_all();
+        true
+    }
+
+    /// How much of the song is here, from 0 to 1.
+    pub fn part(&self) -> f64 { *self.have() as f64 / self.bytes.max(1) as f64 }
+}
+
+/// One player's view of the sound. Closing it lets a player go that is still waiting for bytes.
+pub struct Reader {
+    sound: Arc<Sound>,
+    closed: AtomicBool,
+}
+
+impl Reader {
+    pub fn new(sound: Arc<Sound>) -> Arc<Reader> {
+        Arc::new(Reader { sound, closed: AtomicBool::new(false) })
+    }
+
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    pub fn source(self: &Arc<Reader>) -> MediaSource {
+        MediaSource::Stream(MediaStream::new(self.clone()))
+    }
+
+    pub fn close(&self) {
+        // Under the lock, so a reader can't miss it between its look at the flag and its wait.
+        let _have = self.sound.have();
+        self.closed.store(true, Relaxed);
+        self.sound.grew.notify_all();
+    }
+}
+
+impl ByteStream for Reader {
+    fn len(&self) -> u64 { self.sound.bytes }
+    fn mime(&self) -> &str { "audio/mp4" }
+    fn ext(&self) -> &str { "m4a" }
+
+    fn read_at(&self, offset: u64, dst: &mut [u8]) -> io::Result<usize> {
+        if offset >= self.sound.bytes || dst.is_empty() { return Ok(0) }
+        let missing = |have: &mut u64| *have <= offset && !self.closed.load(Relaxed);
+        let have = *self.sound.grew.wait_while(self.sound.have(), missing).unwrap();
+        if self.closed.load(Relaxed) { return Err(io::ErrorKind::Interrupted.into()) }
+        let room = dst.len().min((have - offset) as usize);
+        self.sound.file.read_at(&mut dst[..room], offset)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{thread, time::Duration};
+
+    fn piece(name: &str, have: u64) -> Piece {
+        let file = std::env::temp_dir().join(format!("acomusic-{name}-{}", std::process::id()));
+        std::fs::write(&file, [7; 100]).unwrap();
+        Piece { file, have, bytes: 100 }
+    }
+
+    #[test]
+    fn reads_wait_for_bytes_and_go_on() {
+        let first = piece("wait", 10);
+        let sound = Sound::open(&first).unwrap();
+        let reader = Reader::new(sound.clone());
+        let mut buf = [0; 64];
+        assert_eq!(reader.read_at(4, &mut buf).unwrap(), 6);
+        let late = thread::spawn(move || reader.read_at(10, &mut [0; 64]).unwrap());
+        thread::sleep(Duration::from_millis(50));
+        assert!(!late.is_finished());
+        assert!(sound.grow(&Piece { have: 100, ..first.clone() }));
+        assert_eq!(late.join().unwrap(), 64);
+        assert!(!sound.grow(&first), "a file that got shorter is another file");
+        std::fs::remove_file(first.file).unwrap();
+    }
+
+    #[test]
+    fn closing_frees_a_waiting_player() {
+        let first = piece("close", 10);
+        let reader = Reader::new(Sound::open(&first).unwrap());
+        let waiting = { let reader = reader.clone(); thread::spawn(move || reader.read_at(50, &mut [0; 8])) };
+        thread::sleep(Duration::from_millis(50));
+        reader.close();
+        assert!(waiting.join().unwrap().is_err());
+        std::fs::remove_file(first.file).unwrap();
+    }
+}

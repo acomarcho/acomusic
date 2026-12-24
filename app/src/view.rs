@@ -39,6 +39,7 @@ pub fn root(s: &App, cx: &mut Cx<App>) -> El {
         Page::Search => search(s, &f),
         Page::Library => library(s, &f),
         Page::Album(id) => album(s, &f, id),
+        Page::Offline => offline(s, &f),
         Page::History => history(s, &f),
     };
     let page = col().key("page").grow(1.0).min_h(0.0).min_w(0.0).items_center().child(page);
@@ -58,7 +59,7 @@ pub fn root(s: &App, cx: &mut Cx<App>) -> El {
     if let Some((words, _)) = &s.notice { root = root.child(notice(&f, words, playing, s.open)) }
     root.on_back_gesture(|s: &mut App, e, _: &mut Tx| match e {
         BackGestureEvent::Committed => s.back(),
-        _ => s.open || s.sheet != Sheet::None || matches!(s.page, Page::Album(_)),
+        _ => s.open || s.sheet != Sheet::None || matches!(s.page, Page::Album(_) | Page::Offline),
     })
 }
 
@@ -78,7 +79,7 @@ fn nav(s: &App, f: &Frame) -> El {
     };
     let tabs = [
         tab("nav-search", "Search", &icons::SEARCH, Page::Search, s.page == Page::Search),
-        tab("nav-library", "Library", &icons::LIBRARY, Page::Library, matches!(s.page, Page::Library | Page::Album(_))),
+        tab("nav-library", "Library", &icons::LIBRARY, Page::Library, matches!(s.page, Page::Library | Page::Album(_) | Page::Offline)),
         tab("nav-history", "History", &icons::HISTORY, Page::History, s.page == Page::History),
     ];
     if f.wide {
@@ -105,14 +106,16 @@ fn scroll(key: &str) -> El {
 enum List {
     Results,
     Album(u64),
+    Offline,
     History,
     Queue,
 }
 
 fn at(s: &App, list: List, i: usize) -> Option<&Song> {
     match list {
-        List::Results => match &s.results { Load::Ready(found) => found.get(i), _ => None },
+        List::Results => match &s.results { Load::Ready(found) => found.songs.get(i), _ => None },
         List::Album(id) => s.library.albums.iter().find(|a| a.id == id)?.songs.get(i),
+        List::Offline => s.library.kept.get(i),
         List::History => s.history.get(i).map(|p| &p.song),
         List::Queue => s.library.queue.get(i),
     }
@@ -121,15 +124,31 @@ fn at(s: &App, list: List, i: usize) -> Option<&Song> {
 /// Song rows. Only those in view are built, so a long history costs as much as a short one.
 fn songs(f: &Frame, key: &str, list: List, count: usize) -> El {
     let f = *f;
-    scroll(key).child(col().key("rows").w_full().growth(GrowthSpec::default()).virtual_rows(
+    let rows = col().key("rows").w_full().growth(GrowthSpec::default()).virtual_rows(
         count, ROW,
         // Rows that can be removed go by place, so a double tap on "remove" is seen as one even though the songs move up.
         move |s: &App, i| match (list, at(s, list, i)) {
-            (List::Album(_) | List::Queue, _) => format!("row-{i}"),
-            (_, song) => song.map_or_else(String::new, |x| format!("{i}-{}", x.id)),
+            (List::Album(_) | List::Offline | List::Queue, _) => format!("row-{i}"),
+            (_, song) => song.map_or_else(|| "more".into(), |x| format!("{i}-{}", x.id)),
         }.into(),
-        move |s: &App, i| at(s, list, i).map_or_else(el, |x| song(s, &f, list, i, x)),
-    ))
+        move |s: &App, i| at(s, list, i).map_or_else(|| more(s, &f), |x| song(s, &f, list, i, x)),
+    );
+    scroll(key).child(match list {
+        List::Results => rows.on_visible_rows(|s: &mut App, seen| s.saw_results(seen.end)),
+        _ => rows,
+    })
+}
+
+/// The row under the results while there are more to load.
+fn more(s: &App, f: &Frame) -> El {
+    let (label, i, why) = match &s.more {
+        Load::Busy => return waiting(f, 0),
+        Load::Failed(why) => ("Try again", &icons::RETRY, why.as_str()),
+        Load::Idle | Load::Ready(()) => ("Load more", &icons::DOWN, ""),
+    };
+    row().w_full().h(ROW).px(S).center().gap(S)
+        .child(button(f.t, "load-more", label, i, true).on_press(|s: &mut App| s.find_more()))
+        .child(text(why.to_owned()).font(SMALL).color(f.t.dim).wrap().shrink().min_w(0.0))
 }
 
 /// Tapping a song plays just that song, except in an album or the queue, where the rest follows.
@@ -142,13 +161,18 @@ fn song(s: &App, f: &Frame, list: List, i: usize, song: &Song) -> El {
     };
     let side = |words: String| text(words).font(SMALL).color(f.t.dim);
     let length = side(if song.secs > 0 { time(song.secs) } else { String::new() });
-    let end = row().center_y().gap(S);
+    let end = row().center_y().gap(S).child(saved_mark(s, f, list, song));
     let end = match list {
         List::Results => end.child(length).child(add_button(f, i, song)),
         List::History => end.child(side(ago(s.history[i].at_ms))).child(add_button(f, i, song)),
         List::Queue if playing => end.child(length).child(el().size(HIT, HIT)),
         List::Queue => end.child(length).child(button(f.t, &format!("remove-{i}"), "Remove", &icons::CLOSE, false)
             .on_press(move |s: &mut App, tx: &mut Tx| if tx.press_clicks() < 2 { s.change(Change::Dequeue(i)) })),
+        List::Offline => {
+            let song = song.clone();
+            end.child(length).child(button(f.t, &format!("remove-{i}"), "Remove", &icons::CLOSE, false)
+                .on_press(move |s: &mut App, tx: &mut Tx| if tx.press_clicks() < 2 { s.keep(vec![song.clone()]) }))
+        }
         List::Album(album) => {
             let id = song.id.clone();
             end.child(length).child(button(f.t, &format!("remove-{i}"), "Remove", &icons::CLOSE, false)
@@ -163,8 +187,28 @@ fn song(s: &App, f: &Frame, list: List, i: usize, song: &Song) -> El {
             row.on_press(move |s: &mut App| s.change(Change::Play { songs: vec![song.clone()], at: 0 }))
         }
         List::Album(id) => row.on_press(move |s: &mut App| play_album(s, id, i)),
+        List::Offline => row.on_press(move |s: &mut App| s.change(Change::Play { songs: s.library.kept.clone(), at: i })),
         List::Queue => row.on_press(move |s: &mut App| s.change(Change::Jump(i))),
     }
+}
+
+/// Says that a song is on this device, or how far along it is.
+fn saved_mark(s: &App, f: &Frame, list: List, song: &Song) -> El {
+    match &s.saver.now {
+        _ if !s.is_kept(&song.id) => el(),
+        _ if s.library.saved.contains(&song.id) => if matches!(list, List::Offline) { el() } else { icon(&icons::DOWNLOAD, M).color(f.t.dim) },
+        Some((id, part)) if *id == song.id => text(format!("{:.0}%", part * 100.0)).font(SMALL).color(f.t.dim),
+        _ => icon(&icons::DOWNLOAD, M).color(f.t.faint),
+    }
+}
+
+/// Keeps songs offline. Dimmed until all of them are there.
+fn keep_button(s: &App, f: &Frame, key: &str, songs: Vec<Song>) -> El {
+    let on = songs.iter().all(|x| s.is_kept(&x.id));
+    let there = songs.iter().all(|x| s.library.saved.contains(&x.id));
+    toggle(f.t, key, if on { "Remove from this device" } else { "Keep offline" }, &icons::DOWNLOAD, on)
+        .opacity(if on && !there { 0.5 } else { 1.0 })
+        .on_press(move |s: &mut App| s.keep(songs.clone()))
 }
 
 pub fn play_album(s: &mut App, id: u64, at: usize) {
@@ -190,19 +234,24 @@ fn search(s: &App, f: &Frame) -> El {
         Load::Idle => empty(f.t, &icons::SEARCH),
         Load::Busy => skeleton(f),
         Load::Failed(why) => retry(f, why, |s| s.search()),
-        Load::Ready(found) if found.is_empty() => empty(f.t, &icons::CLOSE),
-        Load::Ready(found) => songs(f, "results", List::Results, found.len()),
+        Load::Ready(found) if found.songs.is_empty() => empty(f.t, &icons::CLOSE),
+        // Its own key per search, or a quick answer opens where the last list was scrolled to.
+        Load::Ready(found) => col().key(format!("found-{}", s.search_id)).w_full().grow(1.0).min_h(0.0)
+            .child(songs(f, "results", List::Results, found.songs.len() + usize::from(found.next.is_some()))),
     };
     page(f, Some(head), body)
 }
 
 fn skeleton(f: &Frame) -> El {
-    col().w_full().grow(1.0).min_h(0.0).clip_y().children((0..8).map(|i| {
-        let line = |w: f32| el().h(S + 2.0).w(w).radius(S / 2.0).fill(f.t.raised);
-        row().key(format!("wait-{i}")).w_full().h(ROW).px(S).gap(M).center_y()
-            .child(el().size(COVER, COVER).radius(RADIUS).fill(f.t.raised))
-            .child(col().gap(S).child(line(160.0 + (i * 37 % 80) as f32)).child(line(96.0)))
-    }))
+    col().w_full().grow(1.0).min_h(0.0).clip_y().children((0..8).map(|i| waiting(f, i)))
+}
+
+/// The shape of a song that is still loading.
+fn waiting(f: &Frame, i: usize) -> El {
+    let line = |w: f32| el().h(S + 2.0).w(w).radius(S / 2.0).fill(f.t.raised);
+    row().key(format!("wait-{i}")).w_full().h(ROW).px(S).gap(M).center_y()
+        .child(el().size(COVER, COVER).radius(RADIUS).fill(f.t.raised))
+        .child(col().gap(S).child(line(160.0 + (i * 37 % 80) as f32)).child(line(96.0)))
 }
 
 fn retry(f: &Frame, why: &str, again: fn(&mut App)) -> El {
@@ -217,14 +266,22 @@ fn library(s: &App, f: &Frame) -> El {
     let room = f.width.min(COLUMN + side * 2.0 + if f.wide { HIT + M * 2.0 } else { 0.0 }) - side * 2.0
         - if f.wide { HIT + M * 2.0 } else { 0.0 };
     let size = ((room - M * (columns - 1.0)) / columns).floor();
-    let mut tiles: Vec<El> = s.library.albums.iter().map(|a| {
+    let offline = (!s.library.kept.is_empty()).then(|| {
+        col().key("offline").role("button").label("Offline").focusable(true).w(size).gap(S)
+            .child(el().size(size, size).radius(RADIUS).fill(f.t.raised).center().press_scale(0.98)
+                .child(icon(&icons::DOWNLOAD, XL).color(f.t.dim)))
+            .child(names(f.t, "Offline", "").grow(0.0))
+            .on_press(|s: &mut App| s.go(Page::Offline))
+    });
+    let albums = s.library.albums.iter().map(|a| {
         let id = a.id;
         let art = a.songs.first().and_then(|x| s.art(x, size, f.scale));
         col().key(format!("album-{id}")).role("button").label(a.title.clone()).focusable(true).w(size).gap(S)
             .child(cover(f.t, art.as_ref(), size).press_scale(0.98))
             .child(names(f.t, &a.title, "").grow(0.0))
             .on_press(move |s: &mut App| s.go(Page::Album(id)))
-    }).collect();
+    });
+    let mut tiles: Vec<El> = offline.into_iter().chain(albums).collect();
     tiles.push(
         el().key("album-new").role("button").label("New album").focusable(true).size(size, size).radius(RADIUS)
             .border(1.0, f.t.line).hover_fill(f.t.raised).center().child(icon(&icons::PLUS, ICON).color(f.t.dim))
@@ -258,9 +315,22 @@ fn album(s: &App, f: &Frame, id: u64) -> El {
                 }
             }));
     if !a.songs.is_empty() {
-        head = head.child(primary(f.t, "play-album", "Play album", &icons::PLAY).on_press(move |s: &mut App| play_album(s, id, 0)));
+        head = head.child(keep_button(s, f, "keep-album", a.songs.clone())).child(primary(f.t, "play-album", "Play album", &icons::PLAY).on_press(move |s: &mut App| play_album(s, id, 0)));
     }
     let body = if a.songs.is_empty() { empty(f.t, &icons::DISC) } else { songs(f, "album", List::Album(id), a.songs.len()) };
+    page(f, Some(head), body)
+}
+
+fn offline(s: &App, f: &Frame) -> El {
+    let count = s.library.kept.len();
+    let mut head = row().w_full().h(HIT).center_y().gap(S)
+        .child(button(f.t, "back", "Back", &icons::BACK, true).ml(-EDGE).on_press(|s: &mut App| s.go(Page::Library)))
+        .child(text("Offline").font(TITLE).color(f.t.text).grow(1.0));
+    if count > 0 {
+        head = head.child(primary(f.t, "play-offline", "Play all", &icons::PLAY)
+            .on_press(|s: &mut App| s.change(Change::Play { songs: s.library.kept.clone(), at: 0 })));
+    }
+    let body = if count == 0 { empty(f.t, &icons::DOWNLOAD) } else { songs(f, "kept", List::Offline, count) };
     page(f, Some(head), body)
 }
 
@@ -325,7 +395,7 @@ fn scrubber(s: &App, f: &Frame, key: &str) -> El {
         .on_drag(|s: &mut App, d: &mut Drag, tx: &mut Tx| {
             let to = f64::from((d.x / d.w.max(1.0)).clamp(0.0, 1.0)) * s.playback.duration();
             s.drag = (d.phase != Phase::Up).then_some(to);
-            if d.phase == Phase::Up && !d.cancelled() { s.playback.seek(to) }
+            if d.phase == Phase::Up && !d.cancelled() { s.seek(to) }
             tx.instant();
         })
         .child(
@@ -368,6 +438,7 @@ fn now_playing(s: &App, f: &Frame) -> El {
         .child(button(f.t, "close", "Close", &icons::DOWN, true).on_press(|s: &mut App| s.open = false))
         .child(row().gap(S)
             .child(toggle(f.t, "queue", "Queue", &icons::QUEUE, s.side == Side::Queue).on_press(|s: &mut App| s.show(Side::Queue)))
+            .child(keep_button(s, f, "keep", vec![song.clone()]))
             .child({
                 let song = song.clone();
                 button(f.t, "add", "Add to album", &icons::PLUS, false).on_press(move |s: &mut App| s.sheet = Sheet::AddTo(song.clone()))
@@ -419,7 +490,7 @@ fn lyrics(s: &App, f: &Frame) -> El {
             let at = *ms as f64 / 1000.0;
             let line = text(words.clone()).key(format!("line-{i}")).font(TITLE).wrap().w_full()
                 .color(if !lines.synced || now == Some(i) { f.t.text } else { f.t.faint });
-            if lines.synced { line.on_press(move |s: &mut App| s.playback.seek(at)) } else { line }
+            if lines.synced { line.on_press(move |s: &mut App| s.seek(at)) } else { line }
         }))
 }
 
@@ -449,6 +520,15 @@ fn add_to(s: &App, f: &Frame, song: &Song) -> El {
                 s.sheet = Sheet::None;
             })
     };
+    let offline = {
+        let (song, kept) = (song.clone(), s.is_kept(&song.id));
+        row().key("pick-offline").role("button").label("Offline").focusable(true)
+            .w_full().h(ROW).px(S).gap(M).center_y().radius(RADIUS).hover_fill(f.t.raised)
+            .child(el().size(COVER, COVER).radius(RADIUS).border(1.0, f.t.line).center().child(icon(&icons::DOWNLOAD, ICON).color(f.t.dim)))
+            .child(names(f.t, "Offline", ""))
+            .child(el().size(HIT, HIT).center().child(if kept { icon(&icons::CHECK, ICON).color(f.t.text) } else { el() }))
+            .on_press(move |s: &mut App| s.keep(vec![song.clone()]))
+    };
     let new = {
         let song = song.clone();
         row().key("pick-new").role("button").label("New album").focusable(true)
@@ -462,7 +542,7 @@ fn add_to(s: &App, f: &Frame, song: &Song) -> El {
     };
     let card = col().key("sheet").w((f.width - M * 2.0).min(400.0)).max_h(f.height * 0.6).padding(S).radius(RADIUS)
         .fill(f.t.bg).border(1.0, f.t.line).scroll(ScrollSpec::default())
-        .child(queue).children(rows).child(new)
+        .child(queue).child(offline).children(rows).child(new)
         .modal(true, |s: &mut App| s.sheet = Sheet::None);
     el().key("scrim").absolute(0.0, 0.0).w_full().h_full().fill(rune::Color::srgba(0x00000099)).center()
         .pb(f.safe[2]).child(card)

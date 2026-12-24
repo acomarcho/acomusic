@@ -5,7 +5,7 @@ namespace acomusic
 /// takes, so searches, streams and lyrics belong off the UI thread.
 @export("acomusic_call")
 pub fn acomusic_call(dir: [u8], req: [u8], mut out: [u8]) -> i64 {
-    provide { std.sys.Host, Names, http.ClientFetch(http.ClientFetchConfig.default()) } {
+    provide { std.sys.Host, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig.default()) } {
         let reply = call(std.text.from_utf8_slice(dir) ?? "", std.text.from_utf8_slice(req) ?? "")
         put(std.bytes.of_str(reply), mut out)
     }
@@ -14,7 +14,7 @@ pub fn acomusic_call(dir: [u8], req: [u8], mut out: [u8]) -> i64 {
 /// Fetches an https URL into `out`, for cover art. Same return values as [[acomusic_call]].
 @export("acomusic_fetch")
 pub fn acomusic_fetch(url: [u8], mut out: [u8]) -> i64 {
-    provide { std.sys.Host, Names, http.ClientFetch(http.ClientFetchConfig.default()) } {
+    provide { std.sys.Host, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig.default()) } {
         let r = acomusic.yt.send(http.ClientRequest.get(std.text.from_utf8_slice(url) ?? ""), "") ?? return 0
         if r.is_ok() { put(r.body, mut out) } else { 0 }
     }

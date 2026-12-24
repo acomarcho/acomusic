@@ -1,0 +1,248 @@
+namespace acomusic
+
+const ID: str = "9RfVp-GhKfs"
+const BYTES: u64 = 3864998
+
+fn byte_at(i: u64) -> u8 { ((i * 7 + i / 253) % 251).to_u8() }
+
+fn bytes_of(from: u64, to: u64) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(to - from)
+    for i in from..to { out.push(byte_at(i)) }
+    out
+}
+
+/// YouTube with one song. A link gives the pieces it is asked for until a file called "dead" says that
+/// links up to that many are dead.
+layer OneSong: http.Client needs { http.Client, http.ClientStubCtrl, std.sys.Fs } {
+    fn open(req: http.ClientRequest) -> http.OpenedResponse fails { http.ClientError } {
+        let halves = req.url.split("&range=")
+        if halves.len() < 2 { return http.Client.open(req)? }
+        let ends = halves[1].split("-")
+        let from = std.num.parse_u64(ends[0]) ?? 0
+        let to = (std.num.parse_u64(ends[1]) ?? 0) + 1
+        let dead = std.num.parse_u64(std.sys.Fs.read_text("dead") ?? "0") ?? 0
+        let gone = links_asked() <= dead
+        // The first answer set for a path stays, so each request gets a path of its own.
+        let path = "/piece/${http.ClientStubCtrl.requests().len()}"
+        http.ClientStubCtrl.on_bytes(.Get, .Exact { path: path.clone() }, if gone { 403 } else { 200 }, if gone { [] } else { bytes_of(from, to) })
+        http.Client.open(http.ClientRequest.get("https://a.test$path"))?
+    }
+    fn read_body(mut handle: http.BodyHandle, max_bytes: u64) -> http.ClientBodyChunk fails { http.ClientError } {
+        http.Client.read_body(mut handle, max_bytes)?
+    }
+    fn close_body(move handle: http.BodyHandle) fails { http.ClientError } { http.Client.close_body(move handle)? }
+    fn execute_all(reqs: [http.ClientRequest], max_in_flight: u64) -> Vec<Result<http.ClientResponse, http.ClientError>> {
+        http.Client.execute_all(reqs, max_in_flight)
+    }
+}
+
+fn links_asked() -> u64 needs { http.ClientStubCtrl } {
+    http.ClientStubCtrl.requests().filter({ r => r.url.contains("/player") }).len()
+}
+
+test "a song arrives in growing pieces and becomes one whole file" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()), OneSong } {
+        acomusic.yt.all_well()
+        let sizes: Vec<u64> = []
+        for _ in 0..10 {
+            let p = fetch("d", ID)?
+            assert std.sys.Fs.stat(p.file)?.len == p.have && p.bytes == BYTES
+            sizes.push(p.have)
+            if p.have == p.bytes { break }
+        }
+        assert sizes == [262144, 524288, 1048576, 2097152, 3145728, BYTES]
+        assert std.sys.Fs.read("d/songs/$ID.m4a")? == bytes_of(0, BYTES)
+        assert !std.sys.Fs.exists("d/songs/$ID.part")? && !std.sys.Fs.exists("d/songs/$ID.link")?
+        assert links_asked() == 1
+        assert fetch("d", ID)?.have == BYTES && links_asked() == 1
+    }
+}
+
+test "a dead link is replaced and the file goes on where it was" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()), OneSong } {
+        acomusic.yt.all_well()
+        let _ = fetch("d", ID)?
+        std.sys.write_text("dead", "1")?
+        assert fetch("d", ID)?.have == 524288 && links_asked() == 2
+        while fetch("d", ID)?.have < BYTES {}
+        assert std.sys.Fs.read("d/songs/$ID.m4a")? == bytes_of(0, BYTES) && links_asked() == 2
+    }
+}
+
+test "a file that changed at YouTube starts over" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()), OneSong } {
+        acomusic.yt.all_well()
+        let _ = fetch("d", ID)?
+        let old = std.sys.Fs.read_text("d/songs/$ID.link")?
+        std.sys.write_text("d/songs/$ID.link", old.replace("\"bytes\":$BYTES", "\"bytes\":999999"))?
+        std.sys.write_text("dead", "1")?
+        assert fetch("d", ID)? == Piece { file: "d/songs/$ID.part", have: 262144, bytes: BYTES }
+    }
+}
+
+test "a link that keeps failing is an error and loses nothing" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()), OneSong } {
+        acomusic.yt.all_well()
+        let _ = fetch("d", ID)?
+        std.sys.write_text("dead", "9")?
+        assert (try fetch("d", ID)).err() == .Some(.YouTube { why: .Network { why: "status 403" } })
+        std.sys.write_text("dead", "0")?
+        assert fetch("d", ID)?.have == 524288
+    }
+}
+
+test "killed between the last piece and the new name" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()), OneSong } {
+        acomusic.yt.all_well()
+        let _ = fetch("d", ID)?
+        std.sys.Fs.write("d/songs/$ID.part", bytes_of(0, BYTES))?
+        assert fetch("d", ID)? == Piece { file: "d/songs/$ID.m4a", have: BYTES, bytes: BYTES }
+    }
+}
+
+test "an id can't reach outside its folder" {
+    for id in ["../../../a", "", "a/b/c/d/e/f", "aaaaaaaaaa.", "aaaaaaaaaaaa"] {
+        provide { std.sys.MemFs, http.Client.Stub(.empty()) } {
+            assert (try fetch("d", id)).err() == .Some(.BadId)
+        }
+    }
+}
+
+fn json(id: str) -> str { "{\"id\":\"$id\",\"title\":\"Creep\",\"artist\":\"Radiohead\",\"secs\":238,\"art\":\"https://a.test/cover\"}" }
+
+test "a kept song is fetched with its cover and lyrics, and let go again" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()), OneSong } {
+        acomusic.yt.all_well()
+        http.ClientStubCtrl.on_get("/cover", 200, "a picture")
+        std.sys.Fs.make_dir_all("d")?
+        let kept = "{\"op\":\"keep\",\"songs\":[${json(ID)},${json(ID)}]}"
+        assert call("d", kept).ends_with("\"start\":false,\"saved\":[]}}")
+        let _ = call("d", kept)
+        assert load_state("d")?.kept.len() == 1
+        let save = "{\"op\":\"save\",\"song\":${json(ID)}}"
+        assert call("d", save) == r#"{"ok":{"file":"d/songs/9RfVp-GhKfs.part","have":262144,"bytes":3864998}}"#
+        for _ in 0..4 { let _ = call("d", save) }
+        assert call("d", save).ends_with("\"have\":3864998,\"bytes\":3864998}}")
+        assert call("d", r#"{"op":"load"}"#).ends_with("\"saved\":[\"$ID\"]}}")
+        assert std.sys.Fs.read_text("d/songs/$ID.jpg")? == "a picture"
+        let before = http.ClientStubCtrl.requests().len()
+        assert call("d", "{\"op\":\"lyrics\",\"song\":${json(ID)}}").contains("When you were here before")
+        assert http.ClientStubCtrl.requests().len() == before
+        assert call("d", "{\"op\":\"let_go\",\"ids\":[\"$ID\"]}").contains("\"kept\":[]")
+        assert std.sys.Fs.list("d/songs")?.is_empty()
+    }
+}
+
+test "a song that was only cached gets its cover and lyrics when it is kept" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()), OneSong } {
+        acomusic.yt.all_well()
+        while fetch("d", ID)?.have < BYTES {}
+        let keep = "{\"op\":\"keep\",\"songs\":[${json(ID)}]}"
+        assert call("d", keep).ends_with("\"saved\":[]}}")
+        // Nothing answers for the cover yet, so the song isn't done.
+        assert call("d", "{\"op\":\"save\",\"song\":${json(ID)}}") == r#"{"err":"can't reach YouTube"}"#
+        assert call("d", keep).ends_with("\"saved\":[]}}")
+        http.ClientStubCtrl.on_get("/cover", 200, "a picture")
+        let _ = call("d", "{\"op\":\"save\",\"song\":${json(ID)}}")
+        assert call("d", keep).ends_with("\"saved\":[\"$ID\"]}}")
+    }
+}
+
+test "a song let go of while its next piece is on the way leaves nothing behind" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()), OneSong } {
+        acomusic.yt.all_well()
+        // The step that was under way ends after the song left the list.
+        assert call("d", "{\"op\":\"save\",\"song\":${json(ID)}}").contains("\"have\":262144")
+        assert std.sys.Fs.list("d/songs")?.is_empty()
+    }
+}
+
+test "a song without a cover is saved too" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()), OneSong } {
+        acomusic.yt.all_well()
+        std.sys.Fs.make_dir_all("d")?
+        let song = json(ID).replace("https://a.test/cover", "")
+        let keep = "{\"op\":\"keep\",\"songs\":[$song]}"
+        let _ = call("d", keep)
+        for _ in 0..6 { let _ = call("d", "{\"op\":\"save\",\"song\":$song}") }
+        assert call("d", keep).ends_with("\"saved\":[\"$ID\"]}}")
+    }
+}
+
+test "a kept song without lyrics doesn't need the network to say so" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
+        std.sys.Fs.make_dir_all("d/songs")?
+        std.sys.write_text("d/songs/$ID.lyrics", std.json.encode(acomusic.yt.Lyrics { synced: false, source: "", lines: [] }))?
+        assert call("d", "{\"op\":\"lyrics\",\"song\":${json(ID)}}").contains("\"lines\":[]")
+        // The empty file of a failed try is asked for again.
+        std.sys.write_text("d/songs/$ID.lyrics", "")?
+        assert call("d", "{\"op\":\"lyrics\",\"song\":${json(ID)}}") == r#"{"err":"can't reach YouTube"}"#
+    }
+}
+
+test "letting go of the song that plays keeps its file for now" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()), OneSong } {
+        acomusic.yt.all_well()
+        std.sys.Fs.make_dir_all("d")?
+        let _ = call("d", "{\"op\":\"play\",\"songs\":[${json(ID)}],\"at\":0}")
+        let _ = call("d", "{\"op\":\"keep\",\"songs\":[${json(ID)}]}")
+        let _ = call("d", "{\"op\":\"save\",\"song\":${json(ID)}}")
+        let _ = call("d", "{\"op\":\"let_go\",\"ids\":[\"$ID\"]}")
+        assert std.sys.Fs.exists("d/songs/$ID.part")?
+    }
+}
+
+test "the oldest cached songs go first, kept ones and the one in use never" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
+        std.sys.Fs.make_dir_all("d/songs")?
+        let _ = call("d", "{\"op\":\"keep\",\"songs\":[${json("kept0000000")}]}")
+        let _ = call("d", "{\"op\":\"play\",\"songs\":[${json("plays000000")}],\"at\":0}")
+        for id in ["kept0000000", "plays000000", "old00000000", "mid00000000", "busy0000000", "new00000000"] {
+            std.sys.Fs.write("d/songs/$id.m4a", bytes_of(0, 1000))?
+            std.sys.Clock.sleep(std.time.seconds(5))
+        }
+        assert trim_cache("d", "busy0000000", 1500) == 2000
+        let left = [f.name.clone() for f in std.sys.Fs.list("d/songs")?]
+        assert left.len() == 4 && !left.contains("old00000000.m4a") && !left.contains("mid00000000.m4a")
+        assert trim_cache("d", "busy0000000", 0) == 1000
+    }
+}
+
+test "bytes from an unknown file are not kept" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()), OneSong } {
+        acomusic.yt.all_well()
+        std.sys.Fs.make_dir_all("d/songs")?
+        std.sys.Fs.write("d/songs/$ID.part", bytes_of(5, 300_005))?
+        while fetch("d", ID)?.have < BYTES {}
+        assert std.sys.Fs.read("d/songs/$ID.m4a")? == bytes_of(0, BYTES)
+    }
+}
+
+test "a disk that stays full after clearing up leaves room for the library" {
+    provide { std.sim.SimDisk, std.sys.SimFs, std.sys.Clock.Test, http.Client.Stub(.empty()), OneSong } {
+        acomusic.yt.all_well()
+        std.sys.Fs.make_dir_all("d/songs")?
+        std.sys.Fs.write("d/songs/cached00000.m4a", bytes_of(0, 1000))?
+        std.sim.Disk.faults(std.sim.SimFsFaults { eio_at: 0, space: 270_000 })
+        assert fetch("d", ID)?.have == 262144
+        assert (try fetch("d", ID)).err() == .Some(.Disk { full: true })
+        assert !std.sys.Fs.exists("d/songs/$ID.part")?
+        assert call("d", "{\"op\":\"play\",\"songs\":[${json(ID)}],\"at\":0}").contains("\"start\":true")
+    }
+}
+
+test "a full disk makes cached songs go, and says so when there are none" {
+    provide { std.sim.SimDisk, std.sys.SimFs, std.sys.Clock.Test, http.Client.Stub(.empty()), OneSong } {
+        acomusic.yt.all_well()
+        std.sys.Fs.make_dir_all("d/songs")?
+        std.sys.Fs.write("d/songs/cached00000.m4a", bytes_of(0, 300_000))?
+        std.sim.Disk.faults(std.sim.SimFsFaults { eio_at: 0, space: 400_000 })
+        assert fetch("d", ID)?.have == 262144
+        assert !std.sys.Fs.exists("d/songs/cached00000.m4a")?
+        assert call("d", "{\"op\":\"fetch\",\"id\":\"$ID\"}") == r#"{"err":"no space left","full":true}"#
+        // The library can still be saved.
+        assert call("d", "{\"op\":\"play\",\"songs\":[${json(ID)}],\"at\":0}").contains("\"start\":true")
+        std.sim.Disk.faults(std.sim.SimFsFaults { eio_at: 0, space: 0 })
+        assert fetch("d", ID)?.have == 262144
+    }
+}

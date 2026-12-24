@@ -1,7 +1,7 @@
 //! The bridge to the Blood core. Everything that isn't pixels or sound happens over there.
 
 use rune_json::{Node, Value, json};
-use std::{path::PathBuf, sync::OnceLock};
+use std::{collections::HashSet, path::PathBuf, sync::OnceLock};
 
 unsafe extern "C" {
     fn acomusic_call(dir: *const u8, dir_len: usize, req: *const u8, req_len: usize, out: *mut u8, cap: usize) -> i64;
@@ -41,6 +41,9 @@ pub struct Album {
 
 #[derive(Clone, Default)]
 pub struct Library {
+    /// Songs to have offline, and which of them are there.
+    pub kept: Vec<Song>,
+    pub saved: HashSet<String>,
     pub queue: Vec<Song>,
     pub at: Option<usize>,
     pub repeat: Repeat,
@@ -53,9 +56,24 @@ pub struct Lyrics {
     pub lines: Vec<(u64, String)>,
 }
 
+/// Some songs of a search, and what to hand to [`more`] for the ones after them. No `next` on the last page.
+#[derive(Clone, Default)]
+pub struct Found {
+    pub songs: Vec<Song>,
+    pub next: Option<String>,
+}
+
 pub struct Play {
     pub song: Song,
     pub at_ms: u64,
+}
+
+/// How much of a song is in its file.
+#[derive(Clone, Debug)]
+pub struct Piece {
+    pub file: PathBuf,
+    pub have: u64,
+    pub bytes: u64,
 }
 
 pub fn set_data_dir(dir: PathBuf) {
@@ -80,10 +98,12 @@ pub struct Trouble {
     pub why: String,
     /// YouTube won't play this song at all, so trying again is no use.
     pub refused: bool,
+    /// The disk is full.
+    pub full: bool,
 }
 
 impl<T: std::fmt::Display> From<T> for Trouble {
-    fn from(why: T) -> Trouble { Trouble { why: why.to_string(), refused: false } }
+    fn from(why: T) -> Trouble { Trouble { why: why.to_string(), refused: false, full: false } }
 }
 
 /// Sends one request and hands the `ok` part of the reply to `decode`.
@@ -94,14 +114,18 @@ fn call<T>(req: Value, decode: impl FnOnce(Node<'_>) -> Option<T>) -> Result<T, 
     let reply = read(REPLY_MAX, |out, cap| unsafe {
         acomusic_call(dir.as_ptr(), dir.len(), req.as_ptr(), req.len(), out, cap)
     })?;
-    let text = String::from_utf8(reply)?;
-    let doc = rune_json::parse(&text)?;
+    answer(&String::from_utf8(reply)?, decode)
+}
+
+fn answer<T>(reply: &str, decode: impl FnOnce(Node<'_>) -> Option<T>) -> Result<T, Trouble> {
+    let doc = rune_json::parse(reply)?;
     let root = doc.root();
     match root.get("ok") {
         Some(ok) => decode(ok).ok_or_else(|| "unexpected reply".into()),
         None => Err(Trouble {
             why: root.get("err").and_then(|e| e.as_str()).unwrap_or("unexpected reply").into(),
-            refused: root.get("refused").and_then(|r| r.as_bool()).unwrap_or(false),
+            refused: yes(root, "refused"),
+            full: yes(root, "full"),
         }),
     }
 }
@@ -119,6 +143,10 @@ pub fn fetch(url: &str, cap: usize) -> Result<Vec<u8>, String> {
 
 fn text(n: Node<'_>, key: &str) -> String {
     n.get(key).and_then(|v| v.as_str()).unwrap_or("").to_owned()
+}
+
+fn yes(n: Node<'_>, key: &str) -> bool {
+    n.get(key).and_then(|v| v.as_bool()).unwrap_or(false)
 }
 
 fn list<T>(n: Node<'_>, f: impl Fn(Node<'_>) -> Option<T>) -> Vec<T> {
@@ -167,16 +195,17 @@ pub enum Change {
     DeleteAlbum(u64),
     AddSong(u64, Song),
     RemoveSong(u64, String),
+    /// Songs to have offline, and songs not to.
+    Keep(Vec<Song>),
+    LetGo(Vec<String>),
 }
 
 impl Change {
     fn json(&self) -> Value {
+        let all = |songs: &[Song]| Value::Array(songs.iter().map(Song::json).collect());
         match self {
             Change::Load => json!({ "op": "load" }),
-            Change::Play { songs, at } => {
-                let songs = Value::Array(songs.iter().map(Song::json).collect());
-                json!({ "op": "play", "songs": songs, "at": *at as u64 })
-            }
+            Change::Play { songs, at } => json!({ "op": "play", "songs": all(songs), "at": *at as u64 }),
             Change::Next => json!({ "op": "next" }),
             Change::Prev { position_ms } => json!({ "op": "prev", "position_ms": *position_ms }),
             Change::Ended => json!({ "op": "ended" }),
@@ -192,6 +221,11 @@ impl Change {
             Change::DeleteAlbum(id) => json!({ "op": "delete_album", "id": *id }),
             Change::AddSong(id, song) => json!({ "op": "add_song", "album": *id, "song": song.json() }),
             Change::RemoveSong(id, song) => json!({ "op": "remove_song", "album": *id, "song": song.as_str() }),
+            Change::Keep(songs) => json!({ "op": "keep", "songs": all(songs) }),
+            Change::LetGo(ids) => {
+                let ids = Value::Array(ids.iter().map(|id| Value::from(id.as_str())).collect());
+                json!({ "op": "let_go", "ids": ids })
+            }
         }
     }
 }
@@ -203,6 +237,8 @@ pub fn apply(change: &Change) -> Result<(Library, bool), Trouble> {
         let (state, start) = (n.get("state")?, n.get("start")?.as_bool()?);
         let queue = state.get("queue")?;
         let library = Library {
+            kept: list(state.get("kept")?, Song::read),
+            saved: list(n.get("saved")?, |id| Some(id.as_str()?.to_owned())).into_iter().collect(),
             queue: list(queue.get("songs")?, Song::read),
             at: queue.get("at").and_then(|v| v.as_u64()).map(|v| v as usize),
             repeat: match queue.get("repeat")?.as_str()? {
@@ -233,19 +269,53 @@ pub fn history(query: &str) -> Result<Vec<Play>, Trouble> {
 
 /// Test runs set `ACOMUSIC_OFFLINE` so they never ask YouTube for songs or searches.
 fn offline() -> Result<(), Trouble> {
+    #[cfg(feature = "drive")]
+    if crate::drive::CUT.load(std::sync::atomic::Ordering::Relaxed) { return Err("can't reach YouTube".into()) }
     if cfg!(feature = "dev") && std::env::var_os("ACOMUSIC_OFFLINE").is_some() { return Err("offline".into()) }
     Ok(())
 }
 
-/// These three use the network, so they belong on a background thread.
-pub fn search(query: &str) -> Result<Vec<Song>, Trouble> {
-    offline()?;
-    call(json!({ "op": "search", "query": query }), |n| Some(list(n, Song::read)))
+/// These use the network, so they belong on a background thread.
+pub fn search(query: &str) -> Result<Found, Trouble> {
+    find(json!({ "op": "search", "query": query }))
 }
 
-pub fn stream(id: &str) -> Result<String, Trouble> {
+/// The songs after `next`, without those whose ids are in `have`.
+pub fn more(next: &str, have: Vec<String>) -> Result<Found, Trouble> {
+    let have = Value::Array(have.into_iter().map(Value::from).collect());
+    find(json!({ "op": "more", "next": next, "have": have }))
+}
+
+fn find(req: Value) -> Result<Found, Trouble> {
+    let read = |n: Node<'_>| Some(Found {
+        songs: list(n.get("songs")?, Song::read),
+        next: n.get("next").and_then(|t| t.as_str()).map(str::to_owned),
+    });
+    #[cfg(feature = "dev")]
+    if let Some(reply) = crate::scenes::saved_reply(&req) { return answer(&reply, read) }
     offline()?;
-    call(json!({ "op": "stream", "id": id }), |n| Some(text(n, "url")))
+    call(req, read)
+}
+
+fn read_piece(n: Node<'_>) -> Option<Piece> {
+    Some(Piece { file: text(n, "file").into(), have: n.get("have")?.as_u64()?, bytes: n.get("bytes")?.as_u64()? })
+}
+
+/// Fetches the next piece of a song, or nothing when it is whole.
+pub fn piece(id: &str) -> Result<Piece, Trouble> {
+    if !cover_file(id).with_extension("m4a").exists() { offline()? }
+    call(json!({ "op": "fetch", "id": id }), read_piece)
+}
+
+/// The same for a song to keep, and with the last piece its cover and lyrics.
+pub fn save(song: &Song) -> Result<Piece, Trouble> {
+    offline()?;
+    call(json!({ "op": "save", "song": song.json() }), read_piece)
+}
+
+/// Where the cover of a saved song is.
+pub fn cover_file(id: &str) -> PathBuf {
+    DIR.get().map(|d| d.join("songs").join(format!("{id}.jpg"))).unwrap_or_default()
 }
 
 pub fn lyrics(song: &Song) -> Result<Lyrics, Trouble> {

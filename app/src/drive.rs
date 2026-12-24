@@ -7,22 +7,15 @@ use crate::{App, Load, Page, Side, core::{self, Change, Repeat}, view};
 use rune::{AppHandle, Tx};
 use std::{fs::File, io::Write, sync::{Arc, Mutex, atomic::{AtomicBool, Ordering::Relaxed}}, thread::sleep, time::{Duration, Instant}};
 
-/// After the command `unranged`, asks for the song without its exact length, to compare.
-static UNRANGED: AtomicBool = AtomicBool::new(false);
-
 /// Stops the log's own looks at the app, which would count as its CPU use.
 static QUIET: AtomicBool = AtomicBool::new(false);
 
-pub fn link(url: String) -> String {
-    match url.split_once("&range=") {
-        Some((start, _)) if UNRANGED.load(Relaxed) => start.to_owned(),
-        _ => url,
-    }
-}
+/// After `network off`, no piece of a song arrives.
+pub static CUT: AtomicBool = AtomicBool::new(false);
 
 /// What the script's thread needs to know about the app.
 #[derive(Default, Clone)]
-struct Seen { at: Option<usize>, playing: bool, loading: bool, pos: f64, lyrics: bool, found: bool }
+struct Seen { at: Option<usize>, playing: bool, loading: bool, over: bool, pos: f64, lyrics: bool, found: bool, saved: bool }
 
 fn arg(name: &str) -> Option<String> {
     let args = rune::extra_args();
@@ -86,7 +79,8 @@ fn watch(handle: AppHandle<App>, seen: Arc<Mutex<Seen>>, note: impl Fn(&str) + C
             let now = Seen {
                 at: s.library.at, playing: p.is_playing() && !p.is_loading(), loading: p.is_loading(),
                 pos: p.time(), lyrics: matches!(s.lyrics, Load::Ready(_)),
-                found: matches!(&s.results, Load::Ready(r) if !r.is_empty()),
+                found: matches!(&s.results, Load::Ready(r) if !r.songs.is_empty()),
+                over: p.at_end(), saved: !s.library.saved.is_empty() && s.library.saved.len() == s.library.kept.len(),
             };
             if i % 5 == 0 {
                 let state = if p.has_failed() { "failed" } else if now.loading { "loading" } else if now.playing { "playing" } else { "still" };
@@ -95,6 +89,7 @@ fn watch(handle: AppHandle<App>, seen: Arc<Mutex<Seen>>, note: impl Fn(&str) + C
                     _ => String::new(),
                 };
                 let id = s.song().map_or("-", |x| x.id.as_str());
+                if let Some(why) = p.failure() { note(&format!("player says: {why}")) }
                 note(&format!("song {:?} {id} {state} {:.2}/{:.2}{line}", now.at, now.pos, p.duration()));
             }
             *seen.lock().unwrap() = now;
@@ -103,16 +98,19 @@ fn watch(handle: AppHandle<App>, seen: Arc<Mutex<Seen>>, note: impl Fn(&str) + C
     });
 }
 
-/// `playing N`: song N plays and its position moves. `still`: nothing plays. `lyrics`, `found`: they arrived.
+/// `playing N`: song N plays and its position moves. `still`: nothing plays. `lyrics`, `found`: they
+/// arrived. `saved`: every song to keep is there. `over`: the queue played to its end.
 fn until(seen: &Mutex<Seen>, what: &str) -> Option<String> {
     let began = Instant::now();
-    let limit = began + Duration::from_secs(25);
+    let limit = began + Duration::from_secs(match what { "over" => 120, "saved" => 60, _ => 25 });
     while Instant::now() < limit {
         let s = seen.lock().unwrap().clone();
         let done = match what.split_once(' ') {
             Some(("playing", n)) => s.playing && s.pos > 0.2 && s.at == n.parse().ok(),
             _ if what == "still" => !s.playing && !s.loading,
             _ if what == "found" => s.found,
+            _ if what == "saved" => s.saved,
+            _ if what == "over" => s.over && !s.loading && s.pos > 1.0,
             _ => s.lyrics,
         };
         if done {
@@ -141,14 +139,19 @@ fn act(s: &mut App, tx: &mut Tx, app: &AppHandle<App>, window: Option<u32>, cmd:
         // The same calls the buttons make.
         "album" => view::play_album(s, s.library.albums[0].id, n()),
         "toggle" => s.toggle(),
+        // The queue from the prepared library.
+        "play" => s.change(Change::Jump(0)),
+        "keep" => s.keep(s.library.queue.clone()),
+        "keep-album" => s.keep(s.library.albums[0].songs.clone()),
         "next" => s.change(Change::Next),
         "prev" => s.previous(),
-        "seek" => s.playback.seek(rest.parse().expect("seconds")),
-        "seek-end" => s.playback.seek(s.playback.duration() - rest.parse::<f64>().expect("seconds")),
+        "seek" => s.seek(rest.parse().expect("seconds")),
+        "seek-end" => s.seek(s.playback.duration() - rest.parse::<f64>().expect("seconds")),
         "repeat" => s.change(Change::Repeat(match rest { "one" => Repeat::One, "all" => Repeat::All, _ => Repeat::Off })),
         "page" => {
             let page = match rest {
                 "library" => Page::Library,
+                "offline" => Page::Offline,
                 "album" => Page::Album(s.library.albums[0].id),
                 "history" => Page::History,
                 _ => Page::Search,
@@ -157,7 +160,8 @@ fn act(s: &mut App, tx: &mut Tx, app: &AppHandle<App>, window: Option<u32>, cmd:
         }
         "results" => {
             s.query = rune::TextEdit::new("nujabes feather");
-            s.results = Load::Ready(core::read_songs(&std::fs::read_to_string(rest).expect("read songs")));
+            let songs = core::read_songs(&std::fs::read_to_string(rest).expect("read songs"));
+            s.results = Load::Ready(core::Found { songs, next: None });
         }
         // Asks YouTube for real. Keep these few: too many get the address blocked.
         "search" => {
@@ -165,11 +169,12 @@ fn act(s: &mut App, tx: &mut Tx, app: &AppHandle<App>, window: Option<u32>, cmd:
             s.query = rune::TextEdit::new(rest);
             s.search();
         }
-        "play-result" | "add-result" => {
-            let Load::Ready(found) = &s.results else { return note("no results") };
+        "play-result" | "queue-result" | "add-result" => {
+            let Load::Ready(core::Found { songs: found, .. }) = &s.results else { return note("no results") };
             let song = found[n()].clone();
             note(&format!("result {} of {}: {} by {}", rest, found.len(), song.title, song.artist));
             if cmd == "play-result" { return s.change(Change::Play { songs: vec![song], at: 0 }) }
+            if cmd == "queue-result" { return s.change(Change::Enqueue(song)) }
             s.change(Change::CreateAlbum(if song.album.is_empty() { song.title.clone() } else { song.album.clone() }));
             if let Some(id) = s.library.albums.last().map(|a| a.id) { s.change(Change::AddSong(id, song)) }
         }
@@ -184,7 +189,7 @@ fn act(s: &mut App, tx: &mut Tx, app: &AppHandle<App>, window: Option<u32>, cmd:
             let side = match rest { "lyrics" => Side::Lyrics, "queue" => Side::Queue, _ => Side::Cover };
             if s.side != side { s.show(side) }
         }
-        "unranged" => UNRANGED.store(true, Relaxed),
+        "network" => CUT.store(rest == "off", Relaxed),
         "close" => tx.close_window(),
         "menu" => note(&crate::shot::menu().join(", ")),
         "hide" => app.hide(),

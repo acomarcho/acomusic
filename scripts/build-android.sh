@@ -3,7 +3,8 @@
 #   scripts/build-android.sh            build
 #   scripts/build-android.sh --install  build, then install and open it in the emulator
 # For testing only:
-#   ACOMUSIC_OPEN=1   the same code, but scripts/test_android.py can get into the app's data folder
+#   ACOMUSIC_OPEN=1   the same code, but scripts/test_android.py can get into the app's data folder, and
+#                     music without a network is paused after 45 s instead of 5 minutes
 #   ACOMUSIC_QUICK=1  that, and skip the slow link step (a bigger APK)
 # Without RUNE_ANDROID_KEYSTORE and RUNE_ANDROID_STORE_PASS it signs with a debug key.
 set -euo pipefail
@@ -28,6 +29,7 @@ if [ -n "${ACOMUSIC_QUICK:-}" ]; then
 fi
 if [ -n "${ACOMUSIC_OPEN:-}" ]; then
   apk=$out/acomusic-open.apk
+  export ACOMUSIC_PATIENCE=${ACOMUSIC_PATIENCE:-6}
   sed 's/android:allowBackup=/android:debuggable="true" &/' "$app/android/AndroidManifest.xml" > "$CARGO_TARGET_DIR/open.xml"
   open=(--android-manifest "$CARGO_TARGET_DIR/open.xml")
 fi

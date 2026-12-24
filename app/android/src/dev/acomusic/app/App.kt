@@ -11,11 +11,13 @@ import kotlin.concurrent.thread
 class Now(line: String) {
     private val parts = line.split("\n")
     val on = parts[0] == "true"
-    val at = parts[1].toLong()
-    val length = parts[2].toLong()
-    val title = parts[3]
-    val artist = parts[4]
-    val art = parts[5]
+    /** On, but the sound isn't here yet. */
+    val waits = parts[1] == "true"
+    val at = parts[2].toLong()
+    val length = parts[3].toLong()
+    val title = parts[4]
+    val artist = parts[5]
+    val art = parts[6]
 }
 
 class Screen : RuneActivity() {
@@ -32,6 +34,7 @@ class App : Application() {
         System.loadLibrary("acomusic")
         val main = Handler(Looper.getMainLooper())
         thread(isDaemon = true) { while (true) { val now = Now(Sound.next()); main.post { hear(now) } } }
+        thread(isDaemon = true) { while (true) { val left = Saving.next(); main.post { Saving.hear(this, left) } } }
     }
 
     /**

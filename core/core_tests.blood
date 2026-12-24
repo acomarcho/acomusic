@@ -129,3 +129,14 @@ test "opening the app only reads" {
         assert !std.sys.Fs.exists("d/library.json")?
     }
 }
+
+test "the next page of a search comes with its songs and what follows" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_post("/youtubei/v1/search", 200, acomusic.yt.PAGE_4)
+        let reply = call("d", r#"{"op":"more","next":"to-4","have":["rF0ahFvlNTY"]}"#)
+        assert reply.starts_with(r#"{"ok":{"songs":[{"id":"TrZvAl43M3Y","title":"brembos""#) && reply.ends_with(r#""next":null}}"#)
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.on_post("/youtubei/v1/search", 500, "")
+        assert call("d", r#"{"op":"more","next":"to-4","have":[]}"#) == r#"{"err":"can't reach YouTube"}"#
+    }
+}

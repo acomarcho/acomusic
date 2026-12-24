@@ -2,11 +2,25 @@
 //! The songs are a saved YouTube Music reply, so pictures don't depend on (or bother) its search.
 //! Everything else goes through the same core calls as the app. Left out of shipped builds.
 
-use crate::{App, Load, Page, Sheet, Side, core::{self, Change, Song}};
+use crate::{App, Load, Page, Sheet, Side, core::{self, Change, Found, Song}};
 
 fn songs() -> Vec<Song> {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/songs.json");
     core::read_songs(&std::fs::read_to_string(path).unwrap_or_default())
+}
+
+/// What a test run gets instead of YouTube: `1.json` in the folder `ACOMUSIC_SEARCHES` for the first
+/// search or page, `2.json` for the second. A reply says how long to wait for it in `wait_ms`. What was
+/// asked is written next to it as `1.asked`.
+pub fn saved_reply(req: &rune_json::Value) -> Option<String> {
+    static ASKED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1);
+    let dir = std::env::var("ACOMUSIC_SEARCHES").ok()?;
+    let n = ASKED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let _ = std::fs::write(format!("{dir}/{n}.asked"), rune_json::to_string(req).unwrap_or_default());
+    let reply = std::fs::read_to_string(format!("{dir}/{n}.json")).unwrap_or(r#"{"err":"nothing saved"}"#.into());
+    let wait = rune_json::parse(&reply).ok().and_then(|d| d.root().get("wait_ms")?.as_u64()).unwrap_or(0);
+    std::thread::sleep(std::time::Duration::from_millis(wait));
+    Some(reply)
 }
 
 /// Three albums made the way a person would, once per data folder.
@@ -29,7 +43,7 @@ fn stocked(s: &mut App) {
 fn results(s: &mut App) {
     stocked(s);
     s.query = rune::TextEdit::new("nujabes feather");
-    s.results = Load::Ready(songs());
+    s.results = Load::Ready(Found { songs: songs(), next: None });
 }
 
 fn playing(s: &mut App) {
@@ -38,6 +52,15 @@ fn playing(s: &mut App) {
         let songs = a.songs.clone();
         s.change(Change::Play { songs, at: 0 });
     }
+}
+
+/// The first album kept offline: two songs are there, the third is on its way.
+fn saved(s: &mut App) {
+    playing(s);
+    let Some(a) = s.library.albums.first() else { return };
+    s.change(Change::Keep(a.songs.clone()));
+    s.library.saved.extend(s.library.kept.iter().take(2).map(|x| x.id.clone()));
+    s.saver.now = s.library.kept.get(2).map(|x| (x.id.clone(), 0.43));
 }
 
 fn now(s: &mut App) {
@@ -69,6 +92,22 @@ pub const ALL: &[(&str, fn(&mut App))] = &[
     ("album", |s| {
         playing(s);
         if let Some(id) = s.library.albums.first().map(|a| a.id) { s.go(Page::Album(id)) }
+    }),
+    ("offline", |s| {
+        saved(s);
+        s.go(Page::Offline);
+    }),
+    ("offline-album", |s| {
+        saved(s);
+        if let Some(id) = s.library.albums.first().map(|a| a.id) { s.go(Page::Album(id)) }
+    }),
+    ("offline-library", |s| {
+        saved(s);
+        s.go(Page::Library);
+    }),
+    ("offline-now", |s| {
+        saved(s);
+        s.open = true;
     }),
     ("history", |s| {
         playing(s);

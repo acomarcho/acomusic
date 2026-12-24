@@ -2,19 +2,22 @@
 
 A small YouTube Music player for macOS and Android. No account, no ads.
 
-Search songs, keep them in albums, play an album through, repeat all, one or nothing, follow synced lyrics, and look back through everything you played.
+Search songs without an end to the list, keep them in albums, play an album through, repeat all, one or nothing, follow synced lyrics, and look back through everything you played.
+
+Press the arrow on a song or a whole album to have it offline, with its cover and lyrics. When the network goes away while a song plays, the music waits and goes on from the same spot.
 
 ![Now playing with lyrics on the Mac](docs/shots/mac-lyrics-dark.webp)
 
-| | Search | Library | Album | Now playing | Lyrics |
-|---|---|---|---|---|---|
-| Android | ![](docs/shots/android-search-light.webp) | ![](docs/shots/android-library-light.webp) | ![](docs/shots/android-album-light.webp) | ![](docs/shots/android-now-playing-light.webp) | ![](docs/shots/android-lyrics-light.webp) |
-| | ![](docs/shots/android-search-dark.webp) | ![](docs/shots/android-library-dark.webp) | ![](docs/shots/android-album-dark.webp) | ![](docs/shots/android-now-playing-dark.webp) | ![](docs/shots/android-lyrics-dark.webp) |
+| | Search | Library | Offline | Album | Now playing | Lyrics |
+|---|---|---|---|---|---|---|
+| Android | ![](docs/shots/android-search-light.webp) | ![](docs/shots/android-library-light.webp) | ![](docs/shots/android-offline-light.webp) | ![](docs/shots/android-album-light.webp) | ![](docs/shots/android-now-playing-light.webp) | ![](docs/shots/android-lyrics-light.webp) |
+| | ![](docs/shots/android-search-dark.webp) | ![](docs/shots/android-library-dark.webp) | ![](docs/shots/android-offline-dark.webp) | ![](docs/shots/android-album-dark.webp) | ![](docs/shots/android-now-playing-dark.webp) | ![](docs/shots/android-lyrics-dark.webp) |
 
 | Mac, light | Mac, dark |
 |---|---|
 | ![](docs/shots/mac-results-light.webp) | ![](docs/shots/mac-library-dark.webp) |
 | ![](docs/shots/mac-album-light.webp) | ![](docs/shots/mac-now-dark.webp) |
+| ![](docs/shots/mac-offline-light.webp) | ![](docs/shots/mac-offline-dark.webp) |
 
 ## Size
 
@@ -22,25 +25,27 @@ What someone downloads, and what it is made of.
 
 | | Download | Rust + Rune | Blood |
 |---|---|---|---|
-| Mac | 9.28 MB (`.app` unpacked: 14.82 MB) | one binary, 14.79 MB | inside it |
-| Android APK | 8.80 MB | 13.93 MB unpacked | 1.26 MB unpacked |
+| Mac | 9.33 MB (`.app` unpacked: 14.93 MB) | one binary, 14.90 MB | inside it |
+| Android APK | 8.90 MB | 13.95 MB unpacked | 1.41 MB unpacked |
 
-Most of it is Rune's own runtime. The Blood half, with its own HTTPS client, is a little over 1 MB.
+Most of it is Rune's own runtime. The Blood half, with its own HTTPS client, is about 1.4 MB.
 
 ## How it is built
 
 | Part | Language | What it does |
 |---|---|---|
-| `core/` | [Blood](https://github.com/anomalyco/blood) | Talks to YouTube, decides what plays next, keeps albums and history |
-| `app/` | Rust + [Rune](https://github.com/anomalyco/rune) | Draws the screens and hands audio links to the system's player |
+| `core/` | [Blood](https://github.com/anomalyco/blood) | Talks to YouTube, fetches songs into files, decides what plays next, keeps albums and history |
+| `app/` | Rust + [Rune](https://github.com/anomalyco/rune) | Draws the screens and lets the system's player read the song file while it grows |
 
 Both apps share all of it. The two halves meet in two C functions, described in [docs/CONTRACT.md](docs/CONTRACT.md).
 
-There is no server and no yt-dlp. The app asks YouTube directly, or [LRCLIB](https://lrclib.net) for lyrics YouTube doesn't have, and everything it saves stays in its own data folder as small JSON files.
+There is no server and no yt-dlp. The app asks YouTube directly, or [LRCLIB](https://lrclib.net) for lyrics YouTube doesn't have, and everything it saves stays in its own data folder: small JSON files, and one `.m4a` per song.
+
+A song plays the same way whether it is kept or not. Blood fetches it in pieces of up to 1 MB into a file, and the player reads that file from the first piece on. Closing the app or losing the network costs at most one piece. Songs nobody keeps are a cache of at most 256 MB.
 
 ## Build
 
-Needs Rust 1.99.1 and Blood 0.0.19.
+Needs Rust 1.99.1 and Blood 0.0.21 (`blood toolchain install 0.0.21`). The build uses that version even when another one is the default.
 
 ```sh
 cargo run --manifest-path app/Cargo.toml     # run it here
@@ -51,12 +56,16 @@ scripts/build-android.sh                     # signed arm64 APK
 ## Test
 
 ```sh
-cd core && blood test                        # queue, albums, history, saved YouTube replies
+cd core && blood test                        # queue, albums, history, song files, saved YouTube replies
 cargo build --manifest-path app/Cargo.toml && scripts/test_ui.py    # taps through the real app
 scripts/shots.sh OUT_DIR 390x844             # a picture of every screen
 scripts/test_android.py                      # taps through the APK in an emulator, see the top of the file
 scripts/mac-drive.sh play                    # plays real songs on the Mac, silently, see the top of the file
+scripts/playback_mac.py                      # the short playback check on the Mac
+scripts/playback_android.py                  # the same in the emulator
 ```
+
+**A test run takes about 2 minutes and never more than 5**, for releases too. Builds don't count. So there are no runs of whole playlists here: the playback checks play one short song from start to natural end and jump near the end of longer ones. They can't see trouble in the middle of a long song.
 
 Please don't run live searches in a loop. YouTube blocks the whole network address for a while, and it happened to us.
 

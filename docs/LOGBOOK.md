@@ -71,8 +71,8 @@ Done means, on both targets:
 - Nobody has listened to it. Tests read the player's clock and Android's mixer, with the sound off.
 - No real phone. Android ran only in an arm64 emulator on the Mac.
 - VoiceOver, physical media keys and the edge swipe back were not tried.
-- After a network cut mid-song, the clock on Android's lock screen runs ahead by about the length of the cut.
-- Songs don't start when the disk is full, because the queue is saved first.
+- After a network cut mid-song, the clock on Android's lock screen ran ahead by about the length of the cut. (Fixed in round 2.)
+- Songs didn't start when the disk was full, because the queue is saved first. (Fixed in round 2.)
 - The Mac app has no Apple developer signature and the APK uses a debug key.
 - It all rests on YouTube's private API, which can change any day.
 
@@ -97,3 +97,94 @@ Done means, on both targets:
 ## Where Rune fought us
 - There is no text-changed event, so live filters compare the text before each frame.
 - A row inside a virtual list silently loses its own key to the list's key.
+
+# Round 2: endless search, offline songs, playback that never breaks (2026-12-24)
+
+Branch `feat/offline-and-endless-search`, from `main` at fc978bb. One PR.
+
+## Goal of this round
+Done means one open PR with:
+1. Search keeps loading through YouTube's own continuation until there really is no more. No duplicates, no jumping list, a quiet loading state, a retry when a page fails.
+2. Songs and whole albums can be kept offline and play with no network. Written in Blood, no yt-dlp.
+3. Playback never breaks, streamed or offline, on the Mac and on Android. **A test run takes about 2 minutes and never more than 5** (see "How long tests may take"). Renewing a link mid-song only as a last resort, and written down.
+4. Bugs found by using both apps like a person, and fixed.
+5. Real Blood and Rune bugs reported with a clear repro, after a duplicate search and a check on the newest version.
+
+The PR shows both apps, sizes before and after, playback counts per platform, and what doesn't work.
+
+Not in this round: accounts, playlists from YouTube, video, other platforms, a real phone.
+
+Sizes to beat (v0.1.1): Mac binary 14,787,584, `.app` 14,817,817, zip 9,279,186, APK 8,803,027 bytes.
+
+## Decisions of this round
+1. **One path for streaming and offline.** Blood fetches a song in 1 MB pieces into a file, one call per piece, and the player reads that file while it grows (Rune's `ByteStream`). Stopping is not calling again. Resuming is calling again. A killed app loses at most one piece. Link trouble stays in the fetcher, so the player never meets a dead link.
+   Looked at instead: (a) keep streaming by link and add a separate downloader: two paths to keep right, and a dead link still reaches the player; (b) download whole songs before playing: simplest, but an hour-long song would take about 10 s to start; (c) a small web server inside the app: works with any player, but more parts and an open port.
+2. **Song files are named by YouTube id**, so a song in three albums is stored once.
+
+## Log of this round
+- Search pages, recorded once: the next page asks the same address with `&ctoken=T&continuation=T&type=next`. The last page has no `continuations`. Pages repeat songs (5 of 20 on one page). 1 of 10 pages timed out, so retry is a normal case.
+- A 1 MB piece takes 0.2 to 0.35 s. A whole 2.8 MB song took 0.8 s.
+- Replay after the end once stayed silent on Android (`stops_after_the_last_song`). Rune's Kotlin worker reads its orders, then decides to sleep. A jump landing in between makes it skip the sleep with its old "all played" flags, so it reports the end a second time and stays there. From reading the source; the proof is still to come.
+- Endless search: the app asks for the next page when 8 rows are left below the ones in view. Blood drops repeats and passes over up to 3 pages without a new song. After that, or after a failure, only a tap on the last row asks again.
+- All nine recorded pages went through the Blood code: 54 different songs from 60 rows, 71 from 80, and 36 from 36 where the list ended by itself. Live, with the trimmed `fields=`, page 1 gave 20 songs in 0.35 s and page 2 gave 15 new ones in 0.83 s, both with a token.
+- A new search answered within about 0.2 s opened scrolled down to where the old list was, because Rune still had the old list's position. The results now have their own key per search.
+- Asking again on every scroll after a page with nothing new made 3 requests in one swipe. A test caught it, hence the tap.
+- **Apple's player walks through every fragment before the first sound.** The first marathon showed it: 7 s of waiting for a 9 minute song, 16 s for 19 minutes, 27 s for 42 minutes. YouTube's files are cut into 10 s fragments. I tried the length in seven places in the header, a reader that says it can't jump, and a plain local web server: all the same on macOS 26.3. A playlist (HLS) with each fragment's place and length starts in 0.6 s, gives the exact length and seeks exactly. The file's own index (`sidx`) has all the numbers.
+- So on the Mac the growing file goes to Apple's player as a playlist, over a web server only this computer can reach (`app/src/playlist.rs`, option c above, now needed). The old trick that halved Apple's doubled length is gone, and so is my first fix, which blanked lengths in the header.
+- Held all data back for 107 s: Apple's player waits, gives no error, asks for nothing twice and goes on from the same spot.
+- Android's replay bug: a player that reached its end is never used again. A new one opens on the same local file.
+- Rune refuses every playlist on a Mac: it asks for an audio track before playing, and Apple lists none for a playlist yet (rune#11950). So the Mac app talks to Apple's player directly (`app/src/apple.rs`, about 100 lines) and no longer links Rune's Mac player, which made the app 90 KB smaller.
+- Proven with a standalone Rune app: the stale end after a jump, 10 of 300 rounds, 0 with a fix (rune#11947). After a sound ends its thread keeps using 95% of a core, paused or not (rune#11948). The last 70 ms of a sound are never heard on Android (rune#11949). The first two can't reach us any more, because a player that ended is thrown away. The third is still there.
+- 100 s without network, 1 s after a song began: a minute of music plays on, then it waits, and it goes on from the same second when the network is back. If the queue gets to a song that isn't here yet, the app now also waits (up to 5 minutes) where it used to give up.
+- The next song is fetched as soon as the current one is whole, so it starts at once, also without network.
+- **Blood 0.0.21** replaces 0.0.19. Its fix for Android's name lookups let us drop 20 lines of C and a Blood file. It shares the connect time between a server's addresses, and YouTube has 8, so our 3 s became 375 ms each. Servers 360 ms away connected in 3 of 3 tries on 0.0.19, 0 of 3 on 0.0.21, and 3 of 3 once the second try may take 8 s (blood#3254). Cost: a dead network is noticed after 11 s instead of 6, the zip grew 32 KB and the APK 45 KB.
+- Review, first round. Fixed: a full disk left no room to save the library, so nothing would play (the unfinished song now goes); jumping back during an outage stayed silent on Android, because Rune's thread waits for bytes and hears nothing (it gets a new player); bytes without their link could mix two files (they start over); a cover that failed on a lost network was never tried again; one song YouTube changed held up the rest of an album; a phone waiting to play for hours could not sleep (after about 5 minutes the music is paused, and the fetching goes on).
+- Not changed: letting go of an album also lets go of its songs in other albums. A song is on the device or it isn't, and every row shows which.
+- Review, second to fourth round. Fixed: the lock screen kept saying "playing" after the app had given up, and the phone stayed awake; a song without a cover held up every download behind it; a busy YouTube server (429, 503) counted as a refused song, so good songs were skipped; the next song was fetched ahead only once, so a queue built by hand had gaps; pressing play after a long outage could do nothing for a minute; a song without lyrics showed an error offline.
+- The long outage test then found that Rune's Android player tells an old position right after play, and the lock screen kept it. The app now corrects the lock screen when it strays by more than 1.5 s, and gives Android's clock speed 0 while the music waits. (Android's own "buffering" state takes the pause button away.)
+- Six minutes without network: Android pauses after about 5 minutes and lets the phone sleep, and the next press of play goes on at once. On the Mac Apple's player gives up after 4.5 minutes of waiting, gets a successor, and goes on from the same second.
+- Not changed: "Saving songs" shows no notification on Android 13 and later unless the user allows notifications, because the app doesn't ask. The songs are saved anyway and the app shows the progress.
+- Review, fifth and last round: fine in normal use. Not changed: if `library.json` got damaged while songs are being saved, that song would be fetched again and again. Only the app writes that file, whole or not at all, so this needs a broken disk.
+- Not changed: after the app was swiped away during a download, saving goes on, but Android may stop it when the app is left again before the next song is done. It goes on when the app is opened.
+
+## How long tests may take
+**About 2 minutes for a test run, never more than 5. Builds don't count. This holds for releases too.** Marchotridyo decided this on 2026-12-24, because hours of playback held everything up. Please don't bring the long runs back.
+
+| | What it does | Time |
+|---|---|---|
+| `scripts/playback_mac.py` | an 88 s song from start to natural end and into the next; a song without network; a 42 minute song's start and end | 94 s |
+| `scripts/playback_android.py`, two emulators | the same, judged by Android's own log | 99 s |
+| `scripts/test_android.py`, two emulators | all 23 normal cases | 182 s |
+| its two outage cases, two emulators | only when named | 79 s |
+
+- The outage cases used to wait 6 minutes. Test builds now pause the music after 45 s without network instead of 5 minutes (`ACOMUSIC_PATIENCE`), so they check the same thing sooner.
+- **What the short check can't see: trouble in the middle of a long song.** It only hears the start and the end of those.
+- One case failed twice in the full run and passed alone. The cause was the phone call case before it: for a moment after a call Android's call banner takes every tap. Android's log named it (`Interaction with: NotificationShade`). That case now waits 3 s, and 8 of 8 taps arrived. The app was fine.
+- A picture of the emulator's screen is 10 MB, up to 9 s from the Mac. Zipped on the emulator first it takes under half a second.
+
+## Playback results of round 2
+From the long runs, before they were dropped: 24 songs from 88 s to 42 minutes (pop, rock, jazz, classical, game music, 1959 to 2017), 3 hours of music, no jumps, on 02e2f1b. The app code after that only changed settings for test builds.
+
+| | Streamed | Kept offline, no network |
+|---|---|---|
+| Mac | 24 of 24 whole | 24 of 24 whole |
+| Android emulator | 24 of 24 whole | stopped early: 22 of 22 finished songs whole, 2 long ones cut off by the stop |
+
+- Mac: Apple's player, five silent copies side by side, 0 failures and 0 s standing still. The offline copies ran in a sandbox where only this computer itself can be reached. Streamed sound began after 2.3 to 2.8 s with ten copies starting at once, normally after about 1 s. The next song in a queue starts within 0.5 s.
+- The very first pass on the Mac showed the 7 to 27 s wait for long songs.
+- Android: judged by Android's own log, which has the exact time of every change. Songs ran for their length within 0.3 s, and the next one began about 0.1 s later. Three ran 0.6 to 0.8 s longer. Two of those were in the same three minutes on both emulators, which points to the busy Mac, but that isn't proven.
+- No link was renewed or swapped in the middle of a song in a way the player could notice: it only ever sees a local file.
+
+## Workarounds in this round, and why
+1. **A playlist and a web server on the Mac** (`playlist.rs`), only reachable from the same computer. Apple's player reads a whole YouTube file's fragments before the first sound. Tried first: the length in seven places of the header, a reader without jumps, a plain web server.
+2. **Apple's player directly** (`apple.rs`), because Rune's can't open a playlist (rune#11950).
+3. **A fresh Android player after the end, and for a jump or play while the music waits for bytes.** Rune's player reports an old end again (rune#11947), burns a core (rune#11948), and hears nothing while it waits in a read.
+4. **The lock screen's clock is checked against the real position**, because Rune tells an old one right after play.
+
+## What doesn't work, or wasn't tried (round 2)
+- Trouble in the middle of a long song isn't covered by the tests any more, see "How long tests may take".
+- No real phone, and nobody has listened. Sound was checked through Android's mixer and the position of Apple's player.
+- The last 0.07 s of every song is cut on Android (rune#11949).
+- A long song arrives front to back. Jumping far ahead right after it started waits until it is that far, about 10 s for a 42 minute song on a fast line and a minute on a slow one.
+- Songs are AAC at 128 kbit/s, about 1 MB a minute. There is no list of how much space they take.
+- Letting go of an album lets go of its songs in every album.

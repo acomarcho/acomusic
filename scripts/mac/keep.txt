@@ -1,0 +1,12 @@
+# Keeps an album offline with the window hidden and nothing playing, then plays it with no network.
+hide
+keep-album
+until saved
+network off
+album 0
+until playing 0
+next
+until playing 1
+seek-end 3
+until playing 2
+quit

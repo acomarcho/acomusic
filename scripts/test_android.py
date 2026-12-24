@@ -7,22 +7,29 @@ The one case that does search, find_a_song_and_keep_it, only runs when named.
 
   scripts/android-emu.sh; ACOMUSIC_OPEN=1 scripts/build-android.sh --install; scripts/test_android.py [case ...]
 
-Cases share one emulator, so they run one after another. Screenshots go to ~/bloodtube-work/android-shots.
+Cases share one emulator, so they run one after another. ACOMUSIC_EMU_PORT=5582,5592 deals them out over two.
+All normal cases together have to stay under 5 minutes on two emulators, and the ones for a change under 2.
+Screenshots go to ~/bloodtube-work/android-shots.
 """
-import base64, json, os, re, shlex, subprocess, sys, time
+import base64, gzip, json, multiprocessing, os, re, shlex, subprocess, sys, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WORK = os.path.expanduser("~/bloodtube-work")
 SHOTS = f"{WORK}/android-shots"
-HOST, PORT = os.environ.get("ACOMUSIC_ANDROID_HOST", "macbook"), os.environ.get("ACOMUSIC_EMU_PORT", "5582")
+VAR, DEFAULT = "ACOMUSIC_EMU_PORT", "5582"
+PORTS = os.environ.get(VAR, DEFAULT).split(",")
+HOST, PORT = os.environ.get("ACOMUSIC_ANDROID_HOST", "macbook"), PORTS[0]
 APP, DATA = "dev.acomusic.app", "files/data/dev.acomusic.app"
-SSH = ["ssh", "-o", f"ControlPath={WORK}/scratch/ssh-%C", HOST]
+SSH = ["ssh", "-o", f"ControlPath={WORK}/scratch/ssh-{PORT}-%C", HOST]
 
 
 def sh(command):
     """Runs a command line on the emulator."""
     line = f"~/Library/Android/sdk/platform-tools/adb -s emulator-{PORT} exec-out {shlex.quote(command)}"
-    p = subprocess.run([*SSH, line], stdin=subprocess.DEVNULL, capture_output=True, timeout=20)
+    try: p = subprocess.run([*SSH, line], stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
+    except subprocess.TimeoutExpired:
+        print("    no answer from the emulator for 30 s")
+        return b""
     if p.returncode: print(f"    lost the emulator for a moment ({p.returncode}): {p.stderr.decode()[-200:].strip()}")
     return p.stdout
 
@@ -37,7 +44,7 @@ def shot(name):
 
 def colours(box):
     """How many different colours a part of the screen has. A missing cover is one flat colour."""
-    raw = sh("screencap")
+    raw = gzip.decompress(sh("screencap | gzip -1"))    # 10 MB, so not over the network as it is
     wide = int.from_bytes(raw[:4], "little")
     x0, y0, x1, y1 = box
     return len({raw[(y * wide + x) * 4 + 16:(y * wide + x) * 4 + 19] for y in range(y0, y1, 8) for x in range(x0, x1, 8)})
@@ -86,7 +93,10 @@ def key(name): sh(f"input keyevent KEYCODE_{name}")
 def library(): return json.loads(text(f"run-as {APP} cat {DATA}/library.json"))
 
 def session():
-    """(state, position in seconds, title) of acomusic's media session, as the lock screen sees it."""
+    """(state, position in seconds, title) of acomusic's media session, as the lock screen sees it.
+
+    `WAITS` is Android's PLAYING with a clock that stands still.
+    """
     s = text("dumpsys media_session; echo; cat /proc/uptime")
     s, _, up = s.rpartition("\n\n")
     part = s[s.find("acomusic " + APP):] if "acomusic " + APP in s else ""
@@ -94,8 +104,8 @@ def session():
     if not m: return None, 0.0, ""
     t = re.search(r"description=(.*?), ", part)
     at = int(m[3]) / 1000
-    if m[1] == "PLAYING": at += float(up.split()[0]) - int(m[5]) / 1000
-    return m[1], at, t[1] if t else ""
+    if m[1] == "PLAYING": at += float(m[4]) * (float(up.split()[0]) - int(m[5]) / 1000)
+    return "WAITS" if m[1] == "PLAYING" and float(m[4]) == 0 else m[1], at, t[1] if t else ""
 
 def sounding():
     """Whether Android's mixer has a running track from the app."""
@@ -118,16 +128,26 @@ def fresh(queue="", at=0, repeat="off"):
     albums = {"Modal Soul": ["Modal Soul", ""],
               "Champloo": ["samurai champloo music record departure", "samurai champloo music record impression"]}
     albums = {t: [s for s in songs if s["album"] in a] for t, a in albums.items()}
+    albums["Long"] = [s for s in json.load(open(f"{ROOT}/app/fixtures/marathon.json")) if s["secs"] > 2400]
     lib = {"queue": {"songs": albums.get(queue, []), "at": at if queue else None, "repeat": repeat}, "next_id": 3,
            "albums": [{"id": i + 1, "title": t, "songs": s} for i, (t, s) in enumerate(albums.items())]}
     packed = base64.b64encode(json.dumps(lib).encode()).decode()
-    sh(f"am force-stop {APP}; run-as {APP} rm -f {DATA}/history.json; "
+    sh(f"am force-stop {APP}; run-as {APP} mkdir -p {DATA}; run-as {APP} rm -f {DATA}/history.json; "
        f"echo {packed} | base64 -d | run-as {APP} sh -c 'cat > {DATA}/library.json'")
     launch()
 
 def launch():
     sh(f"input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard; am start -W -n {APP}/.Screen")
-    time.sleep(1)
+    # The first screen can take longer than Android says. A tap before the tab bar is there gets lost.
+    until("the tab bar", lambda: colours((0, 2200, 1080, 2300)) > 3)
+    time.sleep(0.3)
+
+def connect():
+    """One connection for everything, so each command doesn't have to log in again."""
+    line = subprocess.Popen([*SSH[:-1], "-NM", "-o", "ServerAliveInterval=5", HOST],
+                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    until("the connection", lambda: subprocess.run([*SSH[:-1], "-O", "check", HOST], capture_output=True).returncode == 0)
+    return line
 
 # Where the buttons are, learned once while nothing plays.
 SMALL, BIG = {}, {}
@@ -211,28 +231,120 @@ def online(on):
     sh("svc wifi " + ("enable" if on else "disable") + "; svc data " + ("enable" if on else "disable"))
 
 def network_lost_and_back():
+    sh(f"run-as {APP} rm -rf {DATA}/songs")
     start()
+    until("the next song to be here already", lambda: folder().count(".m4a") == 2, 20)
     try:
         online(False)
         time.sleep(1)
+        press(BIG["Next"])
+        until("the next song without network", lambda: playing("silver morning"))
         press(BIG["Next"])
         time.sleep(4)
         shot("26-no-network")
         assert not sounding()
     finally: online(True)
-    until("the network", lambda: " 0% packet loss" in text("ping -c 1 -W 2 1.1.1.1"), 30)
-    key("MEDIA_PLAY")
-    until("sound", lambda: playing("silver morning"), 20)
+    until("sound by itself after the network is back", lambda: playing("1st samurai"), 45)
+
+def ends_and_replays_many_times():
+    """Rune#11947: a player that ended could stay silent after a replay, about 1 time in 30. It gets a
+    successor now, so three rounds are enough to see that."""
+    start(at=3, title="dead season")
+    for i in range(3):
+        near_the_end(88)
+        until(f"end {i}", lambda: session()[0] == "PAUSED" and not sounding(), 15)
+        press(BIG["Play"])
+        until(f"replay {i}", lambda: playing("dead season") and 0.3 < session()[1] < 60, 15)
+
+def quiet_after_the_end():
+    start(at=3, title="dead season")
+    near_the_end(88)
+    until("the end", lambda: session()[0] == "PAUSED" and not sounding(), 15)
+    key("HOME")
+    time.sleep(2)
+    ticks = lambda: sum(int(x) for x in text(f"cat /proc/$(pidof {APP})/stat").rsplit(")", 1)[1].split()[11:13])
+    before = ticks()
+    time.sleep(5)
+    used = (ticks() - before) / 5
+    print(f"    {used:.1f}% of a core after the last song")
+    assert used < 5
 
 def network_lost_mid_song():
-    start()
+    sh(f"run-as {APP} rm -rf {DATA}/songs")
+    start("Long", "Four Seasons")
     try:
         online(False)
         seek(0.8)
         time.sleep(8)
-        print("    without network:", session(), "sound" if sounding() else "silent")
+        assert not sounding(), "the whole song was here already, so this proves nothing"
+        seek(0.04)
+        until("music again from the part that is here", lambda: playing("Four Seasons") and session()[1] < 200)
+        seek(0.4)
+        time.sleep(4)
     finally: online(True)
-    until("sound by itself after the network is back", lambda: playing("mystline") and session()[1] > 200, 45)
+    until("sound by itself after the network is back", lambda: playing("Four Seasons") and session()[1] > 800, 60)
+
+def rests_after_a_long_outage():
+    """The phone must be free to sleep, and nothing starts by itself later. The app waits 5 minutes before it
+    pauses; builds with ACOMUSIC_OPEN wait 45 s."""
+    sh(f"run-as {APP} rm -rf {DATA}/songs")
+    start("Long", "Four Seasons")
+    try:
+        online(False)
+        seek(0.8)
+        key("HOME")
+        awake = lambda: "acomusic:sound" in text("dumpsys power | grep -A20 'Wake Locks'")
+        time.sleep(5)
+        assert session()[0] == "WAITS" and awake(), session()
+        until("a pause", lambda: session()[0] == "PAUSED" and not awake(), 90)
+        time.sleep(3)
+    finally: online(True)
+    time.sleep(3)
+    assert session()[0] == "PAUSED" and not sounding()
+    launch()
+    before = folder()
+    press(BIG["Play"])
+    # Not after the minute between two tries.
+    time.sleep(8)
+    assert folder() != before, "nothing is being fetched"
+    until("music from there", lambda: playing("Four Seasons") and session()[1] > 1500, 60)
+    assert session()[0] == "PLAYING"
+
+def rests_when_the_next_song_never_comes():
+    sh(f"run-as {APP} rm -rf {DATA}/songs")
+    start()
+    until("the next song to be here already", lambda: folder().count(".m4a") == 2, 20)
+    try:
+        online(False)
+        press(BIG["Next"]); time.sleep(1); press(BIG["Next"])
+        key("HOME")
+        until("a wait", lambda: session()[0] == "WAITS" and session()[2].startswith("1st samurai"))
+        until("a pause", lambda: session()[0] == "PAUSED", 90)
+        assert "acomusic:sound" not in text("dumpsys power | grep -A20 'Wake Locks'")
+    finally: online(True)
+    time.sleep(3)
+    key("MEDIA_PLAY")
+    until("music", lambda: playing("1st samurai"))
+
+def the_lock_screen_clock_stops_while_waiting():
+    sh(f"run-as {APP} rm -rf {DATA}/songs")
+    start("Long", "Four Seasons")
+    try:
+        online(False)
+        seek(0.4)
+        key("HOME")
+        until("a wait", lambda: session()[0] == "WAITS")
+        time.sleep(5)
+        a, b = session()[1], (time.sleep(3), session()[1])[1]
+        assert abs(a - b) < 1, f"the clock runs without sound: {a} {b}"
+        key("MEDIA_PLAY_PAUSE")
+        until("a pause while waiting", lambda: session()[0] == "PAUSED")
+        key("MEDIA_PLAY_PAUSE")
+        until("a wait again", lambda: session()[0] == "WAITS", 3)
+        assert abs(session()[1] - a) < 2, f"another place: {a} {session()[1]}"
+    finally: online(True)
+    until("music", lambda: playing("Four Seasons") and session()[0] == "PLAYING", 45)
+    assert -1 < session()[1] - b < 20, f"{b} then {session()[1]}"
 
 def next_song_with_the_screen_off():
     start()
@@ -319,6 +431,85 @@ def pauses_for_a_phone_call():
     try: until("a pause", lambda: session()[0] == "PAUSED" and not sounding())
     finally: emu("gsm cancel 5551234")
     until("the song going on", lambda: playing("mystline"))
+    # Android's call banner takes every tap until it is gone, also those of the next case.
+    time.sleep(3)
+
+def folder(): return text(f"run-as {APP} ls -l {DATA}/songs")
+
+def kept(): return [s["title"] for s in library().get("kept", [])]
+
+def keep_an_album_and_play_it_without_network():
+    fresh()
+    sh(f"run-as {APP} rm -rf {DATA}/songs")
+    press(SMALL["Library"])
+    tap("Champloo")
+    tap("Keep offline")
+    until("four songs", lambda: folder().count(".lyrics") == 4, 60)
+    shot("30-album-kept")
+    try:
+        online(False)
+        sh(f"am force-stop {APP}")
+        launch()
+        shot("31-library-offline")
+        press(SMALL["Library"])
+        tap("Offline")
+        until("the kept songs", lambda: find("Play all"))
+        shot("32-offline")
+        tap("Play all")
+        until("sound without network", lambda: playing("mystline"), 6)
+        press(SMALL["Now playing"])
+        time.sleep(1.5)
+        assert colours((200, 700, 900, 1400)) > 100, "no cover without network"
+        press(BIG["Next"])
+        until("the next song", lambda: playing("silver morning"), 6)
+        near_the_end(218)
+        until("the one after", lambda: playing("1st samurai"), 20)
+    finally: online(True)
+    key("MEDIA_PAUSE")
+
+def saving_goes_on_after_home():
+    fresh()
+    sh(f"run-as {APP} rm -rf {DATA}/songs")
+    press(SMALL["Library"])
+    tap("Modal Soul")
+    tap("Keep offline")
+    until("the service", lambda: ".Saving" in text(f"dumpsys activity services {APP}"))
+    key("HOME")
+    key("SLEEP")
+    assert folder().count(".lyrics") < 5, "all songs were here before the app was left"
+    until("five songs with the screen off", lambda: folder().count(".lyrics") == 5, 90)
+    until("the service to stop", lambda: ".Saving" not in text(f"dumpsys activity services {APP}"))
+    sh("input keyevent KEYCODE_WAKEUP")
+
+def saving_survives_a_kill_and_a_lost_network():
+    fresh()
+    sh(f"run-as {APP} rm -rf {DATA}/songs")
+    press(SMALL["Library"])
+    tap("Modal Soul")
+    tap("Keep offline")
+    try:
+        until("a first song", lambda: ".m4a" in folder(), 40)
+        online(False)
+        time.sleep(3)
+        have = folder()
+        sh(f"am force-stop {APP}")
+        launch()
+        time.sleep(3)
+        assert len(folder().split("\n")) >= len(have.split("\n")), "lost files"
+    finally: online(True)
+    until("the rest", lambda: folder().count(".lyrics") == 5, 90)
+    assert ".part" not in folder(), folder()
+
+def letting_go_deletes():
+    fresh()
+    sh(f"run-as {APP} rm -rf {DATA}/songs")
+    press(SMALL["Library"])
+    tap("Champloo")
+    tap("Keep offline")
+    until("a song on its way", lambda: ".part" in folder(), 20)
+    tap("Remove from this device")
+    time.sleep(3)
+    assert kept() == [] and ".lyrics" not in folder() and ".m4a" not in folder(), folder()
 
 def find_a_song_and_keep_it():
     """A first run of the app: search for real, play, keep the song in a new album, play the album.
@@ -364,9 +555,14 @@ def pictures():
     until("sound", lambda: playing("Feather"), 20)
     time.sleep(1.5)
     both("album")
+    tap("Keep offline")
+    until("the album offline", lambda: folder().count(".lyrics") == 5, 60)
     key("BACK")
     time.sleep(0.7)
     both("library")
+    tap(until("the offline page", lambda: [n for n in names() if n.startswith("Offline")])[0])
+    time.sleep(1)
+    both("offline")
     press(SMALL["Now playing"])
     time.sleep(1)
     seek(0.3)
@@ -376,29 +572,50 @@ def pictures():
     time.sleep(4)
     both("lyrics")
 
-ASKED = [find_a_song_and_keep_it, pictures]
+ASKED = [find_a_song_and_keep_it, pictures, rests_after_a_long_outage, rests_when_the_next_song_never_comes]
 CASES = [play_from_library, next_song_by_itself, repeat_one_twice, repeat_all_goes_round, stops_after_the_last_song,
+         ends_and_replays_many_times, quiet_after_the_end,
          paused_stays_paused, next_song_with_the_screen_off, plays_on_after_home, lock_screen_buttons, lyrics,
          back_closes_one_thing_at_a_time, turning_the_phone, comes_back_after_being_killed,
-         network_lost_and_back, network_lost_mid_song, pauses_for_a_phone_call]
+         network_lost_and_back, network_lost_mid_song, the_lock_screen_clock_stops_while_waiting, pauses_for_a_phone_call,
+         keep_an_album_and_play_it_without_network, saving_goes_on_after_home, saving_survives_a_kill_and_a_lost_network,
+         letting_go_deletes]
+
+def work(todo, at, bad):
+    """Takes the next case until there are none. `at` and `bad` are shared with the other emulator."""
+    line = connect()
+    sh("logcat -c")
+    learn()
+    while True:
+        with at: i = at.value; at.value += 1
+        if i >= len(todo): break
+        case, began = globals()[todo[i]], time.time()
+        try: case(); result = "pass"
+        except AssertionError as e:
+            with bad: bad.value += 1
+            result = f"FAIL {e}"
+            shot(f"fail-{case.__name__}")
+        print(f"{case.__name__:34} {result}  ({time.time() - began:.0f} s)", flush=True)
+    online(True)
+    # Commands can be slow on a busy computer, so a real freeze or crash is looked up here.
+    trouble = re.findall(rf"^.*(?:ANR in {APP}|FATAL EXCEPTION|Process {APP} .* has died).*$", text("logcat -d"), re.M)
+    if trouble:
+        with bad: bad.value += 1
+        print("FAIL froze or crashed:", *trouble[-5:], sep="\n  ")
+    line.terminate()
 
 if __name__ == "__main__":
     os.makedirs(SHOTS, exist_ok=True)
     os.makedirs(f"{WORK}/scratch", exist_ok=True)
-    wanted = sys.argv[1:]
-    bad = 0
-    # One connection for everything, so each command doesn't have to log in again.
-    line = subprocess.Popen([*SSH[:-1], "-NM", "-o", "ServerAliveInterval=5", HOST],
-                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    until("the connection", lambda: subprocess.run([*SSH[:-1], "-O", "check", HOST], capture_output=True).returncode == 0)
-    learn()
-    for case in CASES + ASKED:
-        if case.__name__ not in (wanted or [c.__name__ for c in CASES]): continue
-        began = time.time()
-        try: case(); result = "pass"
-        except (AssertionError, subprocess.TimeoutExpired) as e:
-            bad += 1; result = f"FAIL {e}"; shot(f"fail-{case.__name__}")
-        print(f"{case.__name__:34} {result}  ({time.time() - began:.0f} s)", flush=True)
-    online(True)
-    line.terminate()
-    sys.exit(bad)
+    todo, began = sys.argv[1:] or [c.__name__ for c in CASES], time.time()
+    new = multiprocessing.get_context("spawn")
+    at, bad, workers = new.Value("i", 0), new.Value("i", 0), []
+    for port in PORTS:
+        os.environ[VAR] = port
+        workers.append(new.Process(target=work, args=(todo, at, bad)))
+        workers[-1].start()
+    for w in workers:
+        w.join()
+        if w.exitcode: bad.value += 1; print("FAIL one emulator's cases broke off")
+    print(f"{len(todo)} cases, {bad.value} failed, {time.time() - began:.0f} s")
+    sys.exit(bad.value)

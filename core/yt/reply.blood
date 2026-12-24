@@ -9,8 +9,12 @@ fn post(url: str, fields: str, client: str, ask: str) -> std.json.Value needs { 
     parse(r)?
 }
 
-/// Someone is waiting, so give up long before the default minute. A good connection takes well under a second.
-const WAIT: http.ClientTimeout = http.ClientTimeout { connect_ms: 3000, headers_ms: 12_000, total_ms: 20_000 }
+/// Someone is waiting, so give up soon when nothing comes. A slow line that keeps going gets its minute.
+const WAIT: http.ClientTimeout = http.ClientTimeout { connect_ms: 3000, headers_ms: 12_000, idle_ms: 10_000 }
+
+/// The connect time is shared by all of a server's addresses. YouTube has 8, which leaves 375 ms each, too
+/// short for a slow phone network. The second try gives each a second.
+const WAIT_AGAIN: http.ClientTimeout = http.ClientTimeout { connect_ms: 8000, headers_ms: 12_000, idle_ms: 10_000 }
 
 /// Sends as a browser and follows redirects, which audio links sometimes need. `range` can be "".
 fn send(move req: http.ClientRequest, range: str) -> http.ClientResponse needs { http.Client } fails { Error } {
@@ -21,7 +25,7 @@ fn send(move req: http.ClientRequest, range: str) -> http.ClientResponse needs {
         match move first {
             .Ok(reply) => reply
             // Now and then a connection just hangs. Nothing was sent yet, and a second try gets through.
-            .Err(e) => if hung(e) { http.execute_with_redirects(r, http.RedirectConfig {})? } else { fail e }
+            .Err(e) => if hung(e) { http.execute_with_redirects(r.with_timeout(WAIT_AGAIN), http.RedirectConfig {})? } else { fail e }
         }
     } catch {
         http.ClientError.Request { kind, .. } => fail .Network { why: "$kind" }

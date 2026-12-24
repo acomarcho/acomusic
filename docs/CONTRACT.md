@@ -15,12 +15,23 @@ Request: `{"op":"search", ...}`. Reply: `{"ok":...}` or `{"err":"short message"}
 
 Song: `{"id","title","artist","album","secs","art"}` (`art` = https thumbnail URL).
 
+`search {query}` and `more {next, have: [ids]}` both answer `{"songs": [..], "next": token or null}`. `more` leaves out the songs in `have`. No songs but still a `next` means the last few pages had nothing new.
+
+Changes (`load`, `play`, `next`, `keep`, ...) answer `{"state","start","saved"}`. `start` tells the player to begin the current song from the top. `state.kept` lists the songs to have offline, `saved` the ids of those that are there. `keep {songs}` and `let_go {ids}` change that list, and `let_go` deletes the files.
+
+`fetch {id}` adds the next piece of a song to its file and answers `{"file","have","bytes"}`. Call it until `have` equals `bytes`, or stop at any point: the next call goes on from there, also after a restart. `save {song}` does the same for a song to keep, and with the last piece also saves its cover and lyrics.
+
+Files live in `dir/songs`: `ID.part` while a song grows, `ID.m4a` when it is whole, `ID.link` in between, `ID.jpg` and `ID.lyrics` for kept songs. Songs nobody keeps are a cache of at most 256 MB.
+
+`"refused":true` on an error means YouTube won't play the song at all, `"full":true` that the disk is full.
+
 YouTube part, namespace `acomusic.yt` in `core/yt/`:
 
 | Function | Returns |
 |---|---|
-| `acomusic.yt.search(query)` | `Vec<Song>` |
-| `acomusic.yt.stream(id, mut visitor)` | `Stream { url, bytes, secs }`, and `visitor` holds a working id afterwards |
+| `acomusic.yt.search(query)` | `Page { songs, next }` |
+| `acomusic.yt.more(next, have)` | `Page { songs, next }`, only songs not in `have` |
+| `acomusic.yt.stream(id, mut visitor)` | `Stream { url, bytes, version }`, and `visitor` holds a working id afterwards |
 | `acomusic.yt.lyrics(song)` | `Lyrics { synced, source, lines: [{ ms, text }] }` |
 
 All of them use `needs { http.Client }` so tests can swap in recorded replies.

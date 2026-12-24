@@ -11,7 +11,7 @@ cd "$(dirname "$0")/.."
 name=${1:?usage: mac-drive.sh SCRIPT [THEME]} theme=${2:-dark}
 : "${MAC:=macbook}" "${OUT:=drive}"
 ssh_opts=(-o ConnectTimeout=10 -o ServerAliveInterval=10 -o ServerAliveCountMax=3)
-ssh "${ssh_opts[@]}" "$MAC" "zsh -s -- $OUT $name $theme" <<'R'
+ssh "${ssh_opts[@]}" "$MAC" "zsh -s -- $OUT $name $theme ${LIMIT:-70}" <<'R'
 set -eu
 out=$HOME/acomusic-build/$1 run=$HOME/acomusic-build/$1/run/$2-$3 songs=$HOME/acomusic-build/$1/src/app/fixtures/songs.json
 rm -rf $run; mkdir -p $run/root/data/dev.acomusic.app
@@ -29,8 +29,8 @@ sed -e "s#SONGS#$songs#" -e "s#THEME#$3#g" -e "s#^shot #shot $run/#" $out/src/sc
 look=(); [[ $3 == light ]] && look=(-NSRequiresAquaSystemAppearance YES)
 open -g -n -W --env RUNE_OPEN_INACTIVE=1 --env RUNE_DIRS_ROOT=$run/root --stderr $run/stderr.txt $out/acomusic.app --args $look --drive $run/script.txt --log $run/log.txt &
 app=$!
-for _ in {1..70}; do kill -0 $app 2>/dev/null || break; sleep 1; done
-kill -0 $app 2>/dev/null && echo "STILL RUNNING after 70 s"
+for _ in {1..$4}; do kill -0 $app 2>/dev/null || break; sleep 1; done
+kill -0 $app 2>/dev/null && echo "STILL RUNNING after $4 s"
 cat $run/log.txt; grep -v ApplePersistence $run/stderr.txt || true
 R
 if [ -n "${SHOTS:-}" ]; then mkdir -p "$SHOTS"; scp -q "${ssh_opts[@]}" "$MAC:acomusic-build/$OUT/run/$name-$theme/*.png" "$SHOTS/"; fi

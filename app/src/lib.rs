@@ -1,5 +1,7 @@
 //! acomusic: a small YouTube Music client. Blood does the thinking, Rune does the drawing.
 
+#[cfg(target_os = "macos")]
+mod apple;
 mod core;
 #[cfg(feature = "drive")]
 mod drive;
@@ -9,17 +11,22 @@ mod nowplaying;
 #[cfg(target_os = "android")]
 mod phone;
 mod player;
+#[cfg(any(target_os = "macos", test))]
+mod playlist;
+mod saver;
 #[cfg(feature = "dev")]
 mod scenes;
 #[cfg(feature = "drive")]
 mod shot;
+mod sound;
 mod ui;
 mod view;
 
-use crate::core::{Change, Library, Lyrics, Play, Song};
+use crate::core::{Change, Found, Library, Lyrics, Play, Repeat, Song};
 use player::Playback;
+use saver::Saver;
 use rune::{AppHandle, AppSpec, Image, ImageCache, Key, KeyEvent, MediaKey, TextEdit, Titlebar, Tx};
-use std::{cell::RefCell, collections::HashMap, time::{Duration, Instant}};
+use std::{cell::RefCell, collections::HashMap, sync::Arc, time::{Duration, Instant}};
 
 #[derive(Clone, Copy, PartialEq, Default)]
 pub enum Page {
@@ -27,6 +34,8 @@ pub enum Page {
     Search,
     Library,
     Album(u64),
+    /// The songs kept on this device.
+    Offline,
     History,
 }
 
@@ -63,7 +72,10 @@ pub struct App {
     pub library: Library,
     pub page: Page,
     pub query: TextEdit,
-    pub results: Load<Vec<Song>>,
+    /// Every song found so far.
+    pub results: Load<Found>,
+    /// The page after those. `Ready` when it had nothing new, so going on takes a tap.
+    pub more: Load<()>,
     pub history_query: TextEdit,
     pub history: Vec<Play>,
     pub album_title: TextEdit,
@@ -77,6 +89,7 @@ pub struct App {
     /// This play is in the history already.
     noted: bool,
     pub playback: Playback,
+    pub saver: Saver,
     /// Where a finger is holding the position line, in seconds.
     pub drag: Option<f64>,
     /// A short message that goes away by itself.
@@ -88,7 +101,7 @@ pub struct App {
     covers: ImageCache,
     /// Covers by link and size, with when each was asked for.
     held: RefCell<HashMap<(String, u32), (Image, Instant)>>,
-    search_id: u64,
+    pub search_id: u64,
     tick: (u64, Option<usize>),
     /// What macOS was last told: song, playing, length, position, and when.
     #[cfg(target_os = "macos")]
@@ -105,12 +118,13 @@ impl App {
         #[cfg(target_os = "android")]
         phone::attach(handle.clone());
         let mut app = App {
-            covers: ImageCache::new(std::sync::Arc::new(move || wake.update_if(|_, _| true))),
+            covers: ImageCache::new(Arc::new(move || wake.update_if(|_, _| true))),
             handle,
             library: Library::default(),
             page: Page::default(),
             query: TextEdit::new(""),
             results: Load::Idle,
+            more: Load::Idle,
             history_query: TextEdit::new(""),
             history: vec![],
             album_title: TextEdit::new(""),
@@ -121,6 +135,7 @@ impl App {
             lyrics_for: String::new(),
             noted: true,
             playback: Playback::default(),
+            saver: Saver::default(),
             drag: None,
             notice: None,
             sure: false,
@@ -147,8 +162,11 @@ impl App {
         match core::apply(&change) {
             Ok((library, start)) => {
                 self.library = library;
+                self.save_songs();
                 if start { self.start() }
                 else if self.playback.is_empty() { self.playback.secs = self.song().map_or(0.0, |x| x.secs as f64) }
+                // Another song may come next now.
+                if self.playback.is_whole() { self.ready_next() }
             }
             Err(trouble) => self.say(trouble.why),
         }
@@ -161,10 +179,13 @@ impl App {
 
     /// A song didn't start. One that YouTube refuses is passed over so the rest of an album plays on.
     pub fn stuck(&mut self, trouble: core::Trouble) {
+        self.playback.fail();
         self.say(trouble.why);
         if trouble.refused && self.refused < self.library.queue.len() {
             self.refused += 1;
+            let on = self.playback.on;
             self.change(Change::Next);
+            self.playback.on = on;
         }
     }
 
@@ -216,12 +237,49 @@ impl App {
         if query.is_empty() { return }
         self.search_id += 1;
         self.results = Load::Busy;
+        self.more = Load::Idle;
         let (id, handle) = (self.search_id, self.handle.clone());
         std::thread::spawn(move || {
             let found = core::search(&query);
             handle.update_if(move |s, _| {
                 if s.search_id != id { return false }
                 s.results = found.map_or_else(|t| Load::Failed(t.why), Load::Ready);
+                true
+            });
+        });
+    }
+
+    /// The results are in view up to row `end`. Asks for more a little before the reader runs out.
+    /// After a failure, or pages with nothing new, only a tap on the last row asks again.
+    pub fn saw_results(&mut self, end: usize) -> bool {
+        let Load::Ready(found) = &self.results else { return false };
+        let near = end + AHEAD >= found.songs.len() && found.next.is_some();
+        if !near || !matches!(self.more, Load::Idle) { return false }
+        self.find_more();
+        true
+    }
+
+    pub fn find_more(&mut self) {
+        let Load::Ready(Found { songs, next: Some(next) }) = &self.results else { return };
+        if matches!(self.more, Load::Busy) { return }
+        let (next, have) = (next.clone(), songs.iter().map(|x| x.id.clone()).collect());
+        self.more = Load::Busy;
+        let (id, handle) = (self.search_id, self.handle.clone());
+        std::thread::spawn(move || {
+            let page = core::more(&next, have);
+            handle.update_if(move |s, _| {
+                // The list may have been replaced by a newer search meanwhile.
+                if s.search_id != id { return false }
+                let Load::Ready(found) = &mut s.results else { return false };
+                s.more = match page {
+                    Ok(page) => {
+                        let nothing_new = page.songs.is_empty();
+                        found.songs.extend(page.songs);
+                        found.next = page.next;
+                        if nothing_new { Load::Ready(()) } else { Load::Idle }
+                    }
+                    Err(trouble) => Load::Failed(trouble.why),
+                };
                 true
             });
         });
@@ -234,10 +292,79 @@ impl App {
         self.play_from(0.0);
     }
 
-    /// The current song has its audio. Lyrics wait for this, so songs skipped past don't ask for any.
-    pub fn started(&mut self) {
+    /// The current song is here, or enough of it to begin. Lyrics wait for this, so songs skipped past
+    /// don't ask for any.
+    pub fn play_sound(&mut self, sound: Arc<sound::Sound>) {
+        self.refused = 0;
+        self.playback.start(sound, &self.handle);
         if self.open && self.side == Side::Lyrics && matches!(self.lyrics, Load::Idle) { self.find_lyrics() }
     }
+
+    /// YouTube swapped the song's file while it played, so what is left of the old one is no use.
+    pub fn play_other_file(&mut self) {
+        let on = self.playback.on;
+        self.playback.fail();
+        self.play_from(self.playback.time());
+        self.playback.on = on;
+    }
+
+    /// The current song is whole. The one after it can come now.
+    pub fn ready_next(&mut self) {
+        let (library, Some(at)) = (&self.library, self.library.at) else { return };
+        let next = match library.repeat {
+            Repeat::One => None,
+            Repeat::All => library.queue.get((at + 1) % library.queue.len()),
+            Repeat::Off => library.queue.get(at + 1),
+        };
+        if let Some(song) = next { self.playback.warm(song.id.clone()) }
+    }
+
+    pub fn is_kept(&self, id: &str) -> bool { self.library.kept.iter().any(|x| x.id == id) }
+
+    /// Keeps these songs offline, or lets go of them when all of them are kept already.
+    pub fn keep(&mut self, songs: Vec<Song>) {
+        self.saver.full = false;
+        self.saver.refused.retain(|id| songs.iter().all(|x| x.id != *id));
+        if songs.iter().all(|x| self.is_kept(&x.id)) { self.change(Change::LetGo(songs.into_iter().map(|x| x.id).collect())) }
+        else { self.change(Change::Keep(songs)) }
+    }
+
+    /// Goes on with the songs to keep that aren't there yet.
+    fn save_songs(&mut self) {
+        if self.saver.full { return }
+        let missing = |x: &&Song| !self.library.saved.contains(&x.id) && !self.saver.refused.contains(&x.id);
+        let todo: Vec<Song> = self.library.kept.iter().filter(missing).cloned().collect();
+        #[cfg(target_os = "android")]
+        phone::tell_saving(todo.len());
+        self.saver.follow(todo, &self.handle);
+    }
+
+    /// News about a song to keep: how much of it is here, from 0 to 1.
+    pub fn saving(&mut self, id: &str, part: f32) {
+        // It may have been let go meanwhile.
+        if !self.is_kept(id) { return }
+        if part < 1.0 { self.saver.now = Some((id.to_owned(), part)) }
+        else {
+            self.saver.now = None;
+            self.library.saved.insert(id.to_owned());
+            self.save_songs();
+        }
+    }
+
+    pub fn not_saved(&mut self, song: &Song, trouble: core::Trouble) {
+        self.saver.now = None;
+        if trouble.refused {
+            self.saver.refused.push(song.id.clone());
+            self.save_songs();
+        } else {
+            self.saver.full = true;
+            #[cfg(target_os = "android")]
+            phone::tell_saving(0);
+        }
+        self.say(format!("{}: {}", song.title, trouble.why));
+    }
+
+    pub fn seek(&mut self, secs: f64) { self.playback.seek(secs, &self.handle) }
 
     /// Puts the current song in the history once enough of it was heard.
     fn note_play(&mut self) {
@@ -252,10 +379,10 @@ impl App {
     }
 
     /// Play or pause. After a restart nothing is loaded yet, so the first press loads the song. A song
-    /// that broke off, like when its link ran out, picks up where it was.
+    /// that broke off picks up where it was.
     pub fn toggle(&mut self) {
         if self.playback.has_failed() || self.playback.is_empty() { self.play_from(self.playback.time()) }
-        else { self.playback.toggle() }
+        else { self.playback.toggle(&self.handle) }
     }
 
     /// Moves on when a song ends. The player calls this too, because no frames run while the app is
@@ -264,7 +391,7 @@ impl App {
         self.note_play();
         if self.playback.ended() { self.change(Change::Ended) }
         if self.playback.broke_off() { self.play_from(self.playback.time()) }
-        self.playback.keep_on();
+        self.playback.keep_on(&self.handle);
         let news = self.playback.changed();
         #[cfg(target_os = "android")]
         if news { phone::tell(self) }
@@ -320,8 +447,12 @@ impl App {
         let (image, _) = held.entry(key).or_insert_with(|| {
             let url = song.art.replace("=w544-h544", &format!("=w{px}-h{px}"));
             let id = rune::image::cache_key(&url);
+            let file = self.library.saved.contains(&song.id).then(|| core::cover_file(&song.id));
             let image = self.covers.fetch_keyed_scaled(id, px as f32, 1.0, move |max| {
-                core::fetch(&url, max.min(4 << 20)).map(Into::into).map_err(rune::ImageError)
+                match file.and_then(|f| std::fs::read(f).ok()) {
+                    Some(bytes) => Ok(bytes.into()),
+                    None => core::fetch(&url, max.min(4 << 20)).map(Into::into).map_err(rune::ImageError),
+                }
             });
             (image, Instant::now())
         });
@@ -329,6 +460,8 @@ impl App {
     }
 }
 
+/// Rows left below the ones in view when more are asked for. A page takes about half a second.
+const AHEAD: usize = 8;
 const NOTICE: Duration = Duration::from_secs(4);
 /// Enough for every cover in sight. Past this the older half goes, to be fetched again when needed.
 const COVERS_HELD: usize = 100;
@@ -384,7 +517,7 @@ impl App {
     pub fn back(&mut self) -> bool {
         if self.sheet != Sheet::None { self.sheet = Sheet::None }
         else if self.open { self.open = false }
-        else if matches!(self.page, Page::Album(_)) { self.go(Page::Library) }
+        else if matches!(self.page, Page::Album(_) | Page::Offline) { self.go(Page::Library) }
         else { return false }
         true
     }

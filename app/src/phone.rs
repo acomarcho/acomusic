@@ -1,6 +1,6 @@
 //! Android's side of playback: tells `Sound.kt` what is playing, and does what its buttons ask.
 
-use crate::{App, core::Change};
+use crate::{App, core::{self, Change}};
 use rune::AppHandle;
 use rune_core::android_ffi::{JNIEnv, jclass, jint, jlong, jstring};
 use std::sync::{Condvar, Mutex};
@@ -18,11 +18,28 @@ pub fn tell(s: &App) {
     let Some(song) = s.song() else { return };
     let ms = |secs: f64| (secs * 1000.0) as u64;
     let p = &s.playback;
+    let art = if s.library.saved.contains(&song.id) { format!("file://{}", core::cover_file(&song.id).display()) } else { song.art.clone() };
     *NOW.lock().unwrap() = Some(format!(
-        "{}\n{}\n{}\n{}\n{}\n{}",
-        p.is_on(), ms(p.time()), ms(p.duration()), song.title, song.artist, song.art,
+        "{}\n{}\n{}\n{}\n{}\n{}\n{}",
+        p.is_on(), p.is_loading(), ms(p.time()), ms(p.duration()), song.title, song.artist, art,
     ));
     NEWS.notify_one();
+}
+
+/// How many songs are still to come for offline, and what `Saving.kt` knows of that.
+static LEFT: Mutex<(usize, usize)> = Mutex::new((0, 0));
+static LEFT_NEWS: Condvar = Condvar::new();
+
+pub fn tell_saving(left: usize) {
+    LEFT.lock().unwrap().0 = left;
+    LEFT_NEWS.notify_one();
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_dev_acomusic_app_Saving_next(_: *mut JNIEnv, _: jclass) -> jint {
+    let mut left = LEFT_NEWS.wait_while(LEFT.lock().unwrap(), |(now, told)| now == told).unwrap();
+    left.1 = left.0;
+    left.0 as jint
 }
 
 #[unsafe(no_mangle)]
@@ -42,7 +59,7 @@ extern "system" fn Java_dev_acomusic_app_Sound_press(_: *mut JNIEnv, _: jclass, 
             2 if s.playback.is_on() => s.toggle(),
             3 => s.change(Change::Next),
             4 => s.previous(),
-            5 => s.playback.seek(ms as f64 / 1000.0),
+            5 => s.seek(ms as f64 / 1000.0),
             _ => {}
         }
         s.follow_sound();
