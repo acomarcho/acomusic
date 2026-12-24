@@ -97,3 +97,31 @@ Done means, on both targets:
 ## Where Rune fought us
 - There is no text-changed event, so live filters compare the text before each frame.
 - A row inside a virtual list silently loses its own key to the list's key.
+
+# Round 2: endless search, offline songs, playback that never breaks (2026-12-24)
+
+Branch `feat/offline-and-endless-search`, from `main` at fc978bb. One PR.
+
+## Goal of this round
+Done means one open PR with:
+1. Search keeps loading through YouTube's own continuation until there really is no more. No duplicates, no jumping list, a quiet loading state, a retry when a page fails.
+2. Songs and whole albums can be kept offline and play with no network. Written in Blood, no yt-dlp.
+3. **Hard constraint:** at least 10, better 20, varied songs play from start to natural end on the Mac and on Android, streamed and downloaded, with no playback errors. Jumping near the end doesn't count. Renewing a link mid-song only as a last resort, and written down.
+4. Bugs found by using both apps like a person, and fixed.
+5. Real Blood and Rune bugs reported with a clear repro, after a duplicate search and a check on the newest version.
+
+The PR shows both apps, sizes before and after, playback counts per platform, and what doesn't work.
+
+Not in this round: accounts, playlists from YouTube, video, other platforms, a real phone.
+
+Sizes to beat (v0.1.1): Mac binary 14,787,584, `.app` 14,817,817, zip 9,279,186, APK 8,803,027 bytes.
+
+## Decisions of this round
+1. **One path for streaming and offline.** Blood fetches a song in 1 MB pieces into a file, one call per piece, and the player reads that file while it grows (Rune's `ByteStream`). Stopping is not calling again. Resuming is calling again. A killed app loses at most one piece. Link trouble stays in the fetcher, so the player never meets a dead link.
+   Looked at instead: (a) keep streaming by link and add a separate downloader: two paths to keep right, and a dead link still reaches the player; (b) download whole songs before playing: simplest, but an hour-long song would take about 10 s to start; (c) a small web server inside the app: works with any player, but more parts and an open port.
+2. **Song files are named by YouTube id**, so a song in three albums is stored once.
+
+## Log of this round
+- Search pages, recorded once: the next page asks the same address with `&ctoken=T&continuation=T&type=next`. The last page has no `continuations`. Pages repeat songs (5 of 20 on one page). 1 of 10 pages timed out, so retry is a normal case.
+- A 1 MB piece takes 0.2 to 0.35 s. A whole 2.8 MB song took 0.8 s.
+- Replay after the end once stayed silent on Android (`stops_after_the_last_song`). Rune's Kotlin worker reads its orders, then decides to sleep. A jump landing in between makes it skip the sleep with its old "all played" flags, so it reports the end a second time and stays there. From reading the source; the proof is still to come.
