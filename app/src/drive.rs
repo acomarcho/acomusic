@@ -142,6 +142,7 @@ fn act(s: &mut App, tx: &mut Tx, app: &AppHandle<App>, window: Option<u32>, cmd:
         // The queue from the prepared library.
         "play" => s.change(Change::Jump(0)),
         "keep" => s.keep(s.library.queue.clone()),
+        "keep-album" => s.keep(s.library.albums[0].songs.clone()),
         "next" => s.change(Change::Next),
         "prev" => s.previous(),
         "seek" => s.seek(rest.parse().expect("seconds")),
@@ -150,6 +151,7 @@ fn act(s: &mut App, tx: &mut Tx, app: &AppHandle<App>, window: Option<u32>, cmd:
         "page" => {
             let page = match rest {
                 "library" => Page::Library,
+                "offline" => Page::Offline,
                 "album" => Page::Album(s.library.albums[0].id),
                 "history" => Page::History,
                 _ => Page::Search,

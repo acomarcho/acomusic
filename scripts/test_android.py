@@ -218,18 +218,42 @@ def online(on):
     sh("svc wifi " + ("enable" if on else "disable") + "; svc data " + ("enable" if on else "disable"))
 
 def network_lost_and_back():
+    sh(f"run-as {APP} rm -rf {DATA}/songs")
     start()
+    until("the next song to be here already", lambda: folder().count(".m4a") == 2, 20)
     try:
         online(False)
         time.sleep(1)
+        press(BIG["Next"])
+        until("the next song without network", lambda: playing("silver morning"))
         press(BIG["Next"])
         time.sleep(4)
         shot("26-no-network")
         assert not sounding()
     finally: online(True)
-    until("the network", lambda: " 0% packet loss" in text("ping -c 1 -W 2 1.1.1.1"), 30)
-    key("MEDIA_PLAY")
-    until("sound", lambda: playing("silver morning"), 20)
+    until("sound by itself after the network is back", lambda: playing("1st samurai"), 45)
+
+def ends_and_replays_many_times():
+    """Rune#11947: a player that ended could stay silent after a replay, about 1 time in 30."""
+    start(at=3, title="dead season")
+    for i in range(12):
+        near_the_end(88)
+        until(f"end {i}", lambda: session()[0] == "PAUSED" and not sounding(), 15)
+        press(BIG["Play"])
+        until(f"replay {i}", lambda: playing("dead season") and 0.3 < session()[1] < 10, 6)
+
+def quiet_after_the_end():
+    start(at=3, title="dead season")
+    near_the_end(88)
+    until("the end", lambda: session()[0] == "PAUSED" and not sounding(), 15)
+    key("HOME")
+    time.sleep(2)
+    ticks = lambda: sum(int(x) for x in text(f"cat /proc/$(pidof {APP})/stat").rsplit(")", 1)[1].split()[11:13])
+    before = ticks()
+    time.sleep(10)
+    used = (ticks() - before) / 10
+    print(f"    {used:.1f}% of a core after the last song")
+    assert used < 5
 
 def network_lost_mid_song():
     start()
@@ -460,6 +484,7 @@ def pictures():
 
 ASKED = [find_a_song_and_keep_it, pictures]
 CASES = [play_from_library, next_song_by_itself, repeat_one_twice, repeat_all_goes_round, stops_after_the_last_song,
+         ends_and_replays_many_times, quiet_after_the_end,
          paused_stays_paused, next_song_with_the_screen_off, plays_on_after_home, lock_screen_buttons, lyrics,
          back_closes_one_thing_at_a_time, turning_the_phone, comes_back_after_being_killed,
          network_lost_and_back, network_lost_mid_song, pauses_for_a_phone_call,

@@ -18,6 +18,8 @@ pub struct Saver {
     pub now: Option<(String, f32)>,
     /// How many songs are still to come.
     pub left: usize,
+    /// The disk is full. Saving waits until someone keeps or lets go of a song.
+    pub full: bool,
     /// Songs YouTube refuses. Asked again when the app starts or someone presses the button.
     pub refused: Vec<String>,
 }

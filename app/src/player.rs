@@ -14,6 +14,10 @@ const SKIM: Duration = Duration::from_millis(400);
 /// Pauses between tries when a piece doesn't come. The last one repeats.
 const WAITS: [Duration; 3] = [Duration::from_secs(1), Duration::from_secs(3), Duration::from_secs(10)];
 
+/// Tries before a song that never began is given up, about five minutes. Music that starts by itself
+/// much later would only startle.
+const PATIENCE: usize = 30;
+
 pub fn wait(tries: usize) -> Duration { WAITS[tries.min(WAITS.len() - 1)] }
 /// A song whose player breaks off again this soon stays broken until someone presses the button.
 const REPAIR: Duration = Duration::from_secs(30);
@@ -256,9 +260,9 @@ fn get(song: &str, wanted: &Wanted, handle: &AppHandle<App>) {
     while wanted.still() {
         let piece = match core::piece(song) {
             Ok(piece) => piece,
-            // Once a song plays, a lost network is only a wait. Before that someone is looking at the
-            // button, so it soon says what's wrong.
-            Err(t) if !t.full && !t.refused && (sound.is_some() || tries == 0) => {
+            // A lost network is only a wait, so an album plays on after a tunnel.
+            Err(t) if !t.full && !t.refused && (sound.is_some() || tries < PATIENCE) => {
+                if tries == 1 && sound.is_none() { tell(wanted, handle, |s| s.say(t.why)) }
                 wanted.pause(tries);
                 tries += 1;
                 continue;

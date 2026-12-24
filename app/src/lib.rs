@@ -317,6 +317,7 @@ impl App {
 
     /// Keeps these songs offline, or lets go of them when all of them are kept already.
     pub fn keep(&mut self, songs: Vec<Song>) {
+        self.saver.full = false;
         self.saver.refused.retain(|id| songs.iter().all(|x| x.id != *id));
         if songs.iter().all(|x| self.is_kept(&x.id)) { self.change(Change::LetGo(songs.into_iter().map(|x| x.id).collect())) }
         else { self.change(Change::Keep(songs)) }
@@ -324,6 +325,7 @@ impl App {
 
     /// Goes on with the songs to keep that aren't there yet.
     fn save_songs(&mut self) {
+        if self.saver.full { return }
         let missing = |x: &&Song| !self.library.saved.contains(&x.id) && !self.saver.refused.contains(&x.id);
         let todo = self.library.kept.iter().filter(missing).cloned().collect();
         self.saver.follow(todo, &self.handle);
@@ -349,6 +351,7 @@ impl App {
             self.saver.refused.push(song.id.clone());
             self.save_songs();
         } else {
+            self.saver.full = true;
             self.saver.left = 0;
             #[cfg(target_os = "android")]
             phone::tell_saving(0);

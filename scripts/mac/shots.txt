@@ -9,6 +9,11 @@ shot results-THEME.png
 page library
 wait 3
 shot library-THEME.png
+keep-album
+until saved
+page offline
+wait 1
+shot offline-THEME.png
 page album
 wait 1
 shot album-THEME.png
