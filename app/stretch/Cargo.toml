@@ -1,0 +1,9 @@
+[package]
+name = "acomusic-stretch"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Changes the pitch and speed of music, each without the other."
+
+[profile.test]
+opt-level = 2
