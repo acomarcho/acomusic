@@ -59,12 +59,19 @@ pub fn root(s: &App, cx: &mut Cx<App>) -> El {
         let body = col().w_full().h_full().child(page);
         if playing { body.child(bar_small(s, &f)).child(nav(s, &f)) } else { body.child(nav(s, &f)) }
     };
+    // A press goes to the topmost thing that listens for one, and a background doesn't. So a page under the player must
+    // stop listening, or the player's empty parts hand their presses to it. A screen reader still reads what is inert.
+    let body = if s.open && playing { body.inert().a11y_hidden() } else { body };
     let mut root = el().w_full().h_full().fill(f.t.bg)
         .children(handle(&f))
         .child(body.pt(f.safe[0]).pr(f.safe[1]).pb(f.safe[2]).pl(f.safe[3]));
     if s.open && playing { root = root.child(now_playing(s, &f)) }
     if let Sheet::AddTo(song) = &s.sheet { root = root.child(add_to(s, &f, song)) }
     if let Some((words, _)) = &s.notice { root = root.child(notice(&f, words, playing, s.open)) }
+    if s.closing.is_some() {
+        root = root.child(el().key("closing").absolute(0.0, 0.0).w_full().h_full()
+            .modal_exempt(true).on_press(|_: &mut App| {}).hover_passes_below().wheel_passes_below());
+    }
     root.on_back_gesture(|s: &mut App, e, _: &mut Tx| match e {
         BackGestureEvent::Committed => s.back(),
         _ => s.open || s.sheet != Sheet::None || matches!(s.page, Page::Album(_) | Page::Offline | Page::Export),
@@ -80,10 +87,12 @@ fn handle(f: &Frame) -> Option<El> {
 /// A short message that goes away by itself: above the player, or at the top when the player is open.
 fn notice(f: &Frame, words: &str, playing: bool, open: bool) -> El {
     let below = if f.wide { if playing { BAR } else { 0.0 } } else { HIT + S * 2.0 + if playing { ROW } else { 0.0 } };
-    let place = col().key("notice").absolute(0.0, 0.0).w_full().h_full().items_center().px(M).inert();
+    let place = col().key("notice").absolute(0.0, 0.0).w_full().h_full().items_center().px(M);
     let place = if open { place.pt(f.safe[0] + S) } else { place.justify_end().pb(f.safe[2] + below + M) };
     place
-        .child(row().min_h(HIT).px(M).center_y().radius(RADIUS).fill(f.t.raised).border(1.0, f.t.line)
+        .child(row().key("notice-words").min_h(HIT).px(M).center_y().radius(RADIUS).fill(f.t.raised).border(1.0, f.t.line)
+            // A press sends it away. Above the sheet too, so that neither closes the sheet nor picks what it covers.
+            .modal_exempt(true).on_press(|s: &mut App| s.notice = None)
             .py(S).child(text(words.to_owned()).font(SMALL).color(f.t.text).wrap().shrink().min_w(0.0)))
 }
 

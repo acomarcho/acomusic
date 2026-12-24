@@ -492,6 +492,51 @@ def back_closes_one_thing_at_a_time():
     key("BACK")
     until("the library", lambda: find("New album"))
 
+def nothing_behind_the_player_or_the_sheet_can_be_reached():
+    """Taps, holds and swipes on what the page has where the big player and the "Add to" sheet are empty."""
+    fresh("Champloo", heard=["Feathers", "sea of cloud", "nujabes", "dead season", "mystline", "silver morning"] * 2)
+    press(SMALL["History"])
+    page = see("Add to album")
+    plus = next(b for n, b in page if n == "Add to album")
+    before, plays = library(), lambda: text(f"run-as {APP} cat {DATA}/history.json")
+    heard = plays()
+    def untouched(what):
+        now = library()
+        changed = {k: (before.get(k), now.get(k)) for k in {*before, *now} if before.get(k) != now.get(k)}
+        assert not changed and plays() == heard and session()[0] != "PLAYING", f"{what} reached the page: {changed or session()}"
+    press(SMALL["Now playing"]); time.sleep(0.7)
+    for side in None, "Lyrics", "Queue", "Pitch and speed":
+        if side: press(BIG[side]); time.sleep(0.7)
+        found = see("Close")
+        own = [x for x in found if x not in page]
+        free = [(x, y) for x, y in ((x0 + (x1 - x0) * i // 6, (y0 + y1) // 2) for _, (x0, y0, x1, y1) in page for i in range(1, 6))
+                if not any(a <= x < c and b <= y < d for _, (a, b, c, d) in own)]
+        assert len(free) > 5, free
+        for x, y in free[::max(1, len(free) // 8)]: sh(f"input tap {x} {y}")
+        x, y = free[len(free) // 2]
+        sh(f"input swipe {x} {y} {x} {y} 700; input swipe {x} {y} {x} {y // 2} 200")
+        time.sleep(0.5)
+        untouched(f"a tap behind {side or 'the cover'}")
+        behind = [n for n, _ in found if n in ("Search history", "Library", "History", "Now playing")]
+        assert not behind, f"a screen reader still finds {behind} behind {side or 'the cover'}"
+        shot(f"60-behind-{side}")
+    key("BACK"); time.sleep(0.7)
+    assert list(nodes()) == page, "another page, or scrolled"
+
+    # The first tap closes the sheet, and the second must not play the song under it.
+    press(plus)
+    assert not [n for n, _ in see("Add to") if n in ("Search history", "Library", "History", "Now playing")]
+    x0, y0, x1, y1 = plus
+    x, y = x0 - (x1 - x0) * 2, (y0 + y1) // 2
+    sh(f"input tap {x} {y} & sleep 0.15; input tap {x} {y}; wait")
+    until("the page without the sheet", lambda: not find("Add to"))
+    time.sleep(1)
+    untouched("the second half of a double tap beside the sheet")
+    # And after that everything answers again.
+    press(next(b for n, b in page if n.startswith("Feather")))
+    until("the song", lambda: library()["queue"]["songs"][0]["title"].startswith("Feather"))
+    key("MEDIA_PAUSE")
+
 def blank_pages():
     """What someone sees while there is nothing to show yet, with pictures, light and dark.
     "No songs found" isn't among them: YouTube finds something for any word."""
@@ -831,7 +876,7 @@ ASKED = [find_a_song_and_keep_it, pictures, blank_pages, rests_after_a_long_outa
 CASES = [an_album_changes_while_it_plays, keep_songs_while_the_offline_page_plays, albums_move_to_a_fresh_install, network_lost_mid_song,
          ends_and_replays_many_times, repeat_one_at_another_pitch_and_speed, network_lost_and_back, saving_survives_a_kill_and_a_lost_network,
          the_lock_screen_clock_stops_while_waiting, next_song_with_the_screen_off, saving_goes_on_after_home, lyrics,
-         back_closes_one_thing_at_a_time, play_from_library, paused_stays_paused, letting_go_deletes,
+         nothing_behind_the_player_or_the_sheet_can_be_reached, back_closes_one_thing_at_a_time, play_from_library, paused_stays_paused, letting_go_deletes,
          pauses_for_a_phone_call, turning_the_phone, comes_back_after_being_killed,
          lock_screen_buttons]
 

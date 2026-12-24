@@ -1,0 +1,75 @@
+# Nothing behind the big player, the sheet or a short message can be reached. Every press on the page behind would
+# play another song or change the page, so song 0 of the queue of 3 has to stay, and what a screen reader hears too.
+peek
+album 0
+until playing 0
+results SONGS
+wait 1
+heard
+wait 1
+heard
+shot 1-page.png
+open
+wait 1
+heard
+# Rows and buttons of the page, where the player is empty.
+click 800 180
+wait 0.8
+double-click 700 330
+wait 0.8
+right-click 800 270
+wait 0.8
+click 38 200
+wait 0.8
+wheel 800 300 -400
+wait 0.8
+# Long enough for a tooltip, on a hidden "Add to album".
+move 916 340
+wait 1.5
+shot 2-cover.png
+side tune
+wait 0.8
+click 700 200
+wait 0.8
+click 800 560
+wait 0.8
+wheel 800 560 -400
+wait 0.8
+shot 3-tune.png
+side queue
+wait 0.8
+click 700 560
+wait 0.8
+shot 4-queue.png
+side lyrics
+until lyrics
+move 20 400
+click 20 400
+wait 0.8
+shot 5-lyrics.png
+side cover
+# What should still work: next, the sheet, and closing.
+click 1040 62
+wait 0.8
+heard
+shot 6-sheet.png
+click 100 600
+wait 0.8
+heard
+shot 7-sheet-closed.png
+click 36 62
+wait 0.8
+heard
+shot 8-page-again.png
+# Now the sheet over the page. The first click closes it, and the second must not play the song under it.
+click 916 148
+wait 0.8
+shot 9-sheet-on-page.png
+double-click 700 140
+wait 1
+shot 10-double-click.png
+# And after that everything answers again.
+click 700 330
+wait 1
+shot 11-another-song.png
+quit

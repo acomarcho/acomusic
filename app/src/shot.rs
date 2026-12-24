@@ -32,39 +32,105 @@ pub fn peek(number: u32) {
     }
 }
 
-/// A left click in this app's window, `x` and `y` points from its top left. Only the window hears of it: the
+/// What a mouse does, as AppKit's kinds of event and which click in a row each belongs to.
+pub const CLICK: &[(NSUInteger, NSInteger)] = &[(1, 1), (2, 1)];
+pub const DOUBLE: &[(NSUInteger, NSInteger)] = &[(1, 1), (2, 1), (1, 2), (2, 2)];
+pub const RIGHT: &[(NSUInteger, NSInteger)] = &[(3, 1), (4, 1)];
+pub const MOVE: &[(NSUInteger, NSInteger)] = &[(5, 0)];
+
+#[link(name = "System")]
+unsafe extern "C" {
+    static _dispatch_main_q: c_void;
+    fn dispatch_async_f(queue: *const c_void, what: *mut c_void, run: extern "C" fn(*mut c_void));
+    fn dispatch_sync_f(queue: *const c_void, what: *mut c_void, run: extern "C" fn(*mut c_void));
+}
+
+/// A mouse at work in this app's window, `x` and `y` points from its top left. Only the window hears of it: the
 /// pointer stays where it is and no focus moves.
-pub fn click(number: u32, x: f64, y: f64) {
-    #[link(name = "System")]
-    unsafe extern "C" {
-        static _dispatch_main_q: c_void;
-        fn dispatch_async_f(queue: *const c_void, what: *mut c_void, run: extern "C" fn(*mut c_void));
-    }
-    extern "C" fn press(what: *mut c_void) {
+pub fn mouse(number: u32, x: f64, y: f64, does: &'static [(NSUInteger, NSInteger)]) {
+    type Job = (u32, f64, f64, &'static [(NSUInteger, NSInteger)]);
+    extern "C" fn run(what: *mut c_void) {
         // SAFETY: the box made below, used once.
-        let (number, x, y) = *unsafe { Box::from_raw(what.cast::<(u32, f64, f64)>()) };
-        // SAFETY: documented AppKit calls on the main thread. 1 is the button going down, 2 up.
+        let (number, x, y, does) = *unsafe { Box::from_raw(what.cast::<Job>()) };
+        // SAFETY: documented AppKit calls on the main thread.
         unsafe {
-            let app: Id = msg_send![class!(NSApplication), sharedApplication];
-            let window: Id = msg_send![app, windowWithWindowNumber: number as NSInteger];
-            let view: Id = msg_send![window, contentView];
+            let view: Id = msg_send![this(number).1, contentView];
             let area: CGRect = msg_send![view, bounds];
             let place = CGPoint { x, y: area.size.height - y };
             let hit: Id = msg_send![view, hitTest: place];
-            for kind in [1usize, 2] {
-                let event: Id = msg_send![class!(NSEvent), mouseEventWithType: kind as NSUInteger, location: place, modifierFlags: 0 as NSUInteger,
+            for &(kind, clicks) in does {
+                let event: Id = msg_send![class!(NSEvent), mouseEventWithType: kind, location: place, modifierFlags: 0 as NSUInteger,
                     timestamp: mach_absolute_time() as f64 / 24e6, windowNumber: number as NSInteger, context: std::ptr::null::<AnyObject>(), eventNumber: 0 as NSInteger,
-                    clickCount: 1 as NSInteger, pressure: 1.0f32];
-                if kind == 1 { let _: () = msg_send![hit, mouseDown: event]; } else { let _: () = msg_send![hit, mouseUp: event]; }
+                    clickCount: clicks, pressure: 1.0f32];
+                match kind {
+                    1 => { let _: () = msg_send![hit, mouseDown: event]; }
+                    2 => { let _: () = msg_send![hit, mouseUp: event]; }
+                    3 => { let _: () = msg_send![hit, rightMouseDown: event]; }
+                    4 => { let _: () = msg_send![hit, rightMouseUp: event]; }
+                    _ => { let _: () = msg_send![hit, mouseMoved: event]; }
+                }
             }
         }
     }
     // Later, because Rune is busy with the command that asked for this.
-    // SAFETY: the main queue lives as long as the process, and `press` frees the box.
-    unsafe { dispatch_async_f(&raw const _dispatch_main_q, Box::into_raw(Box::new((number, x, y))).cast(), press) }
+    // SAFETY: the main queue lives as long as the process, and `run` frees the box.
+    unsafe { dispatch_async_f(&raw const _dispatch_main_q, Box::into_raw(Box::new((number, x, y, does) as Job)).cast(), run) }
 }
 
-/// Presses at `from`, moves by `by` and lets go, `clicks` times. Unlike `click` this goes through the app's event queue, as the
+/// Turns the wheel `by` points over a place in this app's window. Below zero goes down a list.
+pub fn wheel(number: u32, x: f64, y: f64, by: i32) {
+    #[link(name = "CoreGraphics", kind = "framework")]
+    unsafe extern "C" {
+        fn CGEventCreateScrollWheelEvent2(source: *const c_void, unit: u32, wheels: u32, down: i32, right: i32, third: i32) -> *const c_void;
+        fn CGEventSetLocation(event: *const c_void, at: CGPoint);
+    }
+    extern "C" fn run(what: *mut c_void) {
+        // SAFETY: the box made below, used once.
+        let (number, x, y, by) = *unsafe { Box::from_raw(what.cast::<(u32, f64, f64, i32)>()) };
+        // SAFETY: documented calls on the main thread. The event is never posted, only handed to this view.
+        unsafe {
+            let view: Id = msg_send![this(number).1, contentView];
+            let area: CGRect = msg_send![view, bounds];
+            // Such an event has no window, so its place counts from the bottom left of the first screen.
+            let screens: Id = msg_send![class!(NSScreen), screens];
+            let first: Id = msg_send![screens, objectAtIndex: 0 as NSUInteger];
+            let screen: CGRect = msg_send![first, frame];
+            let event = CGEventCreateScrollWheelEvent2(std::ptr::null(), 0, 1, by, 0, 0);
+            CGEventSetLocation(event, CGPoint { x, y: screen.size.height - (area.size.height - y) });
+            let event: Id = msg_send![class!(NSEvent), eventWithCGEvent: event];
+            let _: () = msg_send![view, scrollWheel: event];
+        }
+    }
+    // SAFETY: as in `mouse`.
+    unsafe { dispatch_async_f(&raw const _dispatch_main_q, Box::into_raw(Box::new((number, x, y, by))).cast(), run) }
+}
+
+/// The names of all that a screen reader finds in this app's window. Not from the main thread. The first look only
+/// wakes Rune's side of it, so look twice.
+pub fn heard(number: u32) -> Vec<String> {
+    extern "C" fn run(what: *mut c_void) {
+        // SAFETY: `job` below, which waits for this. Documented AppKit getters on the main thread.
+        unsafe {
+            let (number, names) = &mut *what.cast::<(u32, Vec<String>)>();
+            let mut open: Vec<Id> = vec![msg_send![this(*number).1, contentView]];
+            while let Some(one) = open.pop() {
+                let title: Id = msg_send![one, accessibilityTitle];
+                if !title.is_null() { names.push(text(title)) }
+                let children: Id = msg_send![one, accessibilityChildren];
+                if children.is_null() { continue }
+                let count: NSUInteger = msg_send![children, count];
+                open.extend((0..count).rev().map(|i| -> Id { msg_send![children, objectAtIndex: i] }));
+            }
+        }
+    }
+    let mut job = (number, Vec::<String>::new());
+    // SAFETY: the call returns after `run` is done with `job`.
+    unsafe { dispatch_sync_f(&raw const _dispatch_main_q, (&raw mut job).cast(), run) }
+    job.1.retain(|name| !name.is_empty());
+    job.1
+}
+
+/// Presses at `from`, moves by `by` and lets go, `clicks` times. Unlike `mouse` this goes through the app's event queue, as the
 /// mouse does, so macOS's own frame around the page gets its share: the edges resize the window. `from` is in points from
 /// the window's top left, or from the right and bottom when negative. Says what is under it.
 pub fn drag(number: u32, from: (f64, f64), by: (f64, f64), clicks: usize) -> String {
