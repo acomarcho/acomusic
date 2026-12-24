@@ -25,7 +25,7 @@ until playing 1
 wait 1
 # Back to normal, and right away to something else again.
 tune 0 100
-wait 5
+wait 4
 shot 3-normal.png
 tune 0 50
 wait 3
@@ -37,5 +37,5 @@ next
 until playing 2
 wait 1
 tune 0 100
-wait 5
+wait 4
 quit

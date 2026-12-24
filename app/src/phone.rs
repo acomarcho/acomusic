@@ -21,7 +21,7 @@ pub fn tell(s: &App) {
     let art = if s.library.saved.contains(&song.id) { format!("file://{}", core::cover_file(&song.id).display()) } else { song.art.clone() };
     *NOW.lock().unwrap() = Some(format!(
         "{}\n{}\n{}\n{}\n{}\n{}\n{}",
-        p.is_on(), if p.is_loading() { 0.0 } else { p.tune().speed }, ms(p.time()), ms(p.duration()), song.title, song.artist, art,
+        p.is_on(), if p.is_loading() { 0.0 } else { p.speed() }, ms(p.time()), ms(p.duration()), song.title, song.artist, art,
     ));
     NEWS.notify_one();
 }
@@ -41,11 +41,13 @@ pub fn speaker_lag() -> f64 { f64::from(LAG.load(Relaxed)) / 1000.0 }
 
 /// Waits for the next sound to play and hands it over. `Speaker.kt` gives it back to `fill`, and at last to `close`.
 #[unsafe(no_mangle)]
-extern "system" fn Java_dev_acomusic_app_Speaker_next(_: *mut JNIEnv, _: jclass, lag: jint) -> jlong {
-    LAG.store(lag as u32, Relaxed);
+extern "system" fn Java_dev_acomusic_app_Speaker_next(_: *mut JNIEnv, _: jclass) -> jlong {
     let mut runs = RUN_NEWS.wait_while(RUNS.lock().unwrap(), |runs| runs.is_empty()).unwrap();
     Arc::into_raw(runs.remove(0)) as jlong
 }
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_dev_acomusic_app_Speaker_lag(_: *mut JNIEnv, _: jclass, ms: jint) { LAG.store(ms.max(0) as u32, Relaxed) }
 
 #[unsafe(no_mangle)]
 extern "system" fn Java_dev_acomusic_app_Speaker_rate(_: *mut JNIEnv, _: jclass, run: jlong) -> jint {

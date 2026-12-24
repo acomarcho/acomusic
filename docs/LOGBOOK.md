@@ -410,7 +410,7 @@ How it works, in `app/stretch/src/lib.rs`: it cuts the music into overlapping pi
 3. **Ours decodes the song itself** with `rune-audio` (MIT, part of Rune, pure Rust) from the same growing file. It knows to the packet what is here, fades out before a hole and goes on from the same sample.
 4. **Speed from 0.5 to 2**, exact to 0.01. Slower or faster than that isn't music any more.
 5. **Kept after a restart, and from song to song**, like repeat. The danger is wondering why everything sounds odd. So the values stand between the two clocks, and next to the song in the small player, whenever they aren't normal, and one tap on the page takes both back.
-6. **The history counts music, not minutes**: a song at double speed counts as played after half as many seconds, at the same place in the song.
+6. **The history counts listening**: a song counts as played after the same five seconds at any speed. "Previous" goes back to the start of the song after the same time, too.
 7. **A page in the place of the cover**, see below.
 
 ## Four designs, all built in the app

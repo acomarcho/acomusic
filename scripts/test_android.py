@@ -829,6 +829,11 @@ def pictures():
     press(BIG["Lyrics"])
     time.sleep(4)
     both("lyrics")
+    os.environ["ACOMUSIC_TUNE"] = "-3,125"
+    start("Modal Soul", "Feather")
+    press(BIG["Pitch and speed"])
+    time.sleep(1.5)
+    both("tune")
 
 ASKED = [find_a_song_and_keep_it, pictures, blank_pages, rests_after_a_long_outage, rests_when_the_next_song_never_comes]
 # The long ones first, so neither emulator is left with one at the end.

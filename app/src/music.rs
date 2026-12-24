@@ -18,7 +18,7 @@ pub struct Music {
     packets: Vec<(u64, usize)>,
     /// Which fragment that is.
     fragment: Option<usize>,
-    /// What is decoded, starting with sample `from` and ending where packet `next` begins.
+    /// What is decoded, starting with sample `from` of the file and ending where packet `next` begins.
     sound: VecDeque<Frame>,
     from: i64,
     next: i64,
@@ -29,7 +29,8 @@ impl Music {
     /// `None` if this isn't the kind of file YouTube has for songs.
     pub fn new(reader: Arc<Reader>, index: Arc<Index>) -> Option<Music> {
         // Where the decoder's settings are: behind the kind of sound (AAC in MP4), tag 5, and their length.
-        let settings = &index.head[index.head.windows(2).position(|w| w == [0x40, 0x15])? + 14..];
+        let settings = &index.head[index.head.windows(4).position(|w| w == b"esds")?..];
+        let settings = settings.get(settings.windows(2).position(|w| w == [0x40, 0x15])? + 14..)?;
         let decoder = AacDecoder::from_asc(&settings[settings.iter().position(|b| *b < 0x80)? + 1..]).ok()?;
         // Everything here counts in samples.
         if decoder.sample_rate() != index.scale { return None }
@@ -38,7 +39,7 @@ impl Music {
 
     /// Whether the file has arrived up to this sample.
     pub fn has(&mut self, sample: i64) -> bool {
-        let sample = sample.clamp(0, self.index.len() as i64 - 1);
+        let sample = sample.clamp(0, self.index.len() as i64 - 1) + i64::from(self.index.lead);
         let i = self.fragment_of(sample);
         let f = &self.index.fragments[i];
         if self.reader.has(f.at + u64::from(f.bytes)) { return true }
@@ -47,8 +48,10 @@ impl Music {
 
     /// Fills `to` with the music from sample `from` on. Silence outside of the song, and where it can't be read.
     pub fn read(&mut self, from: i64, to: &mut [Frame]) {
-        let end = from + to.len() as i64;
-        let first = from.max(0);
+        let lead = i64::from(self.index.lead);
+        let from = from + lead;
+        let end = (from + to.len() as i64).min(self.index.len() as i64 + lead);
+        let first = from.max(lead);
         if first < self.from || first > self.next * PACKET {
             // The packet before is needed too, because each one overlaps the next.
             self.next = (first / PACKET - 1).max(0);
@@ -56,12 +59,12 @@ impl Music {
             self.sound.clear();
             self.decoder.reset();
         }
-        while self.next * PACKET < end.min(self.index.len() as i64) { self.decode() }
+        while self.next * PACKET < end { self.decode() }
         let old = (first - BEHIND - self.from).clamp(0, self.sound.len() as i64);
         self.sound.drain(..old as usize);
         self.from += old;
         for (i, to) in (from..).zip(to) {
-            *to = if i < self.from { [0.0; 2] } else { self.sound.get((i - self.from) as usize).copied().unwrap_or_default() };
+            *to = if i < lead.max(self.from) || i >= end { [0.0; 2] } else { self.sound.get((i - self.from) as usize).copied().unwrap_or_default() };
         }
     }
 
@@ -119,7 +122,8 @@ pub mod tests {
     use super::*;
     use crate::{core::Piece, sound::Sound};
 
-    /// Nine seconds in the shape of YouTube's files, in three fragments. Second number k is a tone of 300 + 60 k Hz.
+    /// Nine seconds in the shape of YouTube's files: three fragments, and 1600 samples before the music. Second number k
+    /// is a tone of 300 + 60 k Hz, which begins with a wave going up.
     pub fn stairs(have: impl Fn(u64) -> u64) -> (Arc<Sound>, Piece) {
         let file = concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/stairs.m4a");
         let bytes = std::fs::metadata(file).unwrap().len();
@@ -151,6 +155,22 @@ pub mod tests {
         for at in [-64, 9 * 44100 + 9000] {
             music.read(at, &mut around);
             assert!(around.iter().all(|f| *f == [0.0; 2]));
+        }
+    }
+
+    #[test]
+    fn a_song_has_no_holes_and_is_in_its_place_to_the_sample() {
+        let reader = Reader::new(stairs(|all| all).0);
+        let index = Arc::new(Index::read(&reader).unwrap());
+        assert_eq!((index.lead, index.len()), (1600, 9 * 44100));
+        let mut sound = vec![[0.0; 2]; 9 * 44100];
+        Music::new(reader, index).unwrap().read(0, &mut sound);
+        // The lowest tone has a wave every 147 samples.
+        let hole = sound.chunks(147).position(|wave| wave.iter().all(|f| f[0] < 0.2));
+        assert_eq!(hole, None);
+        for second in 1..9 {
+            let at = second * 44100;
+            assert!(sound[at - 6..at - 2].iter().all(|f| f[0] < 0.0) && sound[at + 2..at + 6].iter().all(|f| f[0] > 0.0), "{second}: {:?}", &sound[at - 6..at + 6]);
         }
     }
 

@@ -464,7 +464,7 @@ impl App {
 
     /// Puts the current song in the history once enough of it was heard.
     fn note_play(&mut self) {
-        if self.noted || self.playback.time() < NOTED * self.playback.tune().speed { return }
+        if self.noted || self.playback.time() < NOTED * self.playback.speed() { return }
         self.noted = true;
         if let Err(trouble) = core::played() { return self.say(trouble.why) }
         if self.page == Page::History { self.find_history() }
@@ -635,7 +635,7 @@ impl App {
         let Some(song) = self.song() else { return };
         if self.playback.is_empty() { return }
         let playing = self.playback.is_playing() && !self.playback.is_loading();
-        let (at, length, speed) = (self.playback.time(), self.playback.duration(), self.playback.tune().speed);
+        let (at, length, speed) = (self.playback.time(), self.playback.duration(), self.playback.speed());
         let known = self.told.as_ref().is_some_and(|(id, was, len, pace, then, when)| {
             let expected = then + if playing { when.elapsed().as_secs_f64() * speed } else { 0.0 };
             *id == song.id && *was == playing && *len == length && *pace == speed && (expected - at).abs() < 1.5
@@ -647,7 +647,7 @@ impl App {
 
     pub fn previous(&mut self) {
         // What counts is how long ago the song began, at any speed.
-        self.change(Change::Prev { position_ms: (self.playback.time() / self.playback.tune().speed * 1000.0) as u64 });
+        self.change(Change::Prev { position_ms: (self.playback.time() / self.playback.speed() * 1000.0) as u64 });
     }
 }
 

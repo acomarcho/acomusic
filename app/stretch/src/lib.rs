@@ -61,9 +61,6 @@ impl Stretch {
 
     pub fn rate(&self) -> f32 { self.rate }
 
-    /// How far around a position [`Stretch::next`] looks at the music.
-    pub const REACH: usize = LONGEST;
-
     /// Starts over at sample `at` of the music.
     pub fn seek(&mut self, at: f64) {
         self.at = at;

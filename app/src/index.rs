@@ -9,6 +9,8 @@ pub struct Index {
     pub head: Vec<u8>,
     /// Counts of one second in `Fragment::len`. For music that is the sample rate.
     pub scale: u32,
+    /// Samples in the file before the music begins, which an encoder needs. The first fragment's `len` is without them.
+    pub lead: u32,
     pub fragments: Vec<Fragment>,
 }
 
@@ -16,7 +18,7 @@ pub struct Fragment {
     /// Its place in the file.
     pub at: u64,
     pub bytes: u32,
-    /// The music before it, and in it.
+    /// What comes before it, with the lead, and the music in it.
     pub from: u64,
     pub len: u32,
 }
@@ -38,19 +40,22 @@ impl Index {
         let rows = if index[8] == 0 { 32 } else { 40 };
         let count = number(&index, rows - 4)? & 0xffff;
         let mut next = at + index.len() as u64 + u64::from(number(&index, rows - 8)?);
+        let head = bytes(song, 0, at as usize)?;
+        // From the edit list, if there is one.
+        let lead = head.windows(4).position(|w| w == b"elst").and_then(|at| number(&head, at + 16)).unwrap_or(0);
         let mut from = 0;
         let fragments = (0..count as usize).map(|i| {
             let (bytes, len) = (number(&index, rows + i * 12)? & 0x7fff_ffff, number(&index, rows + i * 12 + 4)?);
             let new = Fragment { at: next, bytes, from, len };
             next += u64::from(bytes);
-            from += u64::from(len);
+            from += u64::from(len) + if i == 0 { lead.into() } else { 0 };
             Some(new)
         }).collect::<Option<_>>()?;
-        Some(Index { head: bytes(song, 0, at as usize)?, scale, fragments })
+        Some(Index { head, scale, lead, fragments })
     }
 
     /// Length of the music.
-    pub fn len(&self) -> u64 { self.fragments.last().map_or(0, |f| f.from + u64::from(f.len)) }
+    pub fn len(&self) -> u64 { self.fragments.iter().map(|f| u64::from(f.len)).sum() }
 }
 
 /// Exactly these bytes of the file.
