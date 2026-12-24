@@ -438,11 +438,25 @@ It starts with only the two sliders. A tap on a value turns it into a text box a
 - After both fixes, the place moved by 9 and 2 ms at two trades in the recording. While both players overlap on the way back, it is about 4 dB louder for 0.1 s on Android.
 - Going back to normal took over 5 s on the Mac when Apple's player started late, because playing 3% faster only makes up 30 ms in a second. The silent player now jumps again with what it learned from the first try.
 - **A text box lost the phone's keyboard as soon as it opened.** With the keyboard open the page leaves out the buttons below, and that moved the box to another place in the tree, so Rune took its focus. Leaving out the last child instead of the parent keeps it. Headless runs have no keyboard, so the Android case types a value.
+- **A quick drag lost its end**, about 4 in 10 on the busy emulator: the value stopped where the finger came down. When frames are slow, Rune tells of the finger coming down and going up with no move between, and the slider ignored where it went up. Now that counts, and 45 drags in a row were right. A headless test has this case.
+- `ACOMUSIC_TUNE` can't be used for `network_lost_mid_song`: it asks Android's mixer whether anything plays, and our player plays silence while it waits for bytes. That ends after 5 minutes at the latest, when the app gives up waiting.
+- The Android run had grown to 314 s. Its slowest step is asking what is on screen, 2 s each time, so the cases now take all they need from one look. They also jump to 2.6 s before the end of any song, not to 97% of it. Importing the same albums twice is left to the headless and core tests, which had it already.
 - Other fixes from the review: leaving the app in the middle of a trade can't end in silence; the lock screen gets the new speed when it is heard and not when it is asked for; a file our player can't read plays normally instead of not at all; players that never get in step change at once after 12 s; the Android buffer is measured each time, because headphones change it.
 
 ## Results
 | Check | Result |
 |---|---|
-RESULTS
+| Engine and player tests in Rust | 20 of 20, 1.4 s |
+| Core tests | 82 of 82 |
+| Button tests, headless | 37 of 37, 38 s |
+| Mac app, playback check at normal pitch and speed | 3 of 3, 94 s |
+| Mac app, `scripts/mac-drive.sh tune`, `play` and `album` | pass, 22 to 60 s each. Both players within 6 ms at every trade |
+| Android, all 20 normal cases, two emulators | 20 of 20, 292 s |
+| Android, the same with `ACOMUSIC_TUNE=3,100` | 18 of 20 in 301 s. One case can't work like that (see above), the other was the lost drag, fixed since |
+| Download, Mac and Android | 9.39 to 9.48 MB and 8.95 to 9.03 MB |
+| Processor, Mac with the window hidden | 2% of a core at normal, 22 to 30% with both on. macOS puts a hidden app on its slow cores; it is 4.3% of a fast one |
+| Processor, ARM emulator on the MacBook | 6% at normal, 15% in the background and 19% with the screen off with both on |
 
-Not checked: a real phone, real headphones, and how it sounds. Nobody has listened yet: samples of one song are outside the repo, on the PC in `~/acomusic-pitch-work/samples`. On the Mac the recording trick doesn't exist, so there the trades are only known from what both players tell (within 5 ms).
+**Failed runs on the way:** the lock screen's clock was checked before the new speed was heard (318 s); a run while the position line was still hidden by the phone's keyboard (323 s), a mistake in the test; and in that same run **`pauses_for_a_phone_call` failed once, not explained**: the call rang for 12 s and the song played on. This round doesn't change how calls are heard. 40 calls in a row after that, half of them with our player on, all paused the music within 0.6 to 4.1 s. The emulator was busy, so Android was probably late to say so. In one more run a tap on the small player got lost while the test was being timed.
+
+Not checked: a real phone, real headphones, and how it sounds. Nobody has listened yet: samples of one song are outside the repo, on the PC in `~/acomusic-pitch-work/samples`. On the Mac the recording trick doesn't exist, so there the trades are only known from what both players tell (within 6 ms).
