@@ -31,7 +31,7 @@ YouTube part, namespace `acomusic.yt` in `core/yt/`:
 |---|---|
 | `acomusic.yt.search(query)` | `Page { songs, next }` |
 | `acomusic.yt.more(next, have)` | `Page { songs, next }`, only songs not in `have` |
-| `acomusic.yt.stream(id, mut visitor)` | `Stream { url, bytes, secs, version }`, and `visitor` holds a working id afterwards |
+| `acomusic.yt.stream(id, mut visitor)` | `Stream { url, bytes, version }`, and `visitor` holds a working id afterwards |
 | `acomusic.yt.lyrics(song)` | `Lyrics { synced, source, lines: [{ ms, text }] }` |
 
 All of them use `needs { http.Client }` so tests can swap in recorded replies.
