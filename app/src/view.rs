@@ -556,8 +556,9 @@ fn now_playing(s: &App, f: &Frame) -> El {
                 .child(col().w(card).gap(L).child(art(card.min(free))).child(controls))
                 .child(col().grow(1.0).min_w(0.0).h_full().child(words))
         }
-        Some(words) if f.keyboard => words,
-        Some(words) => col().w_full().grow(1.0).min_h(0.0).gap(L).items_center().child(words).child(col().w_full().px(side).items_center().child(controls)),
+        // The words stay in the same place of the tree, or a text box in there loses the keyboard as soon as it shows.
+        Some(words) => col().w_full().grow(1.0).min_h(0.0).gap(L).items_center().child(words)
+            .children((!f.keyboard).then(|| col().w_full().px(side).items_center().child(controls))),
         None => col().w_full().grow(1.0).min_h(0.0).px(side).gap(L).items_center()
             .child(el().w_full().grow(1.0).min_h(0.0).center().child(art(free.min(f.width - side * 2.0)))).child(controls),
     };

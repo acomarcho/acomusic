@@ -12,16 +12,17 @@ Changing phones? Export albums from the library, one, some or all, into a small 
 
 ![Now playing with lyrics on the Mac](docs/shots/mac-lyrics-dark.webp)
 
-| | Search | Library | Offline | Album | Now playing | Lyrics |
-|---|---|---|---|---|---|---|
-| Android | ![](docs/shots/android-search-light.webp) | ![](docs/shots/android-library-light.webp) | ![](docs/shots/android-offline-light.webp) | ![](docs/shots/android-album-light.webp) | ![](docs/shots/android-now-playing-light.webp) | ![](docs/shots/android-lyrics-light.webp) |
-| | ![](docs/shots/android-search-dark.webp) | ![](docs/shots/android-library-dark.webp) | ![](docs/shots/android-offline-dark.webp) | ![](docs/shots/android-album-dark.webp) | ![](docs/shots/android-now-playing-dark.webp) | ![](docs/shots/android-lyrics-dark.webp) |
+| | Search | Library | Offline | Album | Now playing | Lyrics | Pitch and speed |
+|---|---|---|---|---|---|---|---|
+| Android | ![](docs/shots/android-search-light.webp) | ![](docs/shots/android-library-light.webp) | ![](docs/shots/android-offline-light.webp) | ![](docs/shots/android-album-light.webp) | ![](docs/shots/android-now-playing-light.webp) | ![](docs/shots/android-lyrics-light.webp) | ![](docs/shots/android-tune-light.webp) |
+| | ![](docs/shots/android-search-dark.webp) | ![](docs/shots/android-library-dark.webp) | ![](docs/shots/android-offline-dark.webp) | ![](docs/shots/android-album-dark.webp) | ![](docs/shots/android-now-playing-dark.webp) | ![](docs/shots/android-lyrics-dark.webp) | ![](docs/shots/android-tune-dark.webp) |
 
 | Mac, light | Mac, dark |
 |---|---|
 | ![](docs/shots/mac-results-light.webp) | ![](docs/shots/mac-library-dark.webp) |
 | ![](docs/shots/mac-album-light.webp) | ![](docs/shots/mac-now-dark.webp) |
 | ![](docs/shots/mac-offline-light.webp) | ![](docs/shots/mac-offline-dark.webp) |
+| ![](docs/shots/mac-tune-light.webp) | ![](docs/shots/mac-tune-dark.webp) |
 
 ## Size
 

@@ -111,7 +111,10 @@ fn value(t: Theme, d: Dial, now: i64) -> El {
     el().key(d.key("value")).role("button").label(format!("{} {}, exact value", d.name(), d.show(now))).help("Exact value").focusable(true)
         .w(VALUE).h(HIT).center().radius(RADIUS).fill(t.raised).hover_fill(t.hover)
         .child(text(d.show(now)).font(TITLE).color(if now == d.range().1 { t.dim } else { t.text }))
-        .on_press(move |s: &mut App| type_in(s, d))
+        .on_press(move |s: &mut App, tx: &mut Tx| {
+            type_in(s, d);
+            tx.focus(d.key("typed"), false);
+        })
 }
 
 fn typed(s: &App, t: Theme, d: Dial) -> El {

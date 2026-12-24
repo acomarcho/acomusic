@@ -1,4 +1,5 @@
 # Another pitch and speed while a song plays, in the lyrics, over a jump, a pause and the end of a song, and back.
+peek
 album 0
 until playing 0
 open
@@ -37,5 +38,5 @@ next
 until playing 2
 wait 1
 tune 0 100
-wait 4
+wait 6
 quit

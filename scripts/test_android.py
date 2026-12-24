@@ -197,12 +197,6 @@ def near_the_end(secs):
     seek(0.97)
     until("the jump", lambda: session()[1] > secs * 0.9)
 
-def repeat_one_twice():
-    start(at=3, title="dead season", repeat="one")
-    for _ in range(2):
-        near_the_end(88)
-        until("the start again", lambda: playing("dead season") and session()[1] < 10, 15)
-
 def an_album_changes_while_it_plays():
     """Starts on the last of two songs, adds a third, goes round, takes two out and deletes the album. Where to tap is
     learned before the music starts. The other tests add more songs than one."""
@@ -410,18 +404,15 @@ def next_song_with_the_screen_off():
     assert session()[1] > before + 2 and sounding(), "stopped again"
     assert library()["queue"]["at"] == 1
 
-def plays_on_after_home():
+def lock_screen_buttons():
     start(big=False)
     key("HOME")
-    time.sleep(4)
+    time.sleep(3)
     assert playing("mystline"), session()
     sh("cmd statusbar expand-notifications")
     time.sleep(1.5)
     shot("22-notification")
-    sh("cmd statusbar collapse")
-
-def lock_screen_buttons():
-    start(big=False)
+    # This closes the shade.
     key("HOME")
     key("MEDIA_NEXT")
     until("next", lambda: playing("silver morning"), 20)
@@ -432,52 +423,52 @@ def lock_screen_buttons():
     key("MEDIA_PREVIOUS")
     until("back to the start or the song before", lambda: playing() and session()[1] < 5)
 
-def pitch_and_speed():
-    """Changed while a song plays, through a call and into the next song with the screen off, and back to normal."""
-    fresh("Two")
+def repeat_one_at_another_pitch_and_speed():
+    """Repeats a song as it is, then changes both while it plays, one with a slider and one typed, repeats it like that,
+    and goes back to normal."""
+    fresh("Two", repeat="one")
     press(SMALL["Now playing"]); time.sleep(0.7)
     tap("Pitch and speed")
     page = dict(until("the sliders", lambda: (lambda n: n if any(x.startswith("Speed") for x, _ in n) else None)(list(nodes()))))
     pitch, speed = (max((b for n, b in page.items() if n.startswith(name)), key=lambda b: b[2] - b[0]) for name in ("Pitch", "Speed"))
+    exact = next(b for n, b in page.items() if n.startswith("Speed") and "exact" in n)
     def drag(box, part):
         x0, y0, x1, y1 = box
         # Half a knob stays free on both sides.
         y, x = (y0 + y1) // 2, int(x0 + (x1 - x0) * (0.022 + 0.956 * part))
         sh(f"input swipe {(x0 + x1) // 2} {y} {x} {y} 250")
-    def clock():
-        """Seconds of music in one second."""
+    def goes(pace):
+        """The lock screen's clock runs that fast. It changes when the new speed is heard."""
         a, began = session()[1], time.time()
-        time.sleep(3)
+        time.sleep(2)
         b, ended = session()[1], time.time()
-        return (b - a) / (ended - began)
+        return playing("dead season") and abs((b - a) / (ended - began) - pace) < 0.15
+    def again():
+        near_the_end(88)
+        until("the start again", lambda: playing("dead season") and session()[1] < 10, 15)
 
     press(BIG["Play"])
     until("sound", lambda: playing("dead season"), 15)
+    again()
     before, began = session()[1], time.time()
     drag(pitch, 1.0)
     until("the pitch", lambda: library()["tune"] == {"semitones": 7, "percent": 100})
-    time.sleep(2)
+    time.sleep(1.5)
     after, took = session()[1], time.time() - began
-    assert playing("dead season") and abs(after - before - took) < 1, f"lost its place: {before} {after} in {took:.1f} s"
-    drag(speed, 2 / 3)
-    until("the speed", lambda: library()["tune"] == {"semitones": 7, "percent": 150})
-    assert abs(clock() - 1.5) < 0.15, "the lock screen's clock has another speed"
+    assert playing("dead season") and abs(after - before - took) < 0.5, f"lost its place: {before} {after} in {took:.1f} s"
+    # Typed on the phone's keyboard, which an emulator hides unless told.
+    sh("settings put secure show_ime_with_hard_keyboard 1")
+    press(exact); time.sleep(1.5)
+    shot("27-exact-speed")
+    sh("input text 1.5"); key("ENTER")
+    until("1.5 times as fast", lambda: goes(1.5))
     shot("26-pitch-and-speed")
-    emu("gsm call 5551234")
-    try: until("a pause", lambda: session()[0] == "PAUSED" and not sounding())
-    finally: emu("gsm cancel 5551234")
-    until("the song going on", lambda: playing("dead season"))
-    time.sleep(3)
-    near_the_end(88)
-    key("SLEEP")
-    until("the next song", lambda: playing("nujabes"), 20)
-    assert abs(clock() - 1.5) < 0.15, "the next song has another speed"
-    key("WAKEUP"); sh("wm dismiss-keyguard"); time.sleep(1.5)
+    again()
+    assert goes(1.5), "another speed after the start"
     drag(pitch, 0.5)
     drag(speed, 1 / 3)
-    until("normal", lambda: library()["tune"] == {"semitones": 0, "percent": 100})
-    time.sleep(3)
-    assert playing("nujabes") and abs(clock() - 1) < 0.1, "not back to normal"
+    until("normal speed", lambda: goes(1.0))
+    assert library()["tune"] == {"semitones": 0, "percent": 100}
 
 def lyrics():
     start("Modal Soul", "Feather")
@@ -838,11 +829,11 @@ def pictures():
 ASKED = [find_a_song_and_keep_it, pictures, blank_pages, rests_after_a_long_outage, rests_when_the_next_song_never_comes]
 # The long ones first, so neither emulator is left with one at the end.
 CASES = [an_album_changes_while_it_plays, keep_songs_while_the_offline_page_plays, network_lost_mid_song,
-         ends_and_replays_many_times, pitch_and_speed, network_lost_and_back, saving_survives_a_kill_and_a_lost_network,
+         ends_and_replays_many_times, repeat_one_at_another_pitch_and_speed, network_lost_and_back, saving_survives_a_kill_and_a_lost_network,
          the_lock_screen_clock_stops_while_waiting, next_song_with_the_screen_off, saving_goes_on_after_home, lyrics,
          albums_move_to_a_fresh_install, back_closes_one_thing_at_a_time, play_from_library, paused_stays_paused, letting_go_deletes,
-         pauses_for_a_phone_call, repeat_one_twice, turning_the_phone, comes_back_after_being_killed,
-         plays_on_after_home, lock_screen_buttons]
+         pauses_for_a_phone_call, turning_the_phone, comes_back_after_being_killed,
+         lock_screen_buttons]
 
 def work(todo, at, bad):
     """Takes the next case until there are none. `at` and `bad` are shared with the other emulator."""

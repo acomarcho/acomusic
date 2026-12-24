@@ -406,7 +406,7 @@ How it works, in `app/stretch/src/lib.rs`: it cuts the music into overlapping pi
 
 ## Decisions
 1. **Two players.** The system's player at normal pitch and speed, ours for everything else. `AVPlayer` can't transpose, and Apple's audio taps don't work with the HLS playlist it plays here. Android's could, in the quality above.
-2. **Trading places without a gap.** When a setting changes, the other player starts silently, gets in step until both are within 8 ms, and one fades into the other in 60 ms. Going back waits for one second of rest, because dragging a slider passes the middle too. A change while ours plays is just played on with, from the next bit of sound.
+2. **Trading places without a gap.** When a setting changes, the other player starts silently, gets in step until both are within 8 ms (15 on Android), and one fades into the other in 60 ms. Going back waits for one second of rest, because dragging a slider passes the middle too. A change while ours plays is just played on with, from the next bit of sound.
 3. **Ours decodes the song itself** with `rune-audio` (MIT, part of Rune, pure Rust) from the same growing file. It knows to the packet what is here, fades out before a hole and goes on from the same sample.
 4. **Speed from 0.5 to 2**, exact to 0.01. Slower or faster than that isn't music any more.
 5. **Kept after a restart, and from song to song**, like repeat. The danger is wondering why everything sounds odd. So the values stand between the two clocks, and next to the song in the small player, whenever they aren't normal, and one tap on the page takes both back.
@@ -419,8 +419,8 @@ Pictures of the ones turned down: `docs/shots/tune-turned-down.webp`.
 | | Why not, or why |
 |---|---|
 | A card that comes up from the bottom | hides the song and its buttons, just when you want to hear and compare |
-| Two tapes to pull along under a fixed mark | pretty, but nobody sees the ends, and nothing else in the app works like that |
-| Rows of chips with fixed values | cramped on a phone, 15 semitones don't fit |
+| Two tapes to pull along under a fixed mark | pretty, but they aren't the sliders that were asked for, and nothing else in the app works like that |
+| Two chips and one slider under the position line | cramped, pushes the cover up, and only one of the two can be changed at a time |
 | **A page with two sliders, where the lyrics and the queue go too** | covers nothing, song and buttons stay in reach, the sliders look like the position line |
 
 It starts with only the two sliders. A tap on a value turns it into a text box and brings minus and plus for small steps. Round by round: the dots of the stops got the track's own height, the fill starts at the normal value, the page keeps its layout when a box opens, the icon lights up while the page is open, the values went into the phone's small player, and a phone's keyboard now hides the transport instead of squashing the page.
@@ -430,3 +430,19 @@ It starts with only the two sliders. A tap on a value turns it into a text box a
 - A lone note got 15 to 27 dB quieter when transposed, because the "shape of the spectrum" of one note is that note. A limit on how much quieter it may get brought that to 3.5 dB.
 - Very clean chords had side tones at -18 dB, now -42.
 - `ACOMUSIC_TUNE=3,100 scripts/test_android.py` runs any Android case with our player instead of Android's.
+- **The emulator can record what it plays** (`-audio wav` with `QEMU_AUDIO_DRV=wav QEMU_WAV_PATH=...`), and the recording can be compared with the song. It showed three things the app's own log hid:
+  - Rune's Android player tells its position in steps of about 0.12 s, because it fills its buffer in bursts. My check wanted a smooth clock, so on Android the players never traded places. Right after a step the position is right, so now the furthest reading in 0.4 s counts.
+  - It also takes a new volume only between two bursts. Going back to normal lost a drum hit: 0.13 s at 5 to 10 dB too quiet. Now it is turned up first, and our fade waits until its position has moved.
+  - The place in the song jumped by 37 ms at a trade. That was the next bug.
+- **A bug the reviewer found: a hole of 23 ms every 10 s.** Most of YouTube's files begin with 1600 samples that an encoder needs and that aren't music. Only the edit list (`elst`) in the header tells of them, and the index leaves them out of the first fragment's length. So we looked up the wrong packet in every later fragment. Our fixture didn't have these samples, so no test could see it. It has them now, and in two real songs every sample is where ffmpeg puts it.
+- After both fixes, the place moved by 9 and 2 ms at two trades in the recording. While both players overlap on the way back, it is about 4 dB louder for 0.1 s on Android.
+- Going back to normal took over 5 s on the Mac when Apple's player started late, because playing 3% faster only makes up 30 ms in a second. The silent player now jumps again with what it learned from the first try.
+- **A text box lost the phone's keyboard as soon as it opened.** With the keyboard open the page leaves out the buttons below, and that moved the box to another place in the tree, so Rune took its focus. Leaving out the last child instead of the parent keeps it. Headless runs have no keyboard, so the Android case types a value.
+- Other fixes from the review: leaving the app in the middle of a trade can't end in silence; the lock screen gets the new speed when it is heard and not when it is asked for; a file our player can't read plays normally instead of not at all; players that never get in step change at once after 12 s; the Android buffer is measured each time, because headphones change it.
+
+## Results
+| Check | Result |
+|---|---|
+RESULTS
+
+Not checked: a real phone, real headphones, and how it sounds. Nobody has listened yet: samples of one song are outside the repo, on the PC in `~/acomusic-pitch-work/samples`. On the Mac the recording trick doesn't exist, so there the trades are only known from what both players tell (within 5 ms).
