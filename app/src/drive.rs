@@ -3,7 +3,7 @@
 //!
 //! `acomusic --drive SCRIPT --log FILE`, one command a line. See scripts/mac/*.txt.
 
-use crate::{App, Load, Page, Side, core::{self, Change, Repeat}, view};
+use crate::{App, Load, Page, Side, core::{self, Change, Repeat}};
 use rune::{AppHandle, Tx};
 use std::{fs::File, io::Write, sync::{Arc, Mutex, atomic::{AtomicBool, Ordering::Relaxed}}, thread::sleep, time::{Duration, Instant}};
 
@@ -90,7 +90,7 @@ fn watch(handle: AppHandle<App>, seen: Arc<Mutex<Seen>>, note: impl Fn(&str) + C
                 };
                 let id = s.song().map_or("-", |x| x.id.as_str());
                 if let Some(why) = p.failure() { note(&format!("player says: {why}")) }
-                note(&format!("song {:?} {id} {state} {:.2}/{:.2}{line}", now.at, now.pos, p.duration()));
+                note(&format!("song {:?} {id} {state} {:.2}/{:.2} queue {}{line}", now.at, now.pos, p.duration(), s.library.queue.len()));
             }
             *seen.lock().unwrap() = now;
             false
@@ -137,7 +137,7 @@ fn act(s: &mut App, tx: &mut Tx, app: &AppHandle<App>, window: Option<u32>, cmd:
     let n = || rest.parse::<usize>().expect("a number");
     match cmd {
         // The same calls the buttons make.
-        "album" => view::play_album(s, s.library.albums[0].id, n()),
+        "album" => s.change(Change::PlayAlbum(s.library.albums[0].id, n())),
         "toggle" => s.toggle(),
         // The queue from the prepared library.
         "play" => s.change(Change::Jump(0)),
@@ -181,7 +181,7 @@ fn act(s: &mut App, tx: &mut Tx, app: &AppHandle<App>, window: Option<u32>, cmd:
         "newest-album" => if let Some(a) = s.library.albums.last() {
             note(&format!("album {:?} with {:?}", a.title, a.songs.iter().map(|x| x.title.as_str()).collect::<Vec<_>>()));
             let id = a.id;
-            view::play_album(s, id, 0);
+            s.change(Change::PlayAlbum(id, 0));
             s.go(Page::Album(id));
         },
         "open" => s.open = true,
@@ -193,6 +193,10 @@ fn act(s: &mut App, tx: &mut Tx, app: &AppHandle<App>, window: Option<u32>, cmd:
         "close" => tx.close_window(),
         "menu" => note(&crate::shot::menu().join(", ")),
         "hide" => app.hide(),
+        // `click X Y`, in points from the window's top left.
+        "click" => if let (Some(w), Some((x, y))) = (window, rest.split_once(' ')) {
+            crate::shot::click(w, x.parse().expect("a number"), y.parse().expect("a number"));
+        },
         "peek" => if let Some(w) = window { crate::shot::peek(w) },
         "shot" => {
             let shot = window.ok_or("no window".to_owned()).and_then(|w| crate::shot::window(w, rest));

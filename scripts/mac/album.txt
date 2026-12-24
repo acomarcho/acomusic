@@ -1,0 +1,77 @@
+# Songs added to the album that plays join the rotation, and songs taken out leave it. All with clicks.
+peek
+click 38 130
+wait 0.8
+click 485 140
+wait 0.8
+click 916 78
+until playing 0
+click 366 720
+results SONGS
+click 38 78
+wait 1
+click 916 148
+wait 0.8
+click 540 444
+wait 0.8
+shot 1-added.png
+click 100 600
+wait 0.8
+click 916 468
+wait 0.8
+click 540 444
+wait 0.8
+click 100 600
+wait 0.8
+click 916 532
+wait 0.8
+click 540 444
+wait 0.8
+click 100 600
+wait 0.8
+click 916 404
+wait 0.8
+click 540 444
+wait 0.8
+click 100 600
+wait 0.8
+click 38 130
+wait 0.8
+click 485 140
+wait 1.5
+shot 2-album.png
+# Once round, and into the second round.
+seek-end 3
+until playing 1
+seek-end 3
+until playing 2
+seek-end 3
+until playing 3
+seek-end 3
+until playing 4
+seek-end 3
+until playing 5
+seek-end 3
+until playing 0
+seek-end 3
+until playing 1
+wait 1
+# Out go the song after this one, then this one, which plays on. Then the whole album.
+click 916 276
+wait 1
+click 916 212
+wait 1.5
+shot 3-taken-out.png
+seek-end 3
+wait 5
+until playing 1
+click 812 78
+wait 1
+click 812 78
+wait 1.5
+shot 4-deleted.png
+seek-end 3
+wait 5
+until still
+wait 2
+quit

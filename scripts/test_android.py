@@ -122,18 +122,24 @@ def seek(part):
     y, x = (y0 + y1) // 2, int(x0 + (x1 - x0) * part)
     sh(f"input swipe {x0 + 20} {y} {x} {y} 250")
 
-def fresh(queue="", at=0, repeat="off"):
-    """Closes the app, puts the prepared library in and opens it, with that album paused in the player."""
+def fresh(queue="", at=0, repeat="off", heard=()):
+    """Closes the app, puts the prepared library in and opens it, with that album paused in the player.
+
+    `heard` fills the history with these songs, the first on top.
+    """
     songs = json.load(open(f"{ROOT}/app/fixtures/songs.json"))
     albums = {"Modal Soul": ["Modal Soul", ""],
               "Champloo": ["samurai champloo music record departure", "samurai champloo music record impression"]}
     albums = {t: [s for s in songs if s["album"] in a] for t, a in albums.items()}
     albums["Long"] = [s for s in json.load(open(f"{ROOT}/app/fixtures/marathon.json")) if s["secs"] > 2400]
+    albums["Two"] = [next(s for s in songs if s["title"] == t) for t in ("dead season", "nujabes")]
+    plays = [{"song": next(s for s in songs if s["title"] == t), "at_ms": 0} for t in heard]
     lib = {"queue": {"songs": albums.get(queue, []), "at": at if queue else None, "repeat": repeat}, "next_id": 3,
            "albums": [{"id": i + 1, "title": t, "songs": s} for i, (t, s) in enumerate(albums.items())]}
-    packed = base64.b64encode(json.dumps(lib).encode()).decode()
-    sh(f"am force-stop {APP}; run-as {APP} mkdir -p {DATA}; run-as {APP} rm -f {DATA}/history.json; "
-       f"echo {packed} | base64 -d | run-as {APP} sh -c 'cat > {DATA}/library.json'")
+    sh(f"am force-stop {APP}; run-as {APP} mkdir -p {DATA}")
+    for name, what in ("library", lib), ("history", plays):
+        packed = base64.b64encode(json.dumps(what).encode()).decode()
+        sh(f"echo {packed} | base64 -d | run-as {APP} sh -c 'cat > {DATA}/{name}.json'")
     launch()
 
 def launch():
@@ -212,6 +218,66 @@ def stops_after_the_last_song():
     press(BIG["Play"])
     until("the song again", lambda: playing("dead season") and session()[1] < 10)
 
+def an_album_changes_while_it_plays():
+    """Starts on the last of two songs, adds a third, goes round, takes two out and deletes the album. Where to tap is
+    learned before the music starts. The other tests add more songs than one."""
+    sh(f"run-as {APP} rm -rf {DATA}/songs")
+    # The song that will play is on top of the history already, so playing it moves no row.
+    fresh(heard=["nujabes", "Hommage à Nujabes"])
+    see = lambda name: until(name, lambda: (lambda n: n if any(x == name for x, _ in n) else None)(list(nodes())))
+    where = lambda screen, name: next(b for n, b in screen if n.startswith(name))
+    press(SMALL["History"])
+    plus = [b for n, b in see("Add to album") if n == "Add to album"][1]
+    press(plus)
+    pick = where(see("Two"), "Two")
+    key("BACK")
+    press(SMALL["Library"])
+    tile = where(see("Two"), "Two")
+    press(tile)
+    album = see("Play album")
+    press(where(album, "nujabes"))
+    until("the last song", lambda: playing("nujabes"), 15)
+
+    press(SMALL["History"]); time.sleep(0.5)
+    press(plus); time.sleep(0.5)
+    before, began = session(), time.time()
+    press(pick); time.sleep(0.5)
+    after, took = session(), time.time() - began
+    key("BACK"); time.sleep(0.5)
+    assert after[0] == "PLAYING" and after[2] == before[2] and sounding(), (before, after)
+    assert abs(after[1] - before[1] - took) < 1.5, f"the song jumped: {before} {after} in {took:.1f} s"
+    titles = lambda: [s["title"].split()[0] for s in library()["queue"]["songs"]]
+    assert titles() == ["dead", "nujabes", "Hommage"], titles()
+    until("the new song to be here ahead of time", lambda: folder().count(".m4a") > 1, 20)
+    press(SMALL["Now playing"]); time.sleep(0.7)
+    near_the_end(159)
+    until("the new song", lambda: playing("Hommage"), 20)
+    press(BIG["Repeat"])
+    near_the_end(152)
+    until("the first of the album", lambda: playing("dead season"), 20)
+    shot("40-went-round")
+
+    # Out go the song after this one, then this one, which plays on.
+    press(BIG["Close"]); time.sleep(0.7)
+    press(SMALL["Library"]); time.sleep(0.5); press(tile); time.sleep(0.7)
+    for box in [b for n, b in album if n == "Remove"][::-1]:
+        press(box); time.sleep(0.7)
+        assert playing("dead season"), session()
+    assert titles() == ["dead", "Hommage"], titles()
+    shot("41-taken-out")
+    press(SMALL["Now playing"]); time.sleep(0.7)
+    near_the_end(88)
+    until("the next one still there", lambda: playing("Hommage"), 20)
+    assert titles() == ["Hommage"], titles()
+    # Deleting the album: this song plays to its end and nothing follows.
+    press(BIG["Close"]); time.sleep(0.7)
+    trash = where(album, "Delete album")
+    press(trash); time.sleep(0.7); press(trash); time.sleep(0.7)
+    assert playing("Hommage") and "Two" not in [a["title"] for a in library()["albums"]]
+    press(SMALL["Now playing"]); time.sleep(0.7)
+    near_the_end(152)
+    until("the end", lambda: session()[0] == "PAUSED" and not sounding(), 15)
+
 def paused_stays_paused():
     start()
     seek(0.5)
@@ -272,6 +338,7 @@ def quiet_after_the_end():
 def network_lost_mid_song():
     sh(f"run-as {APP} rm -rf {DATA}/songs")
     start("Long", "Four Seasons")
+    until("two minutes of it", lambda: re.search(r" [2-9]\d{6} .*\.part|\d{8} .*\.part", folder()))
     try:
         online(False)
         seek(0.8)
@@ -574,7 +641,7 @@ def pictures():
 
 ASKED = [find_a_song_and_keep_it, pictures, rests_after_a_long_outage, rests_when_the_next_song_never_comes]
 CASES = [play_from_library, next_song_by_itself, repeat_one_twice, repeat_all_goes_round, stops_after_the_last_song,
-         ends_and_replays_many_times, quiet_after_the_end,
+         an_album_changes_while_it_plays, ends_and_replays_many_times, quiet_after_the_end,
          paused_stays_paused, next_song_with_the_screen_off, plays_on_after_home, lock_screen_buttons, lyrics,
          back_closes_one_thing_at_a_time, turning_the_phone, comes_back_after_being_killed,
          network_lost_and_back, network_lost_mid_song, the_lock_screen_clock_stops_while_waiting, pauses_for_a_phone_call,

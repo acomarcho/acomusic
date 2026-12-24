@@ -19,6 +19,8 @@ Song: `{"id","title","artist","album","secs","art"}` (`art` = https thumbnail UR
 
 Changes (`load`, `play`, `next`, `keep`, ...) answer `{"state","start","saved"}`. `start` tells the player to begin the current song from the top. `state.kept` lists the songs to have offline, `saved` the ids of those that are there. `keep {songs}` and `let_go {ids}` change that list, and `let_go` deletes the files.
 
+`play {songs, at}` plays loose songs. `play_album {album, at}` plays an album, and the queue remembers which (`queue.album`). From then on `add_song`, `remove_song` and `delete_album` on that album change the queue too. A song taken out while it plays stays current with `queue.leaving` true, and goes at the next move.
+
 `fetch {id}` adds the next piece of a song to its file and answers `{"file","have","bytes"}`. Call it until `have` equals `bytes`, or stop at any point: the next call goes on from there, also after a restart. `save {song}` does the same for a song to keep, and with the last piece also saves its cover and lyrics.
 
 Files live in `dir/songs`: `ID.part` while a song grows, `ID.m4a` when it is whole, `ID.link` in between, `ID.jpg` and `ID.lyrics` for kept songs. Songs nobody keeps are a cache of at most 256 MB.

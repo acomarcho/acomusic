@@ -33,6 +33,39 @@ pub fn peek(number: u32) {
     }
 }
 
+/// A left click in this app's window, `x` and `y` points from its top left. Only the window hears of it: the
+/// pointer stays where it is and no focus moves.
+pub fn click(number: u32, x: f64, y: f64) {
+    type Id = *const AnyObject;
+    #[link(name = "System")]
+    unsafe extern "C" {
+        static _dispatch_main_q: c_void;
+        fn dispatch_async_f(queue: *const c_void, what: *mut c_void, run: extern "C" fn(*mut c_void));
+    }
+    extern "C" fn press(what: *mut c_void) {
+        // SAFETY: the box made below, used once.
+        let (number, x, y) = *unsafe { Box::from_raw(what.cast::<(u32, f64, f64)>()) };
+        // SAFETY: documented AppKit calls on the main thread. 1 is the button going down, 2 up.
+        unsafe {
+            let app: Id = msg_send![class!(NSApplication), sharedApplication];
+            let window: Id = msg_send![app, windowWithWindowNumber: number as NSInteger];
+            let view: Id = msg_send![window, contentView];
+            let area: CGRect = msg_send![view, bounds];
+            let place = CGPoint { x, y: area.size.height - y };
+            let hit: Id = msg_send![view, hitTest: place];
+            for kind in [1usize, 2] {
+                let event: Id = msg_send![class!(NSEvent), mouseEventWithType: kind as NSUInteger, location: place, modifierFlags: 0 as NSUInteger,
+                    timestamp: mach_absolute_time() as f64 / 24e6, windowNumber: number as NSInteger, context: std::ptr::null::<AnyObject>(), eventNumber: 0 as NSInteger,
+                    clickCount: 1 as NSInteger, pressure: 1.0f32];
+                if kind == 1 { let _: () = msg_send![hit, mouseDown: event]; } else { let _: () = msg_send![hit, mouseUp: event]; }
+            }
+        }
+    }
+    // Later, because Rune is busy with the command that asked for this.
+    // SAFETY: the main queue lives as long as the process, and `press` frees the box.
+    unsafe { dispatch_async_f(&raw const _dispatch_main_q, Box::into_raw(Box::new((number, x, y))).cast(), press) }
+}
+
 /// Every menu item with a shortcut, such as `Quit acomusic (q)`.
 pub fn menu() -> Vec<String> {
     type Id = *const AnyObject;

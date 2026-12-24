@@ -6,6 +6,8 @@ namespace acomusic
 pub enum Request {
     Load
     Play { songs: Vec<Song>, at: u64 }
+    /// Plays an album from song `at`. The queue then follows the album.
+    PlayAlbum { album: u64, at: u64 }
     Next
     Prev { position_ms: u64 }
     Ended
@@ -142,7 +144,11 @@ fn stored<T>(move r: Result<T, StoreError>) -> T fails { ApiError } {
 fn apply(mut s: State, move req: Request) -> bool fails { ApiError } {
     match move req {
         .Load | .Played | .History { .. } | .Search { .. } | .More { .. } | .Fetch { .. } | .Save { .. } | .Lyrics { .. } => false
-        .Play { songs, at } => s.queue.play(move songs, at)
+        .Play { songs, at } => s.queue.play(move songs, at, .None)
+        .PlayAlbum { album, at } => {
+            let i = album_index(s, album)?
+            s.queue.play(s.albums[i].songs.clone(), at, .Some(album))
+        }
         .Next => s.queue.next()
         .Prev { position_ms } => s.queue.prev(position_ms)
         .Ended => s.queue.ended()
@@ -166,18 +172,22 @@ fn apply(mut s: State, move req: Request) -> bool fails { ApiError } {
             false
         }
         .DeleteAlbum { id } => {
-            let _ = album_index(s, id)?
+            let i = album_index(s, id)?
+            if s.queue.album == .Some(id) { for song in s.albums[i].songs { s.queue.leave(song.id) } }
             s.albums.retain { a => a.id != id }
             false
         }
         .AddSong { album, song } => {
             let i = album_index(s, album)?
-            if !s.albums[i].songs.any({ x => x.id == song.id }) { s.albums[i].songs.push(move song) }
+            if s.albums[i].songs.any({ x => x.id == song.id }) { return false }
+            if s.queue.album == .Some(album) { s.queue.join(song) }
+            s.albums[i].songs.push(move song)
             false
         }
         .RemoveSong { album, song } => {
             let i = album_index(s, album)?
             s.albums[i].remove(song)
+            if s.queue.album == .Some(album) { s.queue.leave(song) }
             false
         }
     }

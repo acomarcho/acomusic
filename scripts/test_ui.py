@@ -11,7 +11,7 @@ import json, os, subprocess, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-APP = f"{ROOT}/app/target/debug/acomusic"
+APP = os.environ.get("CARGO_TARGET_DIR", f"{ROOT}/app/target") + "/debug/acomusic"
 WORK = os.path.expanduser("~/bloodtube-work/ui-tests")
 
 SONGS = json.load(open(f"{ROOT}/app/fixtures/songs.json"))
@@ -94,6 +94,30 @@ def add_to_an_album_and_take_out():
     assert "mystline" not in r.albums["Champloo"], r.albums
     r = run("album", "remove-0")
     assert len(r.albums["Modal Soul"]) == 4 and len(r.queue) == 5
+
+# "Late night" has three songs. Its tile, then its play button.
+LATE = ["album-3", "play-album"]
+
+def add(*rows):
+    """Puts these search results in "Late night", or takes them out."""
+    return ["nav-search"] + [step for i in rows for step in (f"add-{i}", "pick-3", ("key", "Escape"))]
+
+def songs_added_while_an_album_plays_join_it():
+    r = run("library", *LATE, "bar-repeat", *add(0, 1, 2, 3))
+    assert len(r.queue) == 7 and r.queue == r.albums["Late night"] and r.at == 0, r.queue
+    r = run("library", *LATE, "bar-repeat", *add(0, 1, 2, 3), *["bar-next"] * 6)
+    assert r.at == 6, r.at
+    r = run("library", *LATE, "bar-repeat", *add(0, 1, 2, 3), *["bar-next"] * 7)
+    assert r.at == 0, r.at
+
+def songs_taken_out_while_an_album_plays_leave_it():
+    # The one that plays stays until the music moves on.
+    r = run("library", *LATE, *add(0, 1), "nav-library", "album-3", "remove-1", "remove-0")
+    assert len(r.queue) == 4 and r.at == 0 and r.queue[1:] == r.albums["Late night"], r.queue
+    r = run("library", *LATE, *add(0, 1), "nav-library", "album-3", "remove-1", "remove-0", "bar-next")
+    assert len(r.queue) == 3 and r.at == 0 and r.queue == r.albums["Late night"], r.queue
+    r = run("library", *LATE, "delete", "delete")
+    assert r.queue == ["Spiritual State"] and "Late night" not in r.albums, r.queue
 
 def add_to_the_queue():
     r = run("add", "pick-queue")
@@ -222,6 +246,7 @@ def clearing_the_field_keeps_one_list():
 CASES = [scrolling_loads_more_before_the_end, rows_keep_their_place_when_more_arrive, the_list_ends, a_failed_page_waits_for_a_tap,
          nothing_new_can_be_asked_again, a_new_search_never_mixes_with_a_late_page, clearing_the_field_keeps_one_list,
          play_from_search, play_an_album_and_skip, next_stops_at_the_end, repeat_goes_round, add_to_an_album_and_take_out,
+         songs_added_while_an_album_plays_join_it, songs_taken_out_while_an_album_plays_leave_it,
          add_to_the_queue, take_out_of_the_queue, make_name_and_delete_an_album, a_double_tap_removes_no_more_than_one_thing, find_in_history, typing_never_reaches_the_player, keep_songs_offline, the_offline_page, phone_opens_and_closes_the_player]
 
 def check(case):

@@ -188,3 +188,56 @@ From the long runs, before they were dropped: 24 songs from 88 s to 42 minutes (
 - A long song arrives front to back. Jumping far ahead right after it started waits until it is that far, about 10 s for a 42 minute song on a fast line and a minute on a slow one.
 - Songs are AAC at 128 kbit/s, about 1 MB a minute. There is no list of how much space they take.
 - Letting go of an album lets go of its songs in every album.
+
+# Round 3: changing an album while it plays (2026-12-24)
+
+Branch `fix/album-changes-while-playing`, on top of round 2.
+
+## The bug and its cause
+An album with a and b plays on repeat all. c, d, e and f are added to it. Only a and b keep playing. Pressing play handed the queue a copy of the album's songs, and nothing said where they came from, so a change to the album had nowhere to go.
+
+## The rule
+**The queue remembers the album it was started from. A song that joins or leaves that album does the same in the queue.** The app now says "play album 3 from song 0" and the core takes the songs itself.
+
+- Joining: at the end of the queue, unless the song is in the queue already.
+- Leaving: gone from the queue. The song that plays is left alone, and goes when the music moves on (`queue.leaving`).
+- Deleting an album is every song leaving.
+
+Looked at instead: no list in the queue at all, just "album 3, song 2", worked out from the album each time. But people also queue songs by hand and drop them, so that needs lists of extra and dropped songs on top. And with a, b and a hand-queued x, a song added while x plays would land before x, and without repeat never be heard. So the queue keeps its own order.
+
+## What follows from it
+- Repeat one keeps repeating its song, also one that was taken out, until someone presses next.
+- A song dropped from the queue by hand stays dropped when others join.
+- A song queued by hand and then added to the album is heard once a round, not twice. Taking it out of the album takes it out of the queue too, because nothing marks who put it there.
+- Without repeat, a hand-queued song that has already played doesn't come again when it is added to the album.
+- After the only song left was taken out, the music stops at its end, also on repeat all.
+- After the last song ended, adding to the album doesn't start the music. "Add to queue" still does.
+- Another album, or a single song played from search or history, changes nothing.
+- A restart changes nothing: the album is saved with the queue.
+- A `library.json` from 0.2.0 opens with everything, the queue too. That queue doesn't know its album, so it follows it from the next time the album is played.
+- The app can't reorder songs, so there was nothing to check there.
+
+## Log of this round
+- The first version of "leaving" walked the list by its old length and crashed the core (the app said "something broke", the music played on). The random test found it before the first tap on a phone did.
+- `scripts/mac-drive.sh` can now click: the app hands its own window a mouse event, so the pointer and the focus on the Mac stay where they are.
+- A fresh reviewer ran 9,000 random steps against the rule and found nothing that sticks, loops or restarts. The choices above are the ones it questioned.
+
+## Results of this round
+| | Result |
+|---|---|
+| Core tests (`blood test`) | 60 of 60, 12 of them new. The first one failed before the fix |
+| Buttons, headless (`test_ui.py`) | 23 of 23, 2 new. Both failed before the fix |
+| Android, two emulators on the PC (`test_android.py`) | 24 of 24 in 295 s, 1 new of 67 s |
+| Mac (`mac-drive.sh album`, new) | ran through in 62 s |
+
+The tests jump near the end of each song. Once, by hand, nothing was jumped: an album of 2 songs was started, 4 more were added with taps and clicks while the first one played, then every song ran to its natural end, all 6 and into the next round:
+- Android, screen off: 7 changes of song in 18 minutes, sound at every look (about one a second).
+- Mac: 6 changes of song in 22 minutes, the next song within about half a second.
+
+Two older Android cases failed once each on the way, both because of the test:
+- `network_lost_mid_song` cut the network when only 30 s of the song had arrived, then expected music at 1:40. It now waits for 2 MB first.
+- `paused_stays_paused`: on the PC's slow emulator a tap right after coming back from Home can get lost before the app hears of it. "Repeat" got lost 7 times in 16 as well, and never with 1.5 s more. The build from before this change did it too.
+
+## Not done
+- No real phone, and nobody listened: the sound was off, as in round 2.
+- The Offline page's "Play all" has the same gap: it plays a copy of the kept songs, so a song kept meanwhile doesn't join.
