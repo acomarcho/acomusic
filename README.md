@@ -6,6 +6,8 @@ Search songs without an end to the list, keep them in albums, play an album thro
 
 Press the arrow on a song or a whole album to have it offline, with its cover and lyrics. When the network goes away while a song plays, the music waits and goes on from the same spot.
 
+Changing phones? Export albums from the library, one, some or all, into a small JSON file, and import it on the other device. Albums that are there already are not doubled.
+
 ![Now playing with lyrics on the Mac](docs/shots/mac-lyrics-dark.webp)
 
 | | Search | Library | Offline | Album | Now playing | Lyrics |
@@ -25,8 +27,8 @@ What someone downloads, and what it is made of.
 
 | | Download | Rust + Rune | Blood |
 |---|---|---|---|
-| Mac | 9.33 MB (`.app` unpacked: 14.93 MB) | one binary, 14.90 MB | inside it |
-| Android APK | 8.90 MB | 13.95 MB unpacked | 1.41 MB unpacked |
+| Mac | 9.38 MB (`.app` unpacked: 15.01 MB) | one binary, 14.98 MB | inside it |
+| Android APK | 8.94 MB | 13.97 MB unpacked | 1.46 MB unpacked |
 
 Most of it is Rune's own runtime. The Blood half, with its own HTTPS client, is about 1.4 MB.
 
