@@ -38,7 +38,8 @@ def watch(songs):
         now = time.time()
         try: state, pos, title = t.session()
         except Exception: continue  # The connection hiccuped, not the app.
-        if title and title != songs[at]["title"] or state == "PAUSED" and rows and rows[-1][1] > songs[at]["secs"] - 3:
+        # Android tells the title up to its first comma.
+        if title and not songs[at]["title"].startswith(title) or state == "PAUSED" and rows and rows[-1][1] > songs[at]["secs"] - 3:
             song = songs[at]
             heard = [r for r in rows if r[1] > 0]
             end, length = heard[-1][1], song["secs"]
