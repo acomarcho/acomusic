@@ -122,18 +122,24 @@ def seek(part):
     y, x = (y0 + y1) // 2, int(x0 + (x1 - x0) * part)
     sh(f"input swipe {x0 + 20} {y} {x} {y} 250")
 
-def fresh(queue="", at=0, repeat="off"):
-    """Closes the app, puts the prepared library in and opens it, with that album paused in the player."""
+def fresh(queue="", at=0, repeat="off", heard=()):
+    """Closes the app, puts the prepared library in and opens it, with that album paused in the player.
+
+    `heard` fills the history with these songs, the first on top.
+    """
     songs = json.load(open(f"{ROOT}/app/fixtures/songs.json"))
     albums = {"Modal Soul": ["Modal Soul", ""],
               "Champloo": ["samurai champloo music record departure", "samurai champloo music record impression"]}
     albums = {t: [s for s in songs if s["album"] in a] for t, a in albums.items()}
     albums["Long"] = [s for s in json.load(open(f"{ROOT}/app/fixtures/marathon.json")) if s["secs"] > 2400]
+    albums["Two"] = [next(s for s in songs if s["title"] == t) for t in ("dead season", "nujabes")]
+    plays = [{"song": next(s for s in songs if s["title"] == t), "at_ms": 0} for t in heard]
     lib = {"queue": {"songs": albums.get(queue, []), "at": at if queue else None, "repeat": repeat}, "next_id": 3,
            "albums": [{"id": i + 1, "title": t, "songs": s} for i, (t, s) in enumerate(albums.items())]}
-    packed = base64.b64encode(json.dumps(lib).encode()).decode()
-    sh(f"am force-stop {APP}; run-as {APP} mkdir -p {DATA}; run-as {APP} rm -f {DATA}/history.json; "
-       f"echo {packed} | base64 -d | run-as {APP} sh -c 'cat > {DATA}/library.json'")
+    sh(f"am force-stop {APP}; run-as {APP} mkdir -p {DATA}")
+    for name, what in ("library", lib), ("history", plays):
+        packed = base64.b64encode(json.dumps(what).encode()).decode()
+        sh(f"echo {packed} | base64 -d | run-as {APP} sh -c 'cat > {DATA}/{name}.json'")
     launch()
 
 def launch():
@@ -211,6 +217,110 @@ def stops_after_the_last_song():
     assert session()[0] == "PAUSED" and not sounding(), "started again by itself"
     press(BIG["Play"])
     until("the song again", lambda: playing("dead season") and session()[1] < 10)
+
+# On top of the history first, so that playing it moves no row.
+HEARD = ["dead season", "Hommage à Nujabes", "Feather (feat. Cise Starr & Akin Yai)", "sea of cloud", "Far Fowls"]
+SECS = {"dead season": 88, "nujabes": 159, "Hommage": 152, "Feather": 176, "sea of cloud": 182, "Far Fowls": 265}
+
+def play_two(row=0):
+    """Plays the album "Two" from the library. Returns a function that adds a song of the history to it with real
+    taps, the way someone would while listening. The places to tap are learned before, while nothing moves."""
+    sh(f"run-as {APP} rm -rf {DATA}/songs")
+    fresh(heard=HEARD)
+    tap("History")
+    until("the history", lambda: find("Add to album"))
+    pluses = [b for n, b in nodes() if n == "Add to album"]
+    press(pluses[1])
+    album = until("the albums", lambda: find("Two"))
+    key("BACK")
+    tap("Library")
+    tap("Two")
+    until("the album", lambda: find("Play album"))
+    songs = [b for n, b in nodes() if n.startswith(("dead season", "nujabes"))]
+    press(songs[row])
+    until("sound", lambda: playing(["dead season", "nujabes"][row]), 15)
+    # The history learns of a song after five seconds.
+    until("six seconds", lambda: session()[1] > 6)
+    def add(i, lower=0):
+        """`lower` is how many rows came on top since."""
+        press(SMALL["History"]); time.sleep(0.7)
+        press(pluses[i + lower]); time.sleep(0.7)
+        before, began = session(), time.time()
+        press(album); time.sleep(0.7)
+        after, took = session(), time.time() - began
+        shot(f"40-added-{i}")
+        key("BACK"); time.sleep(0.7)
+        assert after[0] == before[0] == "PLAYING" and after[2] == before[2] and sounding(), (before, after)
+        assert abs(after[1] - before[1] - took) < 1.5, f"the song jumped: {before} {after} in {took:.1f} s"
+        assert library()["queue"]["songs"][-1]["title"] == HEARD[i], library()["queue"]
+    return add
+
+def songs_added_to_the_album_that_plays_join_the_rotation():
+    add = play_two()
+    for i in 1, 2, 3, 4: add(i)
+    press(SMALL["Now playing"]); time.sleep(0.7)
+    press(BIG["Repeat"])
+    until("repeat all", lambda: library()["queue"]["repeat"] == "all")
+    press(BIG["Queue"]); time.sleep(3)
+    shot("41-queue")
+    order = ["dead season", "nujabes", "Hommage", "Feather", "sea of cloud", "Far Fowls"]
+    for now, next_ in zip(order + order[:1], order[1:] + order[:2]):
+        near_the_end(SECS[now])
+        until(f"{next_} after {now}", lambda: playing(next_) and session()[1] < 20, 30)
+        print(f"    {now} ended, {next_} plays")
+
+def a_song_added_during_the_last_one_is_fetched_ahead():
+    add = play_two(row=1)
+    until("the last song to be here", lambda: folder().count(".m4a") == 1, 20)
+    add(1, lower=1)
+    until("the new one to be here too", lambda: folder().count(".m4a") == 2, 20)
+    try:
+        online(False)
+        press(SMALL["Now playing"]); time.sleep(0.7)
+        near_the_end(159)
+        until("the new song without network", lambda: playing("Hommage"), 20)
+    finally: online(True)
+    # The album is still followed after the app was closed.
+    sh(f"am force-stop {APP}")
+    launch()
+    until("the player bar", lambda: find("Now playing"))
+    tap("History")
+    rows = until("the history", lambda: [n for n in names() if n in {*HEARD, "nujabes"}])
+    press(SMALL["Play"])
+    until("sound", lambda: playing("Hommage"), 20)
+    add(2, lower=len(rows) - len(HEARD))
+
+def songs_taken_out_while_they_play():
+    fresh()
+    tap("Library")
+    tap("Champloo")
+    until("the album", lambda: find("Play album"))
+    there = list(nodes())
+    remove = [b for n, b in there if n == "Remove"]
+    press(next(b for n, b in there if n == "Play album"))
+    until("sound", lambda: playing("mystline"), 15)
+    # The song after this one, then this one.
+    for i in 1, 0:
+        press(remove[i]); time.sleep(1)
+        assert playing("mystline"), session()
+    assert [s["title"] for s in library()["queue"]["songs"]] == ["mystline", "1st samurai", "dead season"]
+    shot("42-taken-out")
+    press(SMALL["Now playing"]); time.sleep(0.7)
+    press(BIG["Repeat"])
+    near_the_end(291)
+    until("the third song", lambda: playing("1st samurai"), 25)
+    near_the_end(193)
+    until("the last song", lambda: playing("dead season"), 25)
+    near_the_end(88)
+    until("not the one that is gone", lambda: playing("1st samurai"), 25)
+    # Deleting the album: this song plays to its end and nothing follows.
+    press(BIG["Close"]); time.sleep(0.7)
+    trash = next(b for n, b in there if n == "Delete album")
+    press(trash); time.sleep(1); press(trash); time.sleep(1)
+    assert playing("1st samurai") and "Champloo" not in [a["title"] for a in library()["albums"]]
+    press(SMALL["Now playing"]); time.sleep(0.7)
+    near_the_end(193)
+    until("the end", lambda: session()[0] == "PAUSED" and not sounding(), 20)
 
 def paused_stays_paused():
     start()
@@ -574,7 +684,8 @@ def pictures():
 
 ASKED = [find_a_song_and_keep_it, pictures, rests_after_a_long_outage, rests_when_the_next_song_never_comes]
 CASES = [play_from_library, next_song_by_itself, repeat_one_twice, repeat_all_goes_round, stops_after_the_last_song,
-         ends_and_replays_many_times, quiet_after_the_end,
+         songs_added_to_the_album_that_plays_join_the_rotation, a_song_added_during_the_last_one_is_fetched_ahead,
+         songs_taken_out_while_they_play, ends_and_replays_many_times, quiet_after_the_end,
          paused_stays_paused, next_song_with_the_screen_off, plays_on_after_home, lock_screen_buttons, lyrics,
          back_closes_one_thing_at_a_time, turning_the_phone, comes_back_after_being_killed,
          network_lost_and_back, network_lost_mid_song, the_lock_screen_clock_stops_while_waiting, pauses_for_a_phone_call,
