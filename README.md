@@ -25,10 +25,10 @@ What someone downloads, and what it is made of.
 
 | | Download | Rust + Rune | Blood |
 |---|---|---|---|
-| Mac | 9.28 MB (`.app` unpacked: 14.82 MB) | one binary, 14.79 MB | inside it |
-| Android APK | 8.80 MB | 13.93 MB unpacked | 1.26 MB unpacked |
+| Mac | 9.33 MB (`.app` unpacked: 14.93 MB) | one binary, 14.90 MB | inside it |
+| Android APK | 8.90 MB | 13.95 MB unpacked | 1.41 MB unpacked |
 
-Most of it is Rune's own runtime. The Blood half, with its own HTTPS client, is a little over 1 MB.
+Most of it is Rune's own runtime. The Blood half, with its own HTTPS client, is about 1.4 MB.
 
 ## How it is built
 
