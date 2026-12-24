@@ -160,6 +160,8 @@ impl App {
         // No frames run while the app is hidden, so a song may be skipped before it was noted.
         self.note_play();
         match core::apply(&change) {
+            // Nothing else can play. Going on would wake the saver before its time, on every try.
+            Ok((_, false)) if matches!(change, Change::Missing) => {}
             Ok((library, start)) => {
                 self.library = library;
                 self.save_songs();
@@ -179,6 +181,7 @@ impl App {
 
     /// A song didn't start. One that YouTube refuses is passed over so the rest of an album plays on.
     pub fn stuck(&mut self, trouble: core::Trouble) {
+        let waits = self.waits();
         self.playback.fail();
         self.say(trouble.why);
         if trouble.refused && self.refused < self.library.queue.len() {
@@ -187,6 +190,15 @@ impl App {
             self.change(Change::Next);
             self.playback.on = on;
         }
+        if !trouble.refused && waits { self.change(Change::Missing) }
+    }
+
+    /// Someone wants to hear music, and nothing sounds until more of the song arrives.
+    fn waits(&self) -> bool { self.playback.on && self.playback.is_loading() }
+
+    /// There is no network. When the music waits for it, the core may know a song that is here.
+    pub fn no_network(&mut self) {
+        if self.waits() { self.change(Change::Missing) }
     }
 
     pub fn go(&mut self, page: Page) {

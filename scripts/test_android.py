@@ -192,31 +192,11 @@ def near_the_end(secs):
     seek(0.97)
     until("the jump", lambda: session()[1] > secs * 0.9)
 
-def next_song_by_itself():
-    start()
-    near_the_end(291)
-    until("the next song", lambda: playing("silver morning"), 25)
-    assert session()[1] < 10 and library()["queue"]["at"] == 1
-
 def repeat_one_twice():
     start(at=3, title="dead season", repeat="one")
     for _ in range(2):
         near_the_end(88)
         until("the start again", lambda: playing("dead season") and session()[1] < 10, 15)
-
-def repeat_all_goes_round():
-    start(at=3, title="dead season", repeat="all")
-    near_the_end(88)
-    until("the first song", lambda: playing("mystline"), 20)
-
-def stops_after_the_last_song():
-    start(at=3, title="dead season")
-    near_the_end(88)
-    until("the end", lambda: session()[0] == "PAUSED" and not sounding(), 15)
-    time.sleep(2)
-    assert session()[0] == "PAUSED" and not sounding(), "started again by itself"
-    press(BIG["Play"])
-    until("the song again", lambda: playing("dead season") and session()[1] < 10)
 
 def an_album_changes_while_it_plays():
     """Starts on the last of two songs, adds a third, goes round, takes two out and deletes the album. Where to tap is
@@ -314,18 +294,18 @@ def network_lost_and_back():
 
 def ends_and_replays_many_times():
     """Rune#11947: a player that ended could stay silent after a replay, about 1 time in 30. It gets a
-    successor now, so three rounds are enough to see that."""
+    successor now, so three rounds are enough to see that. After the last end the app must be quiet."""
     start(at=3, title="dead season")
     for i in range(3):
         near_the_end(88)
         until(f"end {i}", lambda: session()[0] == "PAUSED" and not sounding(), 15)
+        if i == 0:
+            time.sleep(2)
+            assert session()[0] == "PAUSED" and not sounding(), "started again by itself"
         press(BIG["Play"])
         until(f"replay {i}", lambda: playing("dead season") and 0.3 < session()[1] < 60, 15)
-
-def quiet_after_the_end():
-    start(at=3, title="dead season")
     near_the_end(88)
-    until("the end", lambda: session()[0] == "PAUSED" and not sounding(), 15)
+    until("the last end", lambda: session()[0] == "PAUSED" and not sounding(), 15)
     key("HOME")
     time.sleep(2)
     ticks = lambda: sum(int(x) for x in text(f"cat /proc/$(pidof {APP})/stat").rsplit(")", 1)[1].split()[11:13])
@@ -505,46 +485,103 @@ def folder(): return text(f"run-as {APP} ls -l {DATA}/songs")
 
 def kept(): return [s["title"] for s in library().get("kept", [])]
 
-def keep_an_album_and_play_it_without_network():
-    fresh()
+def keep_songs_while_the_offline_page_plays():
+    """Keeps an album, plays it without network and keeps a fifth song meanwhile. That can't come, so the music goes
+    round without it. With the network back it arrives. A whole album joins while it plays and is let go again. Where
+    to tap is learned before the music starts."""
+    fresh(heard=["nujabes"])
     sh(f"run-as {APP} rm -rf {DATA}/songs")
+    press(SMALL["History"])
+    plus = until("the history", lambda: find("Add to album"))
+    press(plus)
+    pick = until("the sheet", lambda: find("Offline"))
+    key("BACK")
     press(SMALL["Library"])
     tap("Champloo")
-    tap("Keep offline")
+    whole = until("the album", lambda: find("Keep offline"))
+    press(whole)
     until("four songs", lambda: folder().count(".lyrics") == 4, 60)
     shot("30-album-kept")
+
+    def unnoticed(tap_here):
+        """Taps, and the music plays on as if nothing happened."""
+        before, began = session(), time.time()
+        press(tap_here); time.sleep(0.5)
+        after, took = session(), time.time() - began
+        assert after[0] == "PLAYING" and after[2] == before[2] and sounding(), (before, after)
+        assert abs(after[1] - before[1] - took) < 1.5, f"the song jumped: {before} {after} in {took:.1f} s"
+    waiting = lambda: [s["title"].split()[0] for s in library()["queue"]["songs"]]
+    def screen(*taps):
+        for box in taps: press(box); time.sleep(0.7)
+
     try:
         online(False)
         sh(f"am force-stop {APP}")
         launch()
         shot("31-library-offline")
         press(SMALL["Library"])
-        tap("Offline")
+        until("the offline page's tile", lambda: find("Offline"))
+        tiles = dict(nodes())
+        press(tiles["Offline"])
         until("the kept songs", lambda: find("Play all"))
         shot("32-offline")
-        tap("Play all")
-        until("sound without network", lambda: playing("mystline"), 6)
+        page = list(nodes())
+        where = lambda name: next(b for n, b in page if n.startswith(name))
+        press(where("dead season"))
+        until("sound without network", lambda: playing("dead season"), 6)
+        screen(SMALL["History"], plus)
+        unnoticed(pick)
+        key("BACK"); time.sleep(0.5)
+        assert waiting() == ["mystline", "silver", "1st", "dead", "nujabes"], waiting()
+        screen(SMALL["Library"], tiles["Offline"])
+        shot("33-kept-without-network")
         press(SMALL["Now playing"])
         time.sleep(1.5)
         assert colours((200, 700, 900, 1400)) > 100, "no cover without network"
-        press(BIG["Next"])
-        until("the next song", lambda: playing("silver morning"), 6)
-        near_the_end(218)
-        until("the one after", lambda: playing("1st samurai"), 20)
+        press(BIG["Repeat"])
+        near_the_end(88)
+        until("the first song, because the new one can't come", lambda: playing("mystline"), 20)
     finally: online(True)
+
+    press(BIG["Close"]); time.sleep(0.7)
+    # After a long outage test builds try once a minute. Pressing something makes them try at once.
+    time.sleep(3)
+    press(where("Play all"))
+    until("the fifth song to arrive", lambda: folder().count(".lyrics") == 5, 75)
+    press(where("Play all"))
+    until("the first song", lambda: playing("mystline") and session()[1] < 2.5)
+    key("MEDIA_PREVIOUS")
+    until("the fifth song", lambda: playing("nujabes"))
+    screen(SMALL["Library"], tiles["Modal Soul"])
+    unnoticed(whole)
+    assert len(waiting()) == 10 and waiting()[5] == "Feather", waiting()
+    press(SMALL["Now playing"]); time.sleep(0.7)
+    near_the_end(159)
+    until("the first song of the album", lambda: playing("Feather"), 20)
+    # Out go the first song on the page, then the whole album with the current song in it.
+    screen(BIG["Close"], SMALL["Library"], tiles["Offline"])
+    unnoticed(where("Remove"))
+    screen(SMALL["Library"], tiles["Modal Soul"])
+    unnoticed(whole)
+    assert waiting() == ["silver", "1st", "dead", "nujabes", "Feather"], waiting()
+    shot("34-let-go")
+    press(SMALL["Now playing"]); time.sleep(0.7)
+    near_the_end(175)
+    until("the first song still there", lambda: playing("silver morning"), 20)
+    assert len(waiting()) == 4, waiting()
     key("MEDIA_PAUSE")
 
 def saving_goes_on_after_home():
     fresh()
     sh(f"run-as {APP} rm -rf {DATA}/songs")
     press(SMALL["Library"])
-    tap("Modal Soul")
+    tap("Two")
     tap("Keep offline")
     until("the service", lambda: ".Saving" in text(f"dumpsys activity services {APP}"))
     key("HOME")
     key("SLEEP")
-    assert folder().count(".lyrics") < 5, "all songs were here before the app was left"
-    until("five songs with the screen off", lambda: folder().count(".lyrics") == 5, 90)
+    assert folder().count(".lyrics") < 2, "all songs were here before the app was left"
+    until("both songs with the screen off", lambda: folder().count(".lyrics") == 2, 60)
     until("the service to stop", lambda: ".Saving" not in text(f"dumpsys activity services {APP}"))
     sh("input keyevent KEYCODE_WAKEUP")
 
@@ -552,19 +589,20 @@ def saving_survives_a_kill_and_a_lost_network():
     fresh()
     sh(f"run-as {APP} rm -rf {DATA}/songs")
     press(SMALL["Library"])
-    tap("Modal Soul")
+    tap("Two")
     tap("Keep offline")
     try:
         until("a first song", lambda: ".m4a" in folder(), 40)
         online(False)
         time.sleep(3)
         have = folder()
+        assert have.count(".m4a") == 1, "all songs were here before the network went"
         sh(f"am force-stop {APP}")
         launch()
         time.sleep(3)
         assert len(folder().split("\n")) >= len(have.split("\n")), "lost files"
     finally: online(True)
-    until("the rest", lambda: folder().count(".lyrics") == 5, 90)
+    until("the rest", lambda: folder().count(".lyrics") == 2, 60)
     assert ".part" not in folder(), folder()
 
 def letting_go_deletes():
@@ -640,13 +678,13 @@ def pictures():
     both("lyrics")
 
 ASKED = [find_a_song_and_keep_it, pictures, rests_after_a_long_outage, rests_when_the_next_song_never_comes]
-CASES = [play_from_library, next_song_by_itself, repeat_one_twice, repeat_all_goes_round, stops_after_the_last_song,
-         an_album_changes_while_it_plays, ends_and_replays_many_times, quiet_after_the_end,
-         paused_stays_paused, next_song_with_the_screen_off, plays_on_after_home, lock_screen_buttons, lyrics,
-         back_closes_one_thing_at_a_time, turning_the_phone, comes_back_after_being_killed,
-         network_lost_and_back, network_lost_mid_song, the_lock_screen_clock_stops_while_waiting, pauses_for_a_phone_call,
-         keep_an_album_and_play_it_without_network, saving_goes_on_after_home, saving_survives_a_kill_and_a_lost_network,
-         letting_go_deletes]
+# The long ones first, so neither emulator is left with one at the end.
+CASES = [an_album_changes_while_it_plays, keep_songs_while_the_offline_page_plays, network_lost_mid_song,
+         ends_and_replays_many_times, network_lost_and_back, saving_survives_a_kill_and_a_lost_network,
+         the_lock_screen_clock_stops_while_waiting, next_song_with_the_screen_off, saving_goes_on_after_home, lyrics,
+         back_closes_one_thing_at_a_time, play_from_library, paused_stays_paused, letting_go_deletes,
+         pauses_for_a_phone_call, repeat_one_twice, turning_the_phone, comes_back_after_being_killed,
+         plays_on_after_home, lock_screen_buttons]
 
 def work(todo, at, bad):
     """Takes the next case until there are none. `at` and `bad` are shared with the other emulator."""

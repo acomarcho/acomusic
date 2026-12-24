@@ -327,6 +327,7 @@ fn get(song: &str, wanted: &Wanted, handle: &AppHandle<App>) {
             // A lost network is only a wait, so an album plays on after a tunnel.
             Err(t) if !t.full && !t.refused => {
                 if tries == 1 && sound.is_none() { tell(wanted, handle, |s| s.say(t.why)) }
+                if tries > 0 { tell(wanted, handle, App::no_network) }
                 wanted.pause(&mut tries, presses);
                 let enough = tries >= PATIENCE;
                 // Also so the lock screen hears that the music waits for bytes.

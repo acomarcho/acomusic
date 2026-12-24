@@ -1,0 +1,87 @@
+# Songs kept while the Offline page plays join the rotation, and songs let go leave it. All with clicks.
+peek
+click 38 130
+wait 0.8
+click 485 140
+wait 0.8
+click 864 78
+until saved
+click 38 130
+wait 0.8
+click 302 140
+wait 0.8
+# Play all.
+click 916 78
+until playing 0
+click 366 720
+results SONGS
+# Two more, "sea of cloud" and "silver morning".
+click 38 78
+wait 1
+click 916 468
+wait 0.8
+click 540 284
+wait 0.8
+shot 1-kept.png
+click 100 600
+wait 0.8
+click 916 532
+wait 0.8
+click 540 284
+wait 0.8
+click 100 600
+wait 0.8
+click 38 130
+wait 0.8
+click 302 140
+wait 1.5
+shot 2-offline.png
+until saved
+# Once round.
+seek-end 3
+until playing 1
+seek-end 3
+until playing 2
+seek-end 3
+until playing 3
+seek-end 3
+until playing 0
+# A tap on the last song. The fifth is kept without a network, so the music goes round without it.
+click 578 340
+until playing 3
+network off
+click 38 78
+wait 1
+click 916 596
+wait 0.8
+click 540 284
+wait 0.8
+click 100 600
+wait 0.8
+seek-end 3
+wait 4
+until playing 0
+click 38 130
+wait 0.8
+click 302 140
+wait 1.5
+shot 3-without-network.png
+# It arrives, and plays in its turn.
+network on
+until saved
+# The first press goes to the start of the song.
+prev
+wait 0.5
+prev
+until playing 4
+# Out go the song before this one, then this one, which plays on.
+click 916 340
+wait 1
+click 916 340
+wait 1.5
+shot 4-let-go.png
+seek-end 3
+wait 5
+until playing 0
+wait 1
+quit

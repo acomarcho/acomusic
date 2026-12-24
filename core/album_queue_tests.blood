@@ -21,7 +21,7 @@ fn playing(ids: Vec<str>, at: u64) needs { std.sys.Fs, std.sys.Clock, http.Clien
     for title in ["Rain", "Other"] { let _ = call("d", "{\"op\":\"create_album\",\"title\":\"$title\"}") }
     for id in ids { let _ = add_to(1, id) }
     for id in ["x", "y"] { let _ = add_to(2, id) }
-    let _ = call("d", "{\"op\":\"play_album\",\"album\":1,\"at\":$at}")
+    let _ = call("d", "{\"op\":\"play_list\",\"list\":{\"kind\":\"album\",\"id\":1},\"at\":$at}")
 }
 
 /// The queue in one line, with the current song in brackets.
@@ -170,10 +170,10 @@ test "playing something else forgets a song that was leaving" {
     provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
         playing(["a", "b"], 0)
         let _ = take_from(1, "a")
-        let _ = call("d", r#"{"op":"play_album","album":2,"at":0}"#)
+        let _ = call("d", r#"{"op":"play_list","list":{"kind":"album","id":2},"at":0}"#)
         repeat("all")
         assert heard(4) == "x y x y"
-        assert call("d", r#"{"op":"play_album","album":9,"at":0}"#) == r#"{"err":"not found"}"#
+        assert call("d", r#"{"op":"play_list","list":{"kind":"album","id":9},"at":0}"#) == r#"{"err":"not found"}"#
         assert queue_now() == "[x] y"
     }
 }
@@ -182,17 +182,18 @@ test "playing something else forgets a song that was leaving" {
 const OLD: str = r#"{"queue":{"songs":[{"id":"a","title":"Feather","artist":"Nujabes","album":"Modal Soul","secs":175,"art":""},{"id":"b","title":"Mystline","artist":"","album":"","secs":0,"art":""}],"at":1,"repeat":"all"},"albums":[{"id":3,"title":"Rain","songs":[{"id":"a","title":"Feather","artist":"Nujabes","album":"Modal Soul","secs":175,"art":""},{"id":"b","title":"Mystline","artist":"","album":"","secs":0,"art":""}]}],"next_id":4,"kept":[{"id":"b","title":"Mystline","artist":"","album":"","secs":0,"art":""}]}"#
 
 test "a library from before this still opens, with nothing lost" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
+    // The version after 0.2.0 also wrote which album was playing. That is forgotten, once.
+    for text in [OLD, OLD.replace("\"repeat\":\"all\"", "\"repeat\":\"all\",\"album\":3,\"leaving\":false")] { provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
         std.sys.Fs.make_dir_all("d")?
-        std.sys.write_text("d/library.json", OLD)?
+        std.sys.write_text("d/library.json", text)?
         assert op("load").contains("\"ok\"") && !std.sys.Fs.exists("d/library.json.damaged")?
         let s = load_state("d")?
         assert s.albums.len() == 1 && s.albums[0].songs.len() == 2 && s.next_id == 4
         assert s.kept.len() == 1 && s.kept[0].id == "b"
         assert queue_now() == "a [b]" && s.queue.repeat == .All
         // It follows the album from the next time that is played.
-        let _ = call("d", r#"{"op":"play_album","album":3,"at":0}"#)
+        let _ = call("d", r#"{"op":"play_list","list":{"kind":"album","id":3},"at":0}"#)
         let _ = add_to(3, "c")
         assert queue_now() == "[a] b c"
-    }
+    } }
 }

@@ -6,11 +6,13 @@ namespace acomusic
 pub enum Request {
     Load
     Play { songs: Vec<Song>, at: u64 }
-    /// Plays an album from song `at`. The queue then follows the album.
-    PlayAlbum { album: u64, at: u64 }
+    /// Plays an album or the Offline page from song `at`. The queue then follows that list.
+    PlayList { list: Source, at: u64 }
     Next
     Prev { position_ms: u64 }
     Ended
+    /// The current song can't be fetched now.
+    Missing
     Jump { at: u64 }
     Enqueue { song: Song }
     Dequeue { at: u64 }
@@ -107,7 +109,10 @@ fn handle(dir: str, move req: Request) -> str needs { std.sys.Fs, std.sys.Clock,
     }
     let gone: Vec<str> = match req { .LetGo { ids } => ids.clone(), _ => [] }
     let s = stored(try load_state(dir))?
-    let start = apply(mut s, move req)?
+    let start = match req {
+        .Missing => s.queue.pass_over([x.id.clone() for x in s.queue.songs if exists(song_file(dir, x.id, "m4a"))])
+        _ => apply(mut s, move req)?
+    }
     // First, because on a full disk this is what makes room to save.
     for id in gone { if !(s.queue.current() is .Some(now) && now.id == id) { drop_files(dir, id) } }
     stored(try save_state(dir, s))?
@@ -143,11 +148,14 @@ fn stored<T>(move r: Result<T, StoreError>) -> T fails { ApiError } {
 /// Changes the state and says whether the current song should start from the top.
 fn apply(mut s: State, move req: Request) -> bool fails { ApiError } {
     match move req {
-        .Load | .Played | .History { .. } | .Search { .. } | .More { .. } | .Fetch { .. } | .Save { .. } | .Lyrics { .. } => false
+        .Load | .Played | .Missing | .History { .. } | .Search { .. } | .More { .. } | .Fetch { .. } | .Save { .. } | .Lyrics { .. } => false
         .Play { songs, at } => s.queue.play(move songs, at, .None)
-        .PlayAlbum { album, at } => {
-            let i = album_index(s, album)?
-            s.queue.play(s.albums[i].songs.clone(), at, .Some(album))
+        .PlayList { list, at } => {
+            let songs = match list {
+                .Album { id } => s.albums[album_index(s, id)?].songs.clone()
+                .Offline => s.kept.clone()
+            }
+            s.queue.play(move songs, at, .Some(list))
         }
         .Next => s.queue.next()
         .Prev { position_ms } => s.queue.prev(position_ms)
@@ -156,10 +164,18 @@ fn apply(mut s: State, move req: Request) -> bool fails { ApiError } {
         .Enqueue { song } => s.queue.add(move song)
         .Dequeue { at } => { s.queue.drop(at); false }
         .Keep { songs } => {
-            for song in move songs { if !s.kept.any({ x => x.id == song.id }) { s.kept.push(move song) } }
+            for song in move songs {
+                if s.kept.any({ x => x.id == song.id }) { continue }
+                s.queue.join(.Offline, song)
+                s.kept.push(move song)
+            }
             false
         }
-        .LetGo { ids } => { s.kept.retain { x => !ids.contains(x.id) }; false }
+        .LetGo { ids } => {
+            s.kept.retain { x => !ids.contains(x.id) }
+            for id in ids { s.queue.leave(.Offline, id) }
+            false
+        }
         .SetRepeat { mode } => { s.queue.repeat = mode; false }
         .CreateAlbum { title } => {
             s.albums.push(Album { id: s.next_id, title: move title })
@@ -173,21 +189,21 @@ fn apply(mut s: State, move req: Request) -> bool fails { ApiError } {
         }
         .DeleteAlbum { id } => {
             let i = album_index(s, id)?
-            if s.queue.album == .Some(id) { for song in s.albums[i].songs { s.queue.leave(song.id) } }
+            for song in s.albums[i].songs { s.queue.leave(.Album { id }, song.id) }
             s.albums.retain { a => a.id != id }
             false
         }
         .AddSong { album, song } => {
             let i = album_index(s, album)?
             if s.albums[i].songs.any({ x => x.id == song.id }) { return false }
-            if s.queue.album == .Some(album) { s.queue.join(song) }
+            s.queue.join(.Album { id: album }, song)
             s.albums[i].songs.push(move song)
             false
         }
         .RemoveSong { album, song } => {
             let i = album_index(s, album)?
             s.albums[i].remove(song)
-            if s.queue.album == .Some(album) { s.queue.leave(song) }
+            s.queue.leave(.Album { id: album }, song)
             false
         }
     }
