@@ -15,7 +15,7 @@ pub static CUT: AtomicBool = AtomicBool::new(false);
 
 /// What the script's thread needs to know about the app.
 #[derive(Default, Clone)]
-struct Seen { at: Option<usize>, playing: bool, loading: bool, over: bool, pos: f64, lyrics: bool, found: bool, unsaved: usize }
+struct Seen { at: Option<usize>, playing: bool, loading: bool, over: bool, pos: f64, lyrics: bool, found: bool, saved: bool }
 
 fn arg(name: &str) -> Option<String> {
     let args = rune::extra_args();
@@ -80,7 +80,7 @@ fn watch(handle: AppHandle<App>, seen: Arc<Mutex<Seen>>, note: impl Fn(&str) + C
                 at: s.library.at, playing: p.is_playing() && !p.is_loading(), loading: p.is_loading(),
                 pos: p.time(), lyrics: matches!(s.lyrics, Load::Ready(_)),
                 found: matches!(&s.results, Load::Ready(r) if !r.songs.is_empty()),
-                over: p.at_end(), unsaved: s.library.kept.len() - s.library.saved.len(),
+                over: p.at_end(), saved: !s.library.saved.is_empty() && s.library.saved.len() == s.library.kept.len(),
             };
             if i % 5 == 0 {
                 let state = if p.has_failed() { "failed" } else if now.loading { "loading" } else if now.playing { "playing" } else { "still" };
@@ -109,7 +109,7 @@ fn until(seen: &Mutex<Seen>, what: &str) -> Option<String> {
             Some(("playing", n)) => s.playing && s.pos > 0.2 && s.at == n.parse().ok(),
             _ if what == "still" => !s.playing && !s.loading,
             _ if what == "found" => s.found,
-            _ if what == "saved" => s.unsaved == 0,
+            _ if what == "saved" => s.saved,
             _ if what == "over" => s.over && !s.loading && s.pos > 1.0,
             _ => s.lyrics,
         };
