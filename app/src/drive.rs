@@ -119,12 +119,13 @@ fn until(seen: &Mutex<Seen>, what: &str) -> Option<String> {
     while Instant::now() < limit {
         let s = seen.lock().unwrap().clone();
         let done = match what.split_once(' ') {
-            Some(("playing", n)) => s.playing && s.pos > 0.2 && s.at == n.parse().ok(),
+            Some(("playing", n)) => s.playing && s.pos > 0.2 && s.at == Some(n.parse().expect("a number")),
             _ if what == "still" => !s.playing && !s.loading,
             _ if what == "found" => s.found,
             _ if what == "saved" => s.saved,
             _ if what == "over" => s.over && !s.loading && s.pos > 1.0,
-            _ => s.lyrics,
+            _ if what == "lyrics" => s.lyrics,
+            _ => unknown(what),
         };
         if done {
             let took = began.elapsed().as_secs_f64();
@@ -135,6 +136,9 @@ fn until(seen: &Mutex<Seen>, what: &str) -> Option<String> {
     }
     None
 }
+
+/// Stops the run, because a misspelled word would test something else.
+fn unknown(word: &str) -> ! { panic!("unknown word {word:?}") }
 
 fn usage(secs: u64) -> String {
     QUIET.store(true, Relaxed);
@@ -160,14 +164,15 @@ fn act(s: &mut App, tx: &mut Tx, app: &AppHandle<App>, window: Option<u32>, cmd:
         "prev" => s.previous(),
         "seek" => s.seek(rest.parse().expect("seconds")),
         "seek-end" => s.seek(s.playback.duration() - rest.parse::<f64>().expect("seconds")),
-        "repeat" => s.change(Change::Repeat(match rest { "one" => Repeat::One, "all" => Repeat::All, _ => Repeat::Off })),
+        "repeat" => s.change(Change::Repeat(match rest { "one" => Repeat::One, "all" => Repeat::All, "off" => Repeat::Off, _ => unknown(rest) })),
         "page" => {
             let page = match rest {
                 "library" => Page::Library,
                 "offline" => Page::Offline,
                 "album" => Page::Album(s.library.albums[0].id),
                 "history" => Page::History,
-                _ => Page::Search,
+                "search" => Page::Search,
+                _ => unknown(rest),
             };
             s.go(page);
         }
@@ -206,7 +211,7 @@ fn act(s: &mut App, tx: &mut Tx, app: &AppHandle<App>, window: Option<u32>, cmd:
         },
         "open" => s.open = true,
         "side" => {
-            let side = match rest { "lyrics" => Side::Lyrics, "queue" => Side::Queue, "tune" => Side::Tune, _ => Side::Cover };
+            let side = match rest { "lyrics" => Side::Lyrics, "queue" => Side::Queue, "tune" => Side::Tune, "cover" => Side::Cover, _ => unknown(rest) };
             if s.side != side { s.show(side) }
         }
         // `tune -3 125`: semitones and percent.
@@ -215,12 +220,11 @@ fn act(s: &mut App, tx: &mut Tx, app: &AppHandle<App>, window: Option<u32>, cmd:
             s.change(Change::Tune(core::Tune { semitones: semitones.parse().expect("a number"), percent: percent.parse().expect("a number") }));
         }
         // What macOS's own panel was last told.
-        #[cfg(target_os = "macos")]
         "panel" => {
             let right = s.told.as_ref().zip(s.song()).is_some_and(|(told, song)| told.0 == song.id && told.3 == s.playback.speed());
             note(if right { "the panel shows this song" } else { "WRONG: the panel shows something else" });
         }
-        "network" => CUT.store(rest == "off", Relaxed),
+        "network" => CUT.store(match rest { "off" => true, "on" => false, _ => unknown(rest) }, Relaxed),
         "close" => tx.close_window(),
         "menu" => note(&crate::shot::menu().join(", ")),
         "hide" => app.hide(),
@@ -254,7 +258,7 @@ fn act(s: &mut App, tx: &mut Tx, app: &AppHandle<App>, window: Option<u32>, cmd:
         // Answers the system's file window with a file.
         "choose" => crate::shot::choose(rest),
         "albums" => note(&format!("albums {:?}", s.library.albums.iter().map(|a| (a.title.as_str(), a.songs.len())).collect::<Vec<_>>())),
-        "key" => crate::shot::media_key(match rest { "play" => 0, "pause" => 1, "toggle" => 2, "next" => 4, _ => 5 }),
+        "key" => crate::shot::media_key(match rest { "play" => 0, "pause" => 1, "toggle" => 2, "next" => 4, "prev" => 5, _ => unknown(rest) }),
         "cmd" => note(&format!("menu took it: {}", crate::shot::cmd(rest))),
         "quit" => tx.quit(),
         _ => note("UNKNOWN COMMAND"),

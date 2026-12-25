@@ -11,7 +11,8 @@ cd "$(dirname "$0")/.."
 ssh_opts=(-o ConnectTimeout=10 -o ServerAliveInterval=5 -o ServerAliveCountMax=3)
 mac() { ssh -n "${ssh_opts[@]}" "$MAC" "$@"; }
 mac "mkdir -p ~/acomusic-build/$OUT/src"
-rsync -a -e "ssh ${ssh_opts[*]}" --delete --exclude .git --exclude target --exclude .blood --exclude dist ./ "$MAC:acomusic-build/$OUT/src/"
+# New dates for changed files only. With the dates from here, files of another worktree can look older than the last build.
+rsync -a --no-times --checksum -e "ssh ${ssh_opts[*]}" --delete --exclude .git --exclude target --exclude .blood --exclude dist ./ "$MAC:acomusic-build/$OUT/src/"
 # The build runs on its own there and writes "exit N" last, so a dropped connection doesn't hurt it.
 mac "cd ~/acomusic-build/$OUT && nohup sh -c 'caffeinate -i zsh src/scripts/build-mac-remote.sh $OUT $*; echo exit \$?' > build.log 2>&1 &"
 until last=$(mac "tail -1 ~/acomusic-build/$OUT/build.log") && [[ $last == exit* ]]; do sleep 5; done

@@ -6,7 +6,14 @@ use std::{env, path::Path, process::Command};
 fn main() {
     let out = env::var("OUT_DIR").unwrap();
     let core = Path::new(&env::var("CARGO_MANIFEST_DIR").unwrap()).join("../core");
-    println!("cargo:rerun-if-changed={}", core.display());
+    // Not the whole folder: Blood keeps its cache in there, so every build would count as a change.
+    // A new file counts once one of these uses it.
+    for folder in [core.clone(), core.join("yt")] {
+        for file in std::fs::read_dir(folder).unwrap().map(|f| f.unwrap().path()) {
+            if file.extension().is_some_and(|e| e == "blood" || e == "lock") { println!("cargo:rerun-if-changed={}", file.display()) }
+        }
+    }
+    println!("cargo:rerun-if-env-changed=BLOOD");
     let blood = env::var("BLOOD").unwrap_or_else(|_| format!("{}/.blood/toolchains/v0.0.21/blood", env::var("HOME").unwrap()));
     let android = env::var("CARGO_CFG_TARGET_OS").unwrap() == "android";
     let (emit, file, kind) = if android {
