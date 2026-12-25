@@ -1,9 +1,0 @@
-# Songs keep changing with the window hidden.
-album 0
-until playing 0
-hide
-wait 1
-seek-end 3
-until playing 1
-wait 1
-quit

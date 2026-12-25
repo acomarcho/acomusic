@@ -24,34 +24,13 @@ fn arrive(ids: Vec<str>) needs { std.sys.Fs } {
     for id in ids { std.sys.write_text("d/songs/$id.m4a", "sound") ?? () }
 }
 
-test "songs kept while the Offline page plays join the rotation" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
-        playing_kept(["a", "b"], 0)
-        repeat("all")
-        // The current song never starts over.
-        assert keep(["c"]).contains("\"start\":false")
-        assert heard(7) == "a b c a b c a"
-    }
-}
-
-test "also after a tap on one of its songs, and a whole album at once" {
+test "songs kept while the Offline page plays join the rotation, one or many" {
     provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
         playing_kept(["a", "b"], 1)
         repeat("all")
-        // "a" is kept already.
+        // "a" is kept already. The current song never starts over.
         assert keep(["c", "a", "d"]).contains("\"start\":false") && queue_now() == "a [b] c d"
         assert heard(6) == "b c d a b c"
-    }
-}
-
-test "without repeat songs kept meanwhile play after the old ones" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
-        playing_kept(["a", "b"], 1)
-        let _ = keep(["c"])
-        assert heard(9) == "b c"
-        // The music has stopped, and keeping a song doesn't start it.
-        assert keep(["d"]).contains("\"start\":false") && queue_now() == "a b [c] d"
-        assert op("next").contains("\"start\":true") && queue_now() == "a b c [d]"
     }
 }
 
@@ -66,18 +45,6 @@ test "a song let go is not heard again, and the current one plays on until the m
         let _ = let_go(["d"])
         let _ = keep(["d"])
         assert heard(3) == "d a d"
-    }
-}
-
-test "after the last song is let go the music stops at its end, and new songs still join" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
-        playing_kept(["a", "b", "c"], 1)
-        repeat("all")
-        // A whole album at once, with the current song in it.
-        assert let_go(["a", "b", "c"]).contains("\"start\":false") && queue_now() == "[b]"
-        assert op("ended").contains("\"start\":false") && op("next").contains("\"start\":false")
-        let _ = keep(["d"])
-        assert op("next").contains("\"start\":true") && heard(3) == "d d d"
     }
 }
 

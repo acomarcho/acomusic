@@ -1,7 +1,10 @@
-# Music goes on with the window closed, a Dock click brings it back, Cmd+Q quits.
+# Music goes on with the window closed by Cmd+W, a Dock click brings it back, Cmd+Q quits.
 album 0
 until playing 0
-close
+peek
+wait 1
+menu
+cmd w
 wait 2
 seek-end 3
 until playing 1

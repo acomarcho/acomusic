@@ -9,13 +9,14 @@ fn tune(semitones: i32, speed: f64) -> Tune { Tune { pitch: 2f64.powf(f64::from(
 
 /// Plays `secs` of `music`, a function of the time in seconds. `tunes` says how, by the time in the music.
 fn play(secs: f64, music: impl Fn(f64) -> f64, tunes: impl Fn(f64) -> Tune) -> Vec<Frame> {
+    // Worked out once, because the stretcher reads each moment many times.
+    let whole: Vec<f32> = (0..).map(|i| f64::from(i) / RATE).take_while(|t| *t < secs).map(|t| music(t) as f32).collect();
     let mut stretch = Stretch::new(RATE as f32);
     stretch.seek(0.0);
     let (mut out, mut at) = (vec![], 0.0);
     while at < secs * RATE {
         at = stretch.next(tunes(at / RATE), &mut |from, to| for (i, f) in (from..).zip(to) {
-            let t = i as f64 / RATE;
-            *f = if (0.0..secs).contains(&t) { [music(t) as f32; 2] } else { [0.0; 2] };
+            *f = [usize::try_from(i).ok().and_then(|i| whole.get(i)).copied().unwrap_or(0.0); 2];
         }, &mut out);
     }
     out

@@ -721,19 +721,21 @@ mod tests {
     /// Presses `key` and says what happens to `parts` in the frames after: which fade, come twice or go, and which move.
     fn disturbed(rt: &mut Runtime<App>, key: &str, parts: &[&str]) -> (Vec<String>, Vec<String>) {
         // A text may end somewhere else once something appears beside it, so only where it begins counts.
-        let find = |rt: &Runtime<App>, part: &str| rt.elements().into_iter().filter_map(|e: ElementInfo| match (&e.key, &e.text) {
+        let find = |all: &[ElementInfo], part: &str| all.iter().filter_map(|e| match (&e.key, &e.text) {
             (Some(key), _) if key == part => Some((e.opacity, e.rect)),
             (None, Some(text)) if text == part && !e.path.contains("/rows/") => Some((e.opacity, [e.rect[0], e.rect[1], 0.0, 0.0])),
             _ => None,
         }).collect::<Vec<_>>();
-        let before: Vec<_> = parts.iter().map(|part| find(rt, part)).collect();
+        let all = rt.elements();
+        let before: Vec<_> = parts.iter().map(|part| find(&all, part)).collect();
         for (part, found) in parts.iter().zip(&before) { assert!(!found.is_empty(), "no {part} before {key}") }
         press(rt, key);
         let (mut faded, mut moved) = (vec![], vec![]);
         for _ in 0..60 {
             rt.frame(1.0 / 60.0);
+            let all = rt.elements();
             for (part, was) in parts.iter().zip(&before) {
-                let now = find(rt, part);
+                let now = find(&all, part);
                 let shows = |x: &[(f32, [f32; 4])]| x.iter().map(|e| e.0).collect::<Vec<_>>();
                 if shows(&now) != shows(was) { faded.push(part.to_string()) }
                 else if now != *was { moved.push(part.to_string()) }

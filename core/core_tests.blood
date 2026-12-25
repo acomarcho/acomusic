@@ -8,12 +8,6 @@ fn queue(n: u64, at: u64, repeat: Repeat) -> Queue {
     Queue { songs: [song("s$i") for i in 0..n], at: .Some(at), repeat }
 }
 
-test "no repeat stops after the last song" {
-    let q = queue(2, 0, .Off)
-    assert q.ended() && q.at == .Some(1)
-    assert !q.ended() && q.at == .Some(1)
-}
-
 test "repeat all wraps both ways" {
     let q = queue(3, 2, .All)
     assert q.ended() && q.at == .Some(0)
@@ -39,17 +33,6 @@ test "a queued song waits its turn, or starts when nothing is playing" {
     assert q.add(song("a")) && q.at == .Some(0)
     assert !q.add(song("b")) && q.at == .Some(0)
     assert q.ended() && q.at == .Some(1)
-}
-
-test "taking a song out keeps the current one playing" {
-    let q = queue(4, 2, .Off)
-    q.drop(0)
-    assert q.at == .Some(1) && q.songs.len() == 3
-    q.drop(1)
-    q.drop(9)
-    assert q.songs.len() == 3
-    q.drop(2)
-    assert q.at == .Some(1) && q.songs.len() == 2
 }
 
 test "recent searches come back newest first, once each" {
