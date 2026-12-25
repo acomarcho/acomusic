@@ -18,7 +18,7 @@ pub enum Error {
 @derive(std.Json, Eq, Show)
 pub struct Stream { pub url: str, pub bytes: u64, pub version: str = "" }
 
-/// Enough that a run of bad ids is about 1 in 1000.
+/// Enough that a run of only bad ids practically never happens.
 const VISITOR_TRIES: u64 = 10
 
 /// Pages without a new song before [[more]] stops, so one scroll can't turn into a flood of requests.
@@ -110,7 +110,7 @@ fn cover(row: std.json.Value) -> str {
 
 /// The whole song as one AAC file.
 ///
-/// YouTube puts about half of all visitor ids in a group whose links stop with a 403 after 1 MB, on
+/// YouTube puts about a third of all visitor ids in a group whose links stop with a 403 after 1 MB, on
 /// every song. An id never changes group, so `visitor` is replaced until one works. Start with "" and
 /// keep what's in it afterwards.
 pub fn stream(id: str, mut visitor: str) -> Stream needs { http.Client } fails { Error } {

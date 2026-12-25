@@ -9,6 +9,8 @@ unsafe extern "C" {
     fn CGWindowListCreateImage(bounds: CGRect, list: u32, window: u32, image: u32) -> *const c_void;
     fn CGImageGetWidth(image: *const c_void) -> usize;
     fn CGImageGetHeight(image: *const c_void) -> usize;
+    fn CGEventCreateScrollWheelEvent2(source: *const c_void, unit: u32, wheels: u32, down: i32, right: i32, third: i32) -> *const c_void;
+    fn CGEventSetLocation(event: *const c_void, at: CGPoint);
 }
 #[link(name = "ImageIO", kind = "framework")]
 unsafe extern "C" {
@@ -22,8 +24,7 @@ unsafe extern "C" {
 pub fn peek(number: u32) {
     // SAFETY: documented AppKit calls on the main thread.
     unsafe {
-        let app: Id = msg_send![class!(NSApplication), sharedApplication];
-        let window: Id = msg_send![app, windowWithWindowNumber: number as NSInteger];
+        let window = this(number).1;
         let screen: Id = msg_send![class!(NSScreen), mainScreen];
         let area: CGRect = msg_send![screen, visibleFrame];
         let _: () = msg_send![window, setLevel: 3 as NSInteger];
@@ -79,11 +80,6 @@ pub fn mouse(number: u32, x: f64, y: f64, does: &'static [(NSUInteger, NSInteger
 
 /// Turns the wheel `by` points over a place in this app's window. Below zero goes down a list.
 pub fn wheel(number: u32, x: f64, y: f64, by: i32) {
-    #[link(name = "CoreGraphics", kind = "framework")]
-    unsafe extern "C" {
-        fn CGEventCreateScrollWheelEvent2(source: *const c_void, unit: u32, wheels: u32, down: i32, right: i32, third: i32) -> *const c_void;
-        fn CGEventSetLocation(event: *const c_void, at: CGPoint);
-    }
     extern "C" fn run(what: *mut c_void) {
         // SAFETY: the box made below, used once.
         let (number, x, y, by) = *unsafe { Box::from_raw(what.cast::<(u32, f64, f64, i32)>()) };
@@ -355,8 +351,8 @@ pub fn window(number: u32, path: &str) -> Result<String, String> {
     let null = CGRect { origin: CGPoint { x: f64::INFINITY, y: f64::INFINITY }, size: CGSize { width: 0.0, height: 0.0 } };
     let url = CFURL::from_file_system_representation(path.as_bytes(), false).ok_or("bad path")?;
     let kind = CFString::from_str("public.png");
-    // SAFETY: plain CoreGraphics calls with live arguments; null results are checked. The process
-    // exits right after a shot, so the image is not released.
+    // SAFETY: plain CoreGraphics calls with live arguments; null results are checked. The image is
+    // never released: a scripted run ends soon.
     unsafe {
         let image = CGWindowListCreateImage(null, ONLY_THIS_WINDOW, number, NO_SHADOW);
         if image.is_null() {

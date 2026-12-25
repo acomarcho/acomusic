@@ -39,10 +39,6 @@ pub struct Play {
     pub at_ms: u64
 }
 
-pub fn Album.remove(mut a: Album, id: str) {
-    a.songs.retain { x => x.id != id }
-}
-
 /// True when every word of `query` appears in the title, artist or album, ignoring case.
 pub fn Song.matches(s: Song, query: str) -> bool {
     let text = std.text.lower("${s.title} ${s.artist} ${s.album}")

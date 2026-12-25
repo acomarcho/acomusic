@@ -8,8 +8,7 @@ use crate::{App, Load, Page, Sheet, Side, core::{self, Change, Found, Song, Sour
 use std::io::Write;
 
 fn songs() -> Vec<Song> {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/songs.json");
-    core::read_songs(&std::fs::read_to_string(path).unwrap_or_default())
+    core::read_songs(include_str!("../fixtures/songs.json"))
 }
 
 /// What a test run gets instead of YouTube: `1.json` in the folder `ACOMUSIC_SEARCHES` for the first

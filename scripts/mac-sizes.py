@@ -17,7 +17,7 @@ for line in open(sys.argv[1], errors="replace"):
     elif part == "Symbols:" and len(f) >= 3 and f[0].startswith("0x"):
         name = re.sub(r"^\[ *\d+\] ", "", f[2])
         size = int(f[1], 16)
-        # Rust mangling: `Cs<hash>_9rune_text` holds the crate; the last one is usually the owner's.
+        # Rust mangling: `Cs<hash>_9rune_text` holds the crate; the first one is where the code was written.
         crate = re.findall(r"C(?:s[0-9A-Za-z]*_)?(\d+)([a-z_][a-z0-9_]*)", name)
         legacy = re.match(r"_*ZN(\d+)([A-Za-z_]\w*)", name)
         if crate:
