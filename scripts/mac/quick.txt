@@ -1,0 +1,72 @@
+# Songs that are on the Mac, skipped quickly. Each time, sound should come right after the last press.
+peek
+keep-album
+until saved
+network off
+album 0
+until playing 0
+wait 0.6
+next
+wait 0.15
+next
+until playing 2
+wait 0.6
+album 0
+until playing 0
+wait 0.6
+next
+wait 0.15
+next
+until playing 2
+wait 0.6
+album 0
+until playing 0
+wait 0.6
+next
+wait 0.15
+next
+until playing 2
+wait 0.6
+album 0
+until playing 0
+wait 0.6
+next
+wait 0.15
+next
+until playing 2
+wait 0.6
+album 0
+until playing 0
+wait 0.6
+next
+wait 0.15
+next
+until playing 2
+wait 0.6
+# Ten presses, then only the last song may play on.
+repeat all
+album 0
+until playing 0
+wait 0.6
+next
+wait 0.1
+next
+wait 0.1
+next
+wait 0.1
+next
+wait 0.1
+next
+wait 0.1
+next
+wait 0.1
+next
+wait 0.1
+next
+wait 0.1
+next
+wait 0.1
+next
+until playing 1
+wait 3
+quit

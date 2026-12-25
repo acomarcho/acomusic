@@ -191,7 +191,8 @@ impl Playback {
         let wanted = Wanted { latest: self.id.clone(), id, presses: self.presses.clone() };
         let (song, handle) = (song.id.clone(), handle.clone());
         std::thread::spawn(move || {
-            if hurried { std::thread::sleep(SKIM) }
+            // One that is here asks nobody, so it starts at once.
+            if hurried && !core::cover_file(&song).with_extension("m4a").exists() { std::thread::sleep(SKIM) }
             get(&song, &wanted, &handle);
         });
     }
