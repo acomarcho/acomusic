@@ -1,0 +1,48 @@
+namespace acomusic
+
+/// A song is kept while LRCLIB answers with `status` and `body`. YouTube has the sound but no lyrics.
+fn keep_while(status: u16, body: str) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("d")?
+    provide { http.Client.Stub(.empty()), OneSong } {
+        acomusic.yt.only_sound(status, body)
+        http.ClientStubCtrl.on_get("/cover", 200, "a picture")
+        let _ = call("d", "{\"op\":\"keep\",\"songs\":[${json(ID)}]}")
+        for _ in 0..6 { let _ = call("d", "{\"op\":\"save\",\"song\":${json(ID)}}") }
+    }
+    assert std.sys.Fs.exists("d/songs/$ID.m4a")?
+}
+
+/// What opening the lyrics answers once LRCLIB has them.
+fn lyrics_later() -> str needs { std.sys.Fs, std.sys.Clock } {
+    provide { http.Client.Stub(.empty()) } {
+        acomusic.yt.only_sound(200, acomusic.yt.LRCLIB)
+        call("d", "{\"op\":\"lyrics\",\"song\":${json(ID)}}")
+    }
+}
+
+test "a kept song gets its lyrics later when LRCLIB was busy or broken" {
+    let answers: Vec<(u16, str)> = [
+        (429, "{\"message\":\"slow down\",\"name\":\"TooManyRequests\",\"statusCode\":429}"),
+        (500, "{\"message\":\"oops\",\"name\":\"UnknownError\",\"statusCode\":500}"),
+        (503, "<html>busy</html>"),
+    ]
+    for (status, body) in answers {
+        provide { std.sys.MemFs, std.sys.Clock.Test } {
+            keep_while(status, body)?
+            assert std.sys.Fs.read_text("d/songs/$ID.lyrics")? == ""
+            assert lyrics_later().contains("contempt for matrimony")
+            assert std.sys.Fs.read_text("d/songs/$ID.lyrics")?.contains("contempt for matrimony")
+        }
+    }
+}
+
+/// 400 is for a song without a length, or longer than an hour.
+test "a kept song LRCLIB doesn't have is known to have no lyrics" {
+    for status in [404u16, 400] {
+        provide { std.sys.MemFs, std.sys.Clock.Test } {
+            keep_while(status, "{\"message\":\"no\",\"name\":\"No\",\"statusCode\":$status}")?
+            assert std.sys.Fs.read_text("d/songs/$ID.lyrics")?.contains("\"lines\":[]")
+            assert !lyrics_later().contains("contempt")
+        }
+    }
+}

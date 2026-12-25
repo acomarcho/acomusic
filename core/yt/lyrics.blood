@@ -62,7 +62,9 @@ fn from_lrclib(song: acomusic.Song) -> Lyrics needs { http.Client } fails { Erro
     std.url.encode_component(mut url, song.artist)
     let r = send(http.ClientRequest.get(url), "")?
     let none = Lyrics { synced: false, source: "", lines: [] }
-    if r.status == 404 { return none }
+    // 400 is its answer to a song without a length, or longer than an hour.
+    if r.status == 404 || r.status == 400 { return none }
+    if !r.is_ok() { fail .Network { why: "LRCLIB status ${r.status}" } }
     let reply = parse(r)?
     if text(reply, "syncedLyrics") is .Some(lrc) {
         return Lyrics { synced: true, source: "LRCLIB", lines: from_lrc(lrc) }
