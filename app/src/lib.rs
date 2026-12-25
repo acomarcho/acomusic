@@ -32,7 +32,7 @@ use player::Playback;
 use saver::Saver;
 use words::Words;
 use rune::{AppHandle, AppSpec, FileDialogOptions, FileHandle, Image, ImageCache, Key, KeyEvent, MediaKey, TextEdit, Titlebar, Tx};
-use std::{cell::RefCell, collections::HashMap, io::Read, sync::Arc, time::{Duration, Instant}};
+use std::{cell::RefCell, collections::{HashMap, HashSet}, io::Read, sync::Arc, time::{Duration, Instant}};
 
 #[derive(Clone, Copy, PartialEq, Default)]
 pub enum Page {
@@ -117,6 +117,8 @@ pub struct App {
     covers: ImageCache,
     /// Covers by link and size, with when each was asked for.
     held: RefCell<HashMap<(String, u32), (Image, Instant)>>,
+    /// The covers asked for since everything was last drawn anew.
+    drawn: RefCell<HashSet<(String, u32)>>,
     pub search_id: u64,
     tick: (u64, Option<usize>),
     /// What macOS was last told: song, playing, length, speed, position, and when.
@@ -161,6 +163,7 @@ impl App {
             sure: false,
             refused: 0,
             held: RefCell::default(),
+            drawn: RefCell::default(),
             search_id: 0,
             tick: (0, None),
             #[cfg(target_os = "macos")]
@@ -533,11 +536,7 @@ impl App {
         let px = match size * scale { 0.0..=160.0 => 160, 160.0..=384.0 => 384, _ => 544 };
         let key = (song.art.clone(), px);
         let mut held = self.held.borrow_mut();
-        if held.len() > COVERS_HELD {
-            let mut ages: Vec<Instant> = held.values().map(|(_, asked)| *asked).collect();
-            ages.sort_unstable();
-            held.retain(|_, (_, asked)| *asked > ages[COVERS_HELD / 2]);
-        }
+        self.drawn.borrow_mut().insert(key.clone());
         // A cover that didn't download gets another chance, but not on every frame.
         if let Some((image, asked)) = held.get(&key) && image.error().is_some() && asked.elapsed() > RETRY {
             self.covers.evict(image.id());
@@ -557,6 +556,18 @@ impl App {
         });
         image.size().is_some().then(|| image.pixels().clone())
     }
+
+    /// Before everything is drawn again: lets go of old covers if there are many, but never of one that was just on screen.
+    /// It would be fetched again at once, push out another one, and so on without an end.
+    pub fn drop_covers(&self) {
+        let (mut held, mut drawn) = (self.held.borrow_mut(), self.drawn.borrow_mut());
+        if held.len() > COVERS_HELD {
+            let mut ages: Vec<Instant> = held.values().map(|(_, asked)| *asked).collect();
+            ages.sort_unstable();
+            held.retain(|key, (_, asked)| drawn.contains(key) || *asked > ages[COVERS_HELD / 2]);
+        }
+        drawn.clear();
+    }
 }
 
 /// "1 album", "2 albums".
@@ -573,7 +584,7 @@ const IMPORT_MAX: u64 = 4 << 20;
 /// Rows left below the ones in view when more are asked for. A page takes about half a second.
 const AHEAD: usize = 8;
 const NOTICE: Duration = Duration::from_secs(4);
-/// Enough for every cover in sight. Past this the older half goes, to be fetched again when needed.
+/// Past this the older half goes, except what is in sight, to be fetched again when needed.
 const COVERS_HELD: usize = 100;
 /// Seconds of listening before a song counts as played.
 const NOTED: f64 = 5.0;

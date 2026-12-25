@@ -29,6 +29,7 @@ struct Frame {
 }
 
 pub fn root(s: &App, cx: &mut Cx<App>) -> El {
+    s.drop_covers();
     let (width, height) = cx.window_size();
     let [top, right, bottom, left] = cx.safe_area();
     // The window's buttons sit on the page on a Mac, except in full screen.

@@ -2,18 +2,19 @@
 use super::*;
 use crate::tests::Alone;
 use rune::{Env, Runtime};
+use std::{collections::HashMap, time::Instant};
 
 const SIZES: [(f32, f32); 2] = [(412.0, 892.0), (1080.0, 760.0)];
 const MANY: usize = 300;
 
-/// Every album has a cover of its own.
+/// Every album has a cover of its own, at an address that turns everyone away.
 fn stocked(size: (f32, f32), count: usize) -> (App, Alone) {
     let (mut app, one) = crate::tests::app(size);
     let song = crate::core::read_songs(include_str!("../../fixtures/songs.json"))[0].clone();
     app.library = Default::default();
     app.library.albums = (0..count).map(|i| {
         let mut x = song.clone();
-        (x.id, x.art) = (format!("song{i}"), format!("https://yt3.googleusercontent.com/{i:04}=w544-h544-l90-rj"));
+        (x.id, x.art) = (format!("song{i}"), format!("https://127.0.0.1:1/{i:04}=w544-h544-l90-rj"));
         Album { id: i as _, title: format!("Album {i}"), songs: vec![x] }
     }).collect();
     app.page = Page::Library;
@@ -27,9 +28,13 @@ fn draw(rt: &mut Runtime<App>, frames: usize) {
     }
 }
 
-/// When each cover was asked for. One that was let go and asked for again has a new time.
-fn asked(s: &App) -> std::collections::HashMap<String, std::time::Instant> {
-    s.held.borrow().iter().map(|((url, _), (_, at))| (url.clone(), *at)).collect()
+fn asked(s: &App) -> HashMap<(String, u32), Instant> { s.held.borrow().iter().map(|(key, (_, at))| (key.clone(), *at)).collect() }
+
+/// Draws a few more times and says how many covers were asked for again. One that failed long enough ago may be.
+fn asked_again(rt: &mut Runtime<App>) -> usize {
+    let first = asked(&rt.state);
+    draw(rt, 5);
+    asked(&rt.state).iter().filter(|(key, at)| first.get(*key).is_none_or(|was| was != *at && at.duration_since(*was) < crate::RETRY)).count()
 }
 
 fn started(app: App, size: (f32, f32)) -> Runtime<App> {
@@ -47,8 +52,7 @@ fn covers_in_sight_are_asked_for_once_however_many_albums_there_are() {
             let mut rt = started(app, size);
             let first = asked(&rt.state);
             assert!((6..=100).contains(&first.len()), "{size:?}, {name}: {} covers", first.len());
-            draw(&mut rt, 60);
-            assert_eq!(asked(&rt.state), first, "{size:?}, {name}");
+            assert_eq!(asked_again(&mut rt), 0, "{size:?}, {name}");
         }
     }
 }
@@ -59,9 +63,7 @@ fn choosing_an_album_for_a_song_asks_for_covers_once_too() {
         let (mut app, _one) = stocked(size, MANY);
         app.sheet = Sheet::AddTo(app.library.albums[0].songs[0].clone());
         let mut rt = started(app, size);
-        let first = asked(&rt.state);
-        draw(&mut rt, 60);
-        assert_eq!(asked(&rt.state), first, "{size:?}");
+        assert_eq!(asked_again(&mut rt), 0, "{size:?}");
         assert!(rt.find("pick-0").is_some());
     }
 }
@@ -136,5 +138,43 @@ fn a_screen_reader_comes_past_every_album() {
             draw(&mut rt, 30);
         }
         assert_eq!(told.len(), MANY, "{size:?}");
+    }
+}
+
+/// The player's queue and the sheet are in front of the library, and together they show more covers than are held otherwise.
+#[test]
+fn covers_in_sight_stay_when_there_are_more_than_are_held() {
+    for size in [(1500.0, 1400.0), (1200.0, 2600.0)] {
+        let (mut app, _one) = stocked(size, MANY);
+        let other = |from: usize| (from..from + MANY).map(|i| {
+            let mut x = app.library.albums[0].songs[0].clone();
+            (x.id, x.art) = (format!("queue{i}"), format!("https://127.0.0.1:1/{i:04}=w544-h544-l90-rj"));
+            x
+        }).collect::<Vec<_>>();
+        app.library.queue = other(1000);
+        app.library.at = Some(150);
+        (app.open, app.side) = (true, Side::Queue);
+        app.sheet = Sheet::AddTo(app.library.queue[0].clone());
+        let mut rt = started(app, size);
+        show(&mut rt, "album-150");
+        let count = asked(&rt.state).len();
+        assert!(count > 100, "{size:?}: only {count} covers");
+        assert_eq!(asked_again(&mut rt), 0, "{size:?}: of {count}");
+    }
+}
+
+/// Scrolling through everything doesn't keep it all, once something is drawn anew.
+#[test]
+fn covers_out_of_sight_are_let_go() {
+    for size in SIZES {
+        let (app, _one) = stocked(size, MANY);
+        let mut rt = started(app, size);
+        for key in ["album-50", "album-100", "album-150", "album-200", "album-250", "album-299"] {
+            rt.update(|_, tx| tx.scroll_into_view(key));
+            for _ in 0..90 { rt.frame(1.0 / 60.0) }
+        }
+        draw(&mut rt, 2);
+        let held = asked(&rt.state).len();
+        assert!(held <= 150, "{size:?}: {held}");
     }
 }
