@@ -5,8 +5,10 @@ namespace acomusic.yt
 
 @derive(Eq, Show)
 pub enum Error {
-    /// The request didn't get through, or the server answered with an error status.
+    /// The request didn't get through, or the reply is an error status or unreadable.
     Network { why: str }
+    /// YouTube takes this network for a bot's. The song plays later, or on another network.
+    Away
     /// YouTube won't play this song. `why` is its own message.
     Refused { why: str }
     /// The reply isn't in the shape we know, so YouTube probably changed it.
@@ -20,6 +22,9 @@ pub struct Stream { pub url: str, pub bytes: u64, pub version: str = "" }
 
 /// Enough that a run of bad ids is about 1 in 1000.
 const VISITOR_TRIES: u64 = 10
+
+/// Ids in one go that YouTube takes for a bot's. It then turns the whole network away, and asking more makes it worse.
+const BOT_TRIES: u64 = 2
 
 /// Pages without a new song before [[more]] stops, so one scroll can't turn into a flood of requests.
 const STALE_PAGES: u64 = 3
@@ -114,9 +119,24 @@ fn cover(row: std.json.Value) -> str {
 /// every song. An id never changes group, so `visitor` is replaced until one works. Start with "" and
 /// keep what's in it afterwards.
 pub fn stream(id: str, mut visitor: str) -> Stream needs { http.Client } fails { Error } {
+    let bots: u64 = 0
+    try { try_ids(id, mut visitor, mut bots)? } catch {
+        // YouTube may turn a network away with an error status too.
+        Error.Network { why } => if bots > 0 { fail .Away } else { fail .Network { why } }
+        e => fail e
+    }
+}
+
+/// `bots` counts the ids that YouTube took for a bot's.
+fn try_ids(id: str, mut visitor: str, mut bots: u64) -> Stream needs { http.Client } fails { Error } {
     for _ in 0..VISITOR_TRIES {
         if visitor.is_empty() { visitor = acomusic.yt.visitor()? }
-        if link(id, visitor)? is .Some(s) && reaches_end(s)? { return s }
+        if link(id, visitor)? is .Some(s) {
+            if reaches_end(s)? { return s }
+        } else {
+            bots += 1
+            if bots == BOT_TRIES { fail .Away }
+        }
         visitor = ""
     }
     fail .Changed { what: "audio links stop early" }

@@ -38,6 +38,8 @@ pub enum Request {
     More { next: str, have: Vec<str> }
     /// Gets the next piece of a song. The app reads the file itself.
     Fetch { id: str }
+    /// Someone pressed play, so YouTube may be asked at once even if it turned this network away.
+    AskAgain
     /// Songs to have offline, and songs not to.
     Keep { songs: Vec<Song> }
     LetGo { ids: Vec<str> }
@@ -93,6 +95,7 @@ fn trouble(why: acomusic.yt.Error) -> str {
         } else {
             "{\"err\":\"can't reach YouTube\"}"
         }
+        .Away => "{\"err\":\"YouTube is turning this network away, try again later\"}"
         .Refused { why } => "{\"err\":${std.json.encode(why)},\"refused\":true}"
         // For this song at least, so the rest of an album goes on.
         .Changed { .. } => "{\"err\":\"YouTube changed something\",\"refused\":true}"
@@ -118,6 +121,11 @@ fn handle(dir: str, move req: Request) -> str needs { std.sys.Fs, std.sys.Clock,
         .Fetch { id } => return std.json.encode(got(try fetch(dir, id))?)
         .Save { song } => return std.json.encode(got(try save_song(dir, song))?)
         .Lyrics { song } => return std.json.encode(online(try lyrics(dir, song))?)
+        _ => {}
+    }
+    match req {
+        .AskAgain => { ask_again(dir); return "null" }
+        .Play { .. } | .PlayList { .. } | .Jump { .. } => ask_again(dir)
         _ => {}
     }
     let gone: Vec<str> = match req { .LetGo { ids } => ids.clone(), _ => [] }
@@ -161,7 +169,7 @@ fn stored<T>(move r: Result<T, StoreError>) -> T fails { ApiError } {
 /// Changes the state and says whether the current song should start from the top.
 fn apply(mut s: State, move req: Request) -> bool fails { ApiError } {
     match move req {
-        .Load | .Played | .Missing | .Export { .. } | .History { .. } | .Search { .. } | .More { .. } | .Fetch { .. } | .Save { .. } | .Lyrics { .. } => false
+        .Load | .Played | .Missing | .Export { .. } | .History { .. } | .Search { .. } | .More { .. } | .Fetch { .. } | .AskAgain | .Save { .. } | .Lyrics { .. } => false
         .Play { songs, at } => s.queue.play(move songs, at, .None)
         .PlayList { list, at } => {
             let songs = match list {

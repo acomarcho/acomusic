@@ -40,7 +40,7 @@ fn is_id(id: str) -> bool {
 }
 
 /// Adds the next piece of a song to its file. Does nothing when the song is whole.
-pub fn fetch(dir: str, id: str) -> Piece needs { std.sys.Fs, http.Client } fails { SongError } {
+pub fn fetch(dir: str, id: str) -> Piece needs { std.sys.Fs, std.sys.Clock, http.Client } fails { SongError } {
     if !is_id(id) { fail .BadId }
     if whole(dir, id) is .Some(done) { return done }
     let got = try { grow(dir, id)? } catch {
@@ -70,7 +70,7 @@ fn whole(dir: str, id: str) -> Option<Piece> needs { std.sys.Fs } {
     .Some(Piece { file, have: bytes, bytes })
 }
 
-fn grow(dir: str, id: str) -> Piece needs { std.sys.Fs, http.Client } fails { SongError } {
+fn grow(dir: str, id: str) -> Piece needs { std.sys.Fs, std.sys.Clock, http.Client } fails { SongError } {
     let file = song_file(dir, id, "part")
     try {
         std.sys.Fs.make_dir_all(std.path.join(dir, "songs"))?
@@ -128,12 +128,48 @@ fn saved_link(dir: str, id: str) -> Option<acomusic.yt.Stream> needs { std.sys.F
     .Some(std.json.decode<acomusic.yt.Stream>(text) ?? return .None)
 }
 
+/// While YouTube takes this network for a bot's: how often it said so, and until when it isn't asked.
+@derive(std.Json)
+struct Away { times: u64, until_ms: i64 }
+
+/// So often YouTube is asked soon again, by the player and the saver together. Then it is left alone for a while,
+/// because hundreds of questions in an hour can get a network blocked for longer.
+const AWAY_TIMES: u64 = 5
+const AWAY_SOON_MS: i64 = 3000
+const AWAY_MS: i64 = 600_000
+
+fn away_file(dir: str) -> str { std.path.join(dir, "away") }
+
+/// Someone pressed play, perhaps on another network, so YouTube may be asked at once.
+pub fn ask_again(dir: str) needs { std.sys.Fs } { std.sys.Fs.remove(away_file(dir)) ?? () }
+
 /// Only some visitor ids give links that play to the end, so a good one is kept for next time.
-fn new_link(dir: str, id: str) -> acomusic.yt.Stream needs { std.sys.Fs, http.Client } fails { SongError, std.sys.IoError } {
+fn new_link(dir: str, id: str) -> acomusic.yt.Stream needs { std.sys.Fs, std.sys.Clock, http.Client } fails { SongError, std.sys.IoError } {
+    let now = std.sys.Clock.wall().ns / 1_000_000
+    let old = std.sys.Fs.read_text(away_file(dir)) ?? ""
+    let times: u64 = 0
+    if (try std.json.decode<Away>(old)).ok() is .Some(away) {
+        // Someone may have set the clock back.
+        if now < away.until_ms && away.until_ms - now <= AWAY_MS { fail .YouTube { why: .Away } }
+        times = away.times
+    }
+    // Written before asking, so nobody else asks meanwhile. A press of play may remove it before the answer is here.
+    let turned_away = std.json.encode(Away { times: times + 1, until_ms: now + if times + 1 < AWAY_TIMES { AWAY_SOON_MS } else { AWAY_MS } })
+    let mark = if times > 0 { turned_away.clone() } else { old.clone() }
+    if times > 0 { std.sys.write_text(away_file(dir), mark) ?? () }
     let path = std.path.join(dir, "visitor")
     let known = std.sys.Fs.read_text(path) ?? ""
     let visitor = known.clone()
-    let link = match move (try acomusic.yt.stream(id, mut visitor)) { .Ok(l) => l, .Err(why) => fail .YouTube { why } }
+    let got = try acomusic.yt.stream(id, mut visitor)
+    if (std.sys.Fs.read_text(away_file(dir)) ?? "") == mark {
+        match got {
+            .Err(.Away) => std.sys.write_text(away_file(dir), turned_away) ?? ()
+            // Only the network, so this try doesn't count.
+            .Err(.Network { .. }) => { if times > 0 { std.sys.write_text(away_file(dir), old) ?? () } }
+            _ => ask_again(dir)
+        }
+    }
+    let link = match move got { .Ok(l) => l, .Err(why) => fail .YouTube { why } }
     if visitor != known { std.sys.write_text(path, visitor) ?? () }
     std.sys.write_text(song_file(dir, id, "link"), std.json.encode(link))?
     link
@@ -175,7 +211,7 @@ fn tidy(dir: str, state: State, busy: str, room: u64) -> u64 needs { std.sys.Fs 
 }
 
 /// One step of getting a song to keep: its next piece, and with the last one its cover and lyrics.
-pub fn save_song(dir: str, song: Song) -> Piece needs { std.sys.Fs, http.Client } fails { SongError } {
+pub fn save_song(dir: str, song: Song) -> Piece needs { std.sys.Fs, std.sys.Clock, http.Client } fails { SongError } {
     let got = fetch(dir, song.id)?
     if got.have == got.bytes && !exists(song_file(dir, song.id, "lyrics")) { save_extras(dir, song)? }
     // Someone may have let go of it during this step, when its file was in use.

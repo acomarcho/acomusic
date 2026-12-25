@@ -307,6 +307,9 @@ pub fn played() -> Result<(), Trouble> {
     call(json!({ "op": "played" }), |_| Some(()))
 }
 
+/// Someone pressed play, perhaps on another network. YouTube may be asked at once, even if it just turned us away.
+pub fn ask_again() { call(json!({ "op": "ask_again" }), |_| Some(())).ok(); }
+
 pub fn history(query: &str) -> Result<Vec<Play>, Trouble> {
     call(json!({ "op": "history", "query": query }), |n| {
         Some(list(n, |p| Some(Play { song: Song::read(p.get("song")?)?, at_ms: p.get("at_ms")?.as_u64()? })))

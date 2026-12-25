@@ -102,7 +102,7 @@ test "killed between the last piece and the new name" {
 
 test "an id can't reach outside its folder" {
     for id in ["../../../a", "", "a/b/c/d/e/f", "aaaaaaaaaa.", "aaaaaaaaaaaa"] {
-        provide { std.sys.MemFs, http.Client.Stub(.empty()) } {
+        provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
             assert (try fetch("d", id)).err() == .Some(.BadId)
         }
     }
