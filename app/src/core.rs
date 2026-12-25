@@ -164,7 +164,8 @@ fn yes(n: Node<'_>, key: &str) -> bool {
 }
 
 fn list<T>(n: Node<'_>, f: impl Fn(Node<'_>) -> Option<T>) -> Vec<T> {
-    (0..).map_while(|i| n.index(i)).filter_map(f).collect()
+    // Not with `index`, which walks from the start each time: with 5,000 plays each letter typed in the history took 39 ms.
+    n.iter_array().into_iter().flatten().filter_map(f).collect()
 }
 
 impl Song {
@@ -377,3 +378,6 @@ pub fn lyrics(song: &Song) -> Result<Lyrics, Trouble> {
     }
     call(json!({ "op": "lyrics", "song": song.json() }), read)
 }
+
+#[cfg(test)]
+mod tests;
