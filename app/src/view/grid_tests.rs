@@ -171,7 +171,7 @@ fn covers_out_of_sight_are_let_go() {
         let mut rt = started(app, size);
         for key in ["album-50", "album-100", "album-150", "album-200", "album-250", "album-299"] {
             rt.update(|_, tx| tx.scroll_into_view(key));
-            for _ in 0..90 { rt.frame(1.0 / 60.0) }
+            for _ in 0..90 { rt.frame(1.0 / 60.0); }
         }
         draw(&mut rt, 2);
         let held = asked(&rt.state).len();
