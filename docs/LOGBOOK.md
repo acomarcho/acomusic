@@ -574,3 +574,44 @@ With the window strip and the new pitch and speed page in.
 **Runs that failed on the way:** an emulator was too slow to show the app, or was still shutting down from the run before, three times. When that happens, the test's own `sleep` stays behind and `all.sh` hangs until it is stopped. Once, with the old pitch and speed page, the app saved its file during the taps with nothing changed in it. Not explained, and it didn't happen again with the new page.
 
 Not checked: a real phone, a real hand on the Mac, and VoiceOver or TalkBack themselves. The tests read the lists that these two read. A headless test can't guard the screen reader part, only the Mac and Android ones do.
+
+# Only what changes is animated (2026-12-25)
+
+## Goal
+From the cover to the lyrics, the title, position line, times and buttons faded out and in again. Only the part that really changes may.
+
+## Cause
+Rune knows an element by its place in the tree: its keys, or its number among its siblings where it has no key. An element in a new place is a new one, and by default Rune fades in what is new and fades out what is gone, in about 0.3 s.
+
+`now_playing` built a different tree for the cover than for the other views. So the same controls had another place, and Rune faded out one set and faded in a second one. Going between two views beside each other (lyrics and queue on a phone) was already right, which is why it looked random. While both sets were there, the phone's controls also slid 24 points.
+
+The view function runs for the whole window on every change. That is how Rune works and costs little; it then compares, and only touches what differs. So the fix is the tree and not less rendering.
+
+## Fix
+- One tree for all views: header, middle, controls. Only the middle has a key per view, so one view fades into the next.
+- In a wide window the cover and controls keep their place in the tree too. They slide over to make room, and stay put between lyrics, queue and pitch.
+- The artist's line has the same shape with and without the small pitch and speed values beside it.
+- **The other way round:** from Search to Library the search icon *became* the word "Library", which slid over from there, because both were child 0. The headers and empty pages have keys now.
+
+## Rule
+What stays on screen keeps its place in the tree, whatever is around it. What only happens to be in the same place gets a key. In debug builds Rune warns about it: "unkeyed sibling shift".
+
+## What looks different at rest
+Nothing on a phone (18 screens, no pixel differs). In a wide window the controls are right under the cover, as they already were beside the lyrics, and not at the bottom of the window. The pitch panel is in the middle of the column the lyrics use.
+
+## Looked at
+Each switch, frame by frame, on a phone and in a wide window: which elements fade, come, go or move.
+
+| Switch | What changes |
+|---|---|
+| Between cover, lyrics, queue and pitch, every way | the middle, and the dot under the button |
+| Open and close the player | the player, as one layer. The page and tabs behind it don't change |
+| Search, Library, History, with and without content | the page. The tabs and small player stay |
+| Library to an album and back | the page, but not the frame of its header |
+| "Add to" sheet, repeat, a changed pitch | the sheet, the dot, the value |
+
+## Tests
+- `only_the_middle_of_the_player_changes_with_its_view`: 14 switches, two sizes, with and without a changed pitch. Looks at 14 parts in each of 60 frames. On the old code 9 of them fade.
+- `a_tab_changes_the_page_and_nothing_slides`: the three tabs, with and without content.
+
+A mistake on the way: in a low window the cover was at the left and not in the middle. The pictures of small windows showed it, no test does.
