@@ -140,12 +140,12 @@ pub fn tick(t: Theme, on: bool) -> El {
 /// Title over a dimmer second line, both cut to one line.
 pub fn names(t: Theme, title: &str, under: &str) -> El { names_and(t, title, under, None) }
 
-/// The same, with something small at the end of the second line.
+/// The same, with something small at the end of the second line. That can come and go without touching the words.
 pub fn names_and(t: Theme, title: &str, under: &str, end: Option<El>) -> El {
     let lines = col().grow(1.0).min_w(0.0).gap(2.0).child(text(title.to_owned()).font(BODY).color(t.text).truncate());
     if under.is_empty() && end.is_none() { return lines }
     let under = text(under.to_owned()).font(SMALL).color(t.dim).truncate();
-    lines.child(match end { None => under, Some(end) => row().w_full().center_y().gap(M).child(under.grow(1.0).min_w(0.0)).child(end) })
+    lines.child(row().w_full().center_y().gap(M).child(under.grow(1.0).min_w(0.0)).children(end))
 }
 
 /// One song. `end` is whatever sits at the right edge.
@@ -173,7 +173,8 @@ pub fn blank(t: Theme, i: &'static Icon, title: &str, hint: &str, action: Option
     let line = |words: &str, font, color| text(words.to_owned()).font(font).color(color).wrap().align(Align::Center);
     let mut words = col().items_center().gap(S / 2.0).child(line(title, BODY, t.text));
     if !hint.is_empty() { words = words.child(line(hint, SMALL, t.dim)) }
-    let page = col().w_full().grow(1.0).min_h(0.0).center().px(L).pb(XL).gap(M).child(framed(t, i)).child(words);
+    // Its own key, or the words of one empty page slide over to where those of the next one go.
+    let page = col().key(title.to_owned()).w_full().grow(1.0).min_h(0.0).center().px(L).pb(XL).gap(M).child(framed(t, i)).child(words);
     match action { Some(action) => page.child(action), None => page }
 }
 
@@ -199,7 +200,7 @@ pub fn field(
     t: Theme, key: &str, label: &str, i: &'static Icon, edit: &rune::TextEdit,
     get: fn(&mut App) -> &mut rune::TextEdit, submit: fn(&mut App, &mut Tx), clear: fn(&mut App),
 ) -> El {
-    let row = row().w_full().h(HIT).pl(M).gap(M).center_y().radius(RADIUS).fill(t.raised).no_window_drag()
+    let row = row().key("field").w_full().h(HIT).pl(M).gap(M).center_y().radius(RADIUS).fill(t.raised).no_window_drag()
         .child(icon(i, ICON).color(t.dim))
         .child(
             rune::text_input(edit, BODY).key(key.to_owned()).label(label.to_owned()).placeholder(label.to_owned(), t.dim).single_line()

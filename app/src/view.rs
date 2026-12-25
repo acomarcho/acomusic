@@ -328,7 +328,7 @@ fn grid(tiles: impl IntoIterator<Item = El>) -> El {
 
 fn library(s: &App, f: &Frame) -> El {
     let size = tile_size(f);
-    let mut head = row().w_full().h(HIT).center_y().gap(S)
+    let mut head = row().key("title").w_full().h(HIT).center_y().gap(S)
         .child(text("Library").font(TITLE).color(f.t.text).grow(1.0));
     if !s.library.albums.is_empty() {
         head = head.child(button(f.t, "export", "Export albums", &icons::EXPORT, false).on_press(|s: &mut App| s.go(Page::Export)));
@@ -362,7 +362,7 @@ fn export(s: &App, f: &Frame) -> El {
     let count = s.picked.len();
     let all = count == s.library.albums.len();
     let title = if count == 0 { "Export albums".into() } else { albums(count) };
-    let head = row().w_full().h(HIT).center_y().gap(S)
+    let head = row().key("title").w_full().h(HIT).center_y().gap(S)
         .child(button(f.t, "back", "Back", &icons::BACK, true).ml(-EDGE).on_press(|s: &mut App| s.go(Page::Library)))
         .child(text(title).font(TITLE).color(f.t.text).truncate().grow(1.0).min_w(0.0))
         .child(toggle(f.t, "pick-all", if all { "Select none" } else { "Select all" }, &icons::ALL, all).on_press(move |s: &mut App| {
@@ -394,7 +394,7 @@ fn album(s: &App, f: &Frame, id: u64) -> El {
     let title = rune::text_input(&s.album_title, TITLE).key("album-title").label("Album title").placeholder("Album title", f.t.dim).single_line()
         .color(f.t.text).grow(1.0).min_w(0.0)
         .on_edit(|s: &mut App| &mut s.album_title);
-    let mut head = row().w_full().center_y().gap(S)
+    let mut head = row().key("title").w_full().center_y().gap(S)
         .child(button(f.t, "back", "Back", &icons::BACK, true).ml(-EDGE).on_press(|s: &mut App| s.go(Page::Library)))
         .child(title)
         // Deleting takes a second press on the tick, since it can't be undone. A double tap is one press.
@@ -415,7 +415,7 @@ fn album(s: &App, f: &Frame, id: u64) -> El {
 
 fn offline(s: &App, f: &Frame) -> El {
     let count = s.library.kept.len();
-    let mut head = row().w_full().h(HIT).center_y().gap(S)
+    let mut head = row().key("title").w_full().h(HIT).center_y().gap(S)
         .child(button(f.t, "back", "Back", &icons::BACK, true).ml(-EDGE).on_press(|s: &mut App| s.go(Page::Library)))
         .child(text("Offline").font(TITLE).color(f.t.text).grow(1.0));
     if count > 0 {
@@ -566,39 +566,41 @@ fn now_playing(s: &App, f: &Frame) -> El {
     let free = (f.height - f.safe[0] - f.safe[2] - 320.0).clamp(120.0, CARD);
     // Beside the cover the panel is short, so it starts level with it. A phone on its side is too low for that.
     let level = f.wide && s.side == Side::Tune && f.height >= LOW;
-    let words = match s.side {
-        Side::Cover => None,
-        // Beside the cover both start at the column's edge. On a phone they line up with the controls below.
-        Side::Lyrics => Some(col().w_full().grow(1.0).min_h(0.0).px(if f.wide { 0.0 } else { side }).child(lyrics(s, f))),
-        Side::Tune if level => Some(tune::panel(s, f.t)),
-        Side::Tune => Some(col().w_full().grow(1.0).min_h(0.0).px(if f.wide { 0.0 } else { side }).child(tune::page(s, f.t, f.height >= TALL))),
+    // Beside the cover a view starts at the column's edge. On a phone it lines up with the controls below.
+    let edge = if f.wide { 0.0 } else { side };
+    // Each view has its own key, so one fades into the other. Everything around it keeps its place in the tree in every
+    // view: what gets another place is new to Rune, which then fades out the old one and fades in the new one.
+    let view = |key: &str, inside: El| col().key(key.to_owned()).w_full().grow(1.0).min_h(0.0).child(inside);
+    let view = match s.side {
+        Side::Cover if f.wide => None,
+        Side::Cover => Some(view("cover-view", art(free.min(f.width - side * 2.0))).center()),
+        Side::Lyrics => Some(view("lyrics-view", lyrics(s, f)).px(edge)),
+        Side::Tune if level => Some(view("tune-view", tune::panel(s, f.t)).items_center()),
+        Side::Tune => Some(view("tune-view", tune::page(s, f.t, f.height >= TALL)).px(edge)),
         Side::Queue => {
             let mut list = songs(f, "queue-list", List::Queue, s.library.queue.len());
             // In line with the titles above it.
             if s.library.queue.len() == 1 { list = list.child(text(ADD_HERE).font(SMALL).color(f.t.dim).wrap().pt(S).pl(S + COVER + M)) }
-            Some(col().w_full().grow(1.0).min_h(0.0).px(if f.wide { 0.0 } else { side - S }).child(list))
+            Some(view("queue-view", list).px(if f.wide { 0.0 } else { side - S }))
         }
     };
-    let body = match words {
-        // Wide windows have room for both. The pair stays centred.
-        Some(words) if f.wide => {
-            // Never narrower than the five buttons under the cover.
-            let card = ((f.width - side * 2.0 - XL * 2.0) * 0.4).clamp(HIT * 5.0 + S * 4.0, CARD);
-            let left = col().w(card).gap(L).child(art(card.min(free))).child(controls);
-            let width = if s.side == Side::Tune { tune::PANEL } else { COLUMN };
-            let pair = row().w_full().max_w(CARD + XL * 2.0 + width + side * 2.0).px(side).gap(XL * 2.0);
-            if level {
-                let pair = pair.items_start().child(left).child(col().grow(1.0).min_w(0.0).child(words));
-                col().w_full().grow(1.0).min_h(0.0).center().child(pair)
-            } else {
-                pair.grow(1.0).min_h(0.0).center_y().child(left).child(col().grow(1.0).min_w(0.0).h_full().child(words))
-            }
-        }
-        // The words stay in the same place of the tree, or a text box in there loses the keyboard as soon as it shows.
-        Some(words) => col().w_full().grow(1.0).min_h(0.0).gap(L).items_center().child(words)
-            .children((!f.keyboard).then(|| col().w_full().px(side).items_center().child(controls))),
-        None => col().w_full().grow(1.0).min_h(0.0).px(side).gap(L).items_center()
-            .child(el().w_full().grow(1.0).min_h(0.0).center().child(art(free.min(f.width - side * 2.0)))).child(controls),
+    let body = col().key("body").w_full().grow(1.0).min_h(0.0).items_center();
+    let body = if f.wide {
+        // Wide windows have room for both. The pair stays centred, and as wide with every view, so the cover stays put.
+        // Never narrower than the five buttons under the cover.
+        let card = if view.is_none() { CARD } else { ((f.width - side * 2.0 - XL * 2.0) * 0.4).clamp(HIT * 5.0 + S * 4.0, CARD) };
+        let left = col().key("left").w(card).gap(L).child(art(card.min(free))).child(controls);
+        // In a low window the cover is narrower than the controls.
+        let left = if view.is_none() { left.items_center() } else { left };
+        let pair = row().key("pair").w_full().max_w(CARD + XL * 2.0 + COLUMN + side * 2.0).px(side).gap(XL * 2.0).justify_center();
+        let pair = if level { pair.items_start() } else { pair.grow(1.0).min_h(0.0).center_y() };
+        body.justify_center().child(pair.child(left).children(view.map(|view| {
+            let right = col().key("right").grow(1.0).min_w(0.0).child(view);
+            if level { right } else { right.h_full() }
+        })))
+    } else {
+        body.gap(L).child(col().key("middle").w_full().grow(1.0).min_h(0.0).children(view))
+            .children((!f.keyboard).then(|| col().key("controls").w_full().px(side).items_center().child(controls)))
     };
     col().key("now").absolute(0.0, 0.0).w_full().h_full().fill(f.t.bg).items_center().gap(L)
         .pt(f.safe[0] + S).pr(f.safe[1]).pb(f.safe[2] + L).pl(f.safe[3])
@@ -681,14 +683,132 @@ fn add_to(s: &App, f: &Frame, song: &Song) -> El {
 #[cfg(all(test, feature = "dev"))]
 mod tests {
     use super::*;
-    use rune::{AppSpec, Env, Runtime, TitlebarAction};
+    use rune::{AppSpec, ElementInfo, Env, Runtime, TitlebarAction};
+
+    /// A phone, and a window with room for two columns.
+    const SIZES: [(f32, f32); 2] = [(412.0, 892.0), (1080.0, 760.0)];
+
+    /// An app with three songs in the queue. Nothing in it asks the network.
+    fn queued() -> App {
+        let mut app = App::new(rune::App::new(AppSpec::without_init("acomusic", SIZES[0], root)).handle());
+        let mut songs = crate::core::read_songs(include_str!("../fixtures/songs.json"));
+        songs.truncate(3);
+        for song in &mut songs { song.art.clear() }
+        app.results = Load::Ready(crate::core::Found { songs: songs.clone(), next: None });
+        app.library = crate::core::Library { queue: songs, at: Some(0), ..Default::default() };
+        app.lyrics = Load::Ready(crate::core::Lyrics { synced: true, lines: (0..30).map(|i| (i * 4000, format!("Line {i}"))).collect() });
+        app
+    }
+
+    fn started(app: App, size: (f32, f32)) -> Runtime<App> {
+        let mut rt = Runtime::new(app, root, size, Env::new(true, 2.0));
+        for _ in 0..90 { rt.frame(1.0 / 60.0); }
+        rt
+    }
+
+    fn press(rt: &mut Runtime<App>, key: &str) {
+        let all = rt.elements();
+        let [x, y, w, h] = all.iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting && !e.inert).unwrap_or_else(|| panic!("no {key}")).rect;
+        rt.pointer_move(x + w / 2.0, y + h / 2.0);
+        rt.pointer_down(x + w / 2.0, y + h / 2.0);
+        rt.pointer_up(x + w / 2.0, y + h / 2.0);
+    }
+
+    /// Presses `key` and says what happens to `parts` in the frames after: which fade, come twice or go, and which move.
+    fn disturbed(rt: &mut Runtime<App>, key: &str, parts: &[&str]) -> (Vec<String>, Vec<String>) {
+        // A text may end somewhere else once something appears beside it, so only where it begins counts.
+        let find = |rt: &Runtime<App>, part: &str| rt.elements().into_iter().filter_map(|e: ElementInfo| match (&e.key, &e.text) {
+            (Some(key), _) if key == part => Some((e.opacity, e.rect)),
+            (None, Some(text)) if text == part && !e.path.contains("/rows/") => Some((e.opacity, [e.rect[0], e.rect[1], 0.0, 0.0])),
+            _ => None,
+        }).collect::<Vec<_>>();
+        let before: Vec<_> = parts.iter().map(|part| find(rt, part)).collect();
+        for (part, found) in parts.iter().zip(&before) { assert!(!found.is_empty(), "no {part} before {key}") }
+        press(rt, key);
+        let (mut faded, mut moved) = (vec![], vec![]);
+        for _ in 0..60 {
+            rt.frame(1.0 / 60.0);
+            for (part, was) in parts.iter().zip(&before) {
+                let now = find(rt, part);
+                let shows = |x: &[(f32, [f32; 4])]| x.iter().map(|e| e.0).collect::<Vec<_>>();
+                if shows(&now) != shows(was) { faded.push(part.to_string()) }
+                else if now != *was { moved.push(part.to_string()) }
+            }
+        }
+        for list in [&mut faded, &mut moved] { list.sort(); list.dedup() }
+        (faded, moved)
+    }
+
+    #[test]
+    fn only_the_middle_of_the_player_changes_with_its_view() {
+        let _alone = alone();
+        for size in SIZES {
+            for changed in [false, true] {
+                let mut app = queued();
+                if changed { app.library.tune = Tune { semitones: 3, percent: 100 } }
+                app.open = true;
+                let (title, artist) = (app.library.queue[0].title.clone(), app.library.queue[0].artist.clone());
+                let parts = ["close", "queue", "tune", "keep", "add", &*title, &*artist, "seek", "0:00", "now-repeat", "now-prev", "now-play", "now-next", "now-lyrics"];
+                let mut rt = started(app, size);
+                // Every view to every other one, and back to the cover.
+                for key in ["now-lyrics", "now-lyrics", "queue", "queue", "tune", "tune", "now-lyrics", "queue", "now-lyrics", "tune", "queue", "tune", "now-lyrics", "now-lyrics"] {
+                    let was = rt.state.side;
+                    let (faded, moved) = disturbed(&mut rt, key, &parts);
+                    assert!(faded.is_empty(), "{size:?}, {key}: {faded:?} fade");
+                    // A wide window makes room beside the cover, so there the cover and its controls slide over.
+                    let slides = size.0 >= WIDE && (was == Side::Cover || rt.state.side == Side::Cover);
+                    assert!(slides || moved.is_empty(), "{size:?}, {key}: {moved:?} move");
+                }
+            }
+        }
+    }
+
+    /// What two pages share stays as it is. What only looks alike to Rune must not turn into one another on the way.
+    #[test]
+    fn a_tab_changes_the_page_and_nothing_slides() {
+        let _alone = alone();
+        for size in SIZES {
+            let mut nothing = queued();
+            (nothing.library, nothing.results) = Default::default();
+            for app in [queued(), nothing] {
+                let mut rt = started(app, size);
+                for key in ["nav-library", "nav-history", "nav-search", "nav-history", "nav-library", "nav-search"] {
+                    let look = |rt: &Runtime<App>| -> std::collections::HashMap<_, _> {
+                        rt.elements().into_iter().filter(|e| !e.exiting).map(|e| (e.path, (e.opacity, e.rect))).collect()
+                    };
+                    let before = look(&rt);
+                    press(&mut rt, key);
+                    for _ in 0..60 {
+                        rt.frame(1.0 / 60.0);
+                        for (path, now) in look(&rt) {
+                            assert!(before.get(&path).is_none_or(|was| *was == now), "{size:?}, {key}: {path} was {:?}, is {now:?}", before[&path]);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Tests share one data folder, so they take turns. It goes away with the turn.
+    struct Alone { data: std::path::PathBuf, _turn: std::sync::MutexGuard<'static, ()> }
+
+    impl Drop for Alone {
+        fn drop(&mut self) { std::fs::remove_dir_all(&self.data).ok(); }
+    }
+
+    fn alone() -> Alone {
+        static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _turn = TURN.lock().unwrap_or_else(|broken| broken.into_inner());
+        let data = std::env::temp_dir().join(format!("acomusic-view-{}", std::process::id()));
+        // SAFETY: only these tests read it, and they take turns.
+        unsafe { std::env::set_var("RUNE_DIRS_ROOT", &data) };
+        Alone { data, _turn }
+    }
 
     /// Presses a grid of points at the top of every scene, as the window of a Mac shows it.
     #[test]
     fn only_the_empty_top_of_a_window_moves_it() {
-        let data = std::env::temp_dir().join(format!("acomusic-handle-{}", std::process::id()));
-        // SAFETY: no other test in this program reads or changes the environment.
-        unsafe { std::env::set_var("RUNE_DIRS_ROOT", &data) };
+        let _alone = alone();
         for size in [(1080.0, 760.0), (360.0, 560.0)] {
             for (name, scene) in crate::scenes::ALL {
                 let mut app = App::new(rune::App::new(AppSpec::without_init("acomusic", size, root)).handle());
@@ -730,6 +850,5 @@ mod tests {
                 assert_eq!(rt.take_titlebar_action(), None, "{name}: moves without a title bar");
             }
         }
-        std::fs::remove_dir_all(data).ok();
     }
 }
