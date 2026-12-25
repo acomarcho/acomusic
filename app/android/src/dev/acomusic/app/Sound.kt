@@ -44,10 +44,13 @@ class Sound : Service() {
             if (change == AudioManager.AUDIOFOCUS_GAIN) {
                 ours = true
                 if (back) press(PLAY, 0)
+                back = false
             } else if (change != AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
                 ours = false
-                back = change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT && now?.on == true
-                press(PAUSE, 0)
+                if (change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
+                    back = now?.on == true
+                    press(PAUSE, 0)
+                } else pause()
             }
         }, main)
         .build()
@@ -57,7 +60,7 @@ class Sound : Service() {
 
     /** Headphones were pulled out. */
     private val unplugged = object : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) = press(PAUSE, 0)
+        override fun onReceive(context: Context, intent: Intent) = pause()
     }
 
     override fun onBind(intent: Intent) = null
@@ -73,7 +76,7 @@ class Sound : Service() {
         session = MediaSession(this, "acomusic")
         session.setCallback(object : MediaSession.Callback() {
             override fun onPlay() = press(PLAY, 0)
-            override fun onPause() = press(PAUSE, 0)
+            override fun onPause() = pause()
             override fun onSkipToNext() = press(NEXT, 0)
             override fun onSkipToPrevious() = press(PREVIOUS, 0)
             override fun onSeekTo(ms: Long) = press(SEEK, ms)
@@ -84,7 +87,7 @@ class Sound : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, id: Int): Int {
         show()
-        intent?.action?.let { press(it.toInt(), 0) }
+        intent?.action?.let { if (it == "$PAUSE") pause() else press(it.toInt(), 0) }
         return START_NOT_STICKY
     }
 
@@ -98,6 +101,14 @@ class Sound : Service() {
         unregisterReceiver(unplugged)
         awake.release()
         session.release()
+    }
+
+    /** Someone wants quiet, so the music doesn't come back after a call either. */
+    private fun pause() {
+        press(PAUSE, 0)
+        if (!back) return
+        back = false
+        show()
     }
 
     fun show() {
@@ -136,11 +147,14 @@ class Sound : Service() {
         main.removeCallbacks(rest)
         if (now.on) {
             awake.acquire()
-            if (!ours) ours = audio.requestAudioFocus(turn) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
-            if (!ours) press(PAUSE, 0)
+            if (!ours) {
+                ours = audio.requestAudioFocus(turn) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+                if (ours) back = false else press(PAUSE, 0)
+            }
         } else {
             awake.release()
-            main.postDelayed(rest, 10 * 60_000)
+            // A call can be long. But some apps never give the sound back.
+            main.postDelayed(rest, if (back) 2 * 60 * 60_000L else 10 * 60_000L)
         }
     }
 
@@ -154,11 +168,16 @@ class Sound : Service() {
     private fun load(url: String) {
         if (url.isEmpty()) return
         thread {
-            val bitmap = try { URL(url).openStream().use(BitmapFactory::decodeStream) } catch (_: Exception) { null }
+            val bitmap = try {
+                // Without a limit, a try on a connection that just died never ends, and no other one follows.
+                val from = URL(url).openConnection().apply { connectTimeout = 10_000; readTimeout = 10_000 }
+                from.getInputStream().use(BitmapFactory::decodeStream)
+            } catch (_: Exception) { null }
             main.post {
                 if (url == art && running === this) {
                     cover = bitmap
-                    show()
+                    // The next change in the player tries again. Showing it now would, without an end.
+                    if (bitmap == null) art = "" else show()
                 }
             }
         }
