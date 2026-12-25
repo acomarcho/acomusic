@@ -18,6 +18,8 @@ drive = []
 # Only what the app draws and plays with. Everything else in Rune's defaults stays out of the binary.
 rune = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a", default-features = false, features = [
     "full-runtime", "text-full", "text-edit", "icons", "jpeg", "media", "virtual-list",
+    # Places the tiles of the album grid. Without it Rune says nothing and the library is blank.
+    "css-grid",
 ] }
 rune-audio = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a" }
 acomusic-stretch = { path = "stretch" }
