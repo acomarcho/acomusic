@@ -615,3 +615,16 @@ Each switch, frame by frame, on a phone and in a wide window: which elements fad
 - `a_tab_changes_the_page_and_nothing_slides`: the three tabs, with and without content.
 
 A mistake on the way: in a low window the cover was at the left and not in the middle. The pictures of small windows showed it, no test does.
+
+## Results
+| Check | Result |
+|---|---|
+| Rust tests | 17 of 17, 2 of them new |
+| Button tests, headless | 47 of 47 |
+| Frames of the switch to the lyrics on a phone, pixels that change in the controls | before up to 44,157, now 483 (the dot) |
+| The Android app on the emulator, filmed | 222,000 pixels change in the middle, at most 278 in the controls |
+| Android: back, lyrics, turning the phone, blank pages, nothing behind the player | pass |
+
+`back_closes_one_thing_at_a_time` failed in the first run: the page was right on the screenshot, but Android's tool that reads the screen was too slow while other pictures were made on the same machine. It passed twice after. The case for what lies behind the player ran on the build before the last change, which only moves the cover in low wide windows.
+
+Playback code is untouched, so its tests weren't run. Not tried: a real phone, and the real Mac app.
