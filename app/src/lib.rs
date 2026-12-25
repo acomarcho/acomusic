@@ -5,6 +5,7 @@ mod apple;
 mod core;
 #[cfg(feature = "drive")]
 mod drive;
+mod hang;
 mod icons;
 mod index;
 mod music;
@@ -493,9 +494,10 @@ impl App {
     /// hidden or the screen is off. True when there is something new to draw.
     pub fn follow_sound(&mut self) -> bool {
         self.note_play();
-        if self.playback.ended() { self.change(Change::Ended) }
+        if self.playback.ended() || self.playback.hung(self.drag.is_some()) { self.change(Change::Ended) }
         if self.playback.broke_off() { self.play_from(self.playback.time()) }
         self.playback.keep_on(&self.handle);
+        self.playback.watch(&self.handle);
         let news = self.playback.changed();
         #[cfg(target_os = "android")]
         if news { phone::tell(self) }
