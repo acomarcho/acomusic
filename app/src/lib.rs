@@ -6,33 +6,45 @@ mod core;
 #[cfg(feature = "drive")]
 mod drive;
 mod icons;
+#[cfg(not(target_arch = "wasm32"))]
 mod index;
+#[cfg(not(target_arch = "wasm32"))]
 mod music;
 #[cfg(target_os = "macos")]
 mod nowplaying;
 #[cfg(target_os = "android")]
 mod phone;
+#[cfg(not(target_arch = "wasm32"))]
 mod player;
 #[cfg(any(target_os = "macos", test))]
 mod playlist;
+#[cfg(not(target_arch = "wasm32"))]
 mod saver;
 #[cfg(any(feature = "dev", feature = "drive"))]
 mod scenes;
 #[cfg(feature = "drive")]
 mod shot;
+#[cfg(not(target_arch = "wasm32"))]
 mod sound;
 mod tune;
+#[cfg(not(target_arch = "wasm32"))]
 mod tuned;
 mod ui;
 mod view;
+#[cfg(target_arch = "wasm32")]
+mod web;
+#[cfg(not(target_arch = "wasm32"))]
 mod words;
 
 use crate::core::{Change, Found, Library, Lyrics, Play, Repeat, Song};
+#[cfg(target_arch = "wasm32")]
+use web::{player, saver, words};
 use player::Playback;
 use saver::Saver;
 use words::Words;
 use rune::{AppHandle, AppSpec, FileDialogOptions, FileHandle, Image, ImageCache, Key, KeyEvent, MediaKey, TextEdit, Titlebar, Tx};
-use std::{cell::RefCell, collections::HashMap, io::Read, sync::Arc, time::{Duration, Instant}};
+use std::{cell::RefCell, collections::HashMap, sync::Arc, time::Duration};
+use rune::time::Instant;
 
 #[derive(Clone, Copy, PartialEq, Default)]
 pub enum Page {
@@ -277,8 +289,7 @@ impl App {
         self.results = Load::Busy;
         self.more = Load::Idle;
         let (id, handle) = (self.search_id, self.handle.clone());
-        std::thread::spawn(move || {
-            let found = core::search(&query);
+        core::search(&query.clone(), move |found| {
             handle.update_if(move |s, _| {
                 if s.search_id != id { return false }
                 if found.as_ref().is_ok_and(|x| !x.songs.is_empty()) { s.change(Change::Searched(query)) }
@@ -312,8 +323,7 @@ impl App {
         let (next, have) = (next.clone(), songs.iter().map(|x| x.id.clone()).collect());
         self.more = Load::Busy;
         let (id, handle) = (self.search_id, self.handle.clone());
-        std::thread::spawn(move || {
-            let page = core::more(&next, have);
+        core::more(&next, have, move |page| {
             handle.update_if(move |s, _| {
                 // The list may have been replaced by a newer search meanwhile.
                 if s.search_id != id { return false }
@@ -341,6 +351,15 @@ impl App {
     }
 
     /// The current song is here, or enough of it to begin.
+    #[cfg(target_arch = "wasm32")]
+    pub fn play_sound(&mut self, song: &str, handle: &AppHandle<App>) {
+        self.refused = 0;
+        if let Some(Err(_)) = self.lyrics() { self.words.retry() }
+        self.playback.start(song, handle);
+        self.ready_next();
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn play_sound(&mut self, sound: Arc<sound::Sound>) {
         self.refused = 0;
         // The network is back, or was never needed.
@@ -420,8 +439,8 @@ impl App {
         };
         let (count, handle) = (self.picked.len(), self.handle.clone());
         let options = FileDialogOptions { file_name: Some("acomusic-albums.json".into()), ..album_file("Export albums") };
-        tx.pick_save_file(options, move |s: &mut App, answer, _| s.with_file(answer, move |file| {
-            let saved = file.write_bytes(text.as_bytes());
+        tx.pick_save_file(options, move |s: &mut App, answer, _| s.with_file(answer, async move |file| {
+            let saved = file.write(text.as_bytes()).await;
             handle.update(move |s, _| match saved {
                 Ok(()) => {
                     if s.page == Page::Export { s.go(Page::Library) }
@@ -435,20 +454,22 @@ impl App {
     /// Asks for an exported file and adds its albums.
     pub fn import(&mut self, tx: &mut Tx) {
         let handle = self.handle.clone();
-        tx.pick_file(album_file("Import albums"), move |s: &mut App, answer, _| s.with_file(answer, move |file| {
-            let mut text = String::new();
-            let read = file.reader().and_then(|r| r.take(IMPORT_MAX).read_to_string(&mut text));
+        tx.pick_file(album_file("Import albums"), move |s: &mut App, answer, _| s.with_file(answer, async move |file| {
+            let read = file.read_range(0, IMPORT_MAX).await.ok().and_then(|bytes| String::from_utf8(bytes).ok());
             handle.update(move |s, _| match read {
-                Ok(_) => s.add_albums(text),
-                Err(_) => s.say("couldn't read the file".into()),
+                Some(text) => s.add_albums(text),
+                None => s.say("couldn't read the file".into()),
             });
         }));
     }
 
     /// Works on the file someone chose, off the UI thread. Nothing happens when they chose none.
-    fn with_file(&mut self, answer: rune::FileHandleResult, work: impl FnOnce(FileHandle) + Send + 'static) {
+    fn with_file(&mut self, answer: rune::FileHandleResult, work: impl AsyncFnOnce(FileHandle) + Send + 'static) {
         match answer {
-            Ok(Some(file)) => { std::thread::spawn(move || work(file)); }
+            #[cfg(target_arch = "wasm32")]
+            Ok(Some(file)) => web::spawn(async move { work(file).await }),
+            #[cfg(not(target_arch = "wasm32"))]
+            Ok(Some(file)) => { std::thread::spawn(move || rune::task::block_on(work(file))); }
             Ok(None) => {}
             Err(why) => self.say(why.0),
         }
@@ -545,6 +566,10 @@ impl App {
         }
         let (image, _) = held.entry(key).or_insert_with(|| {
             let url = song.art.replace("=w544-h544", &format!("=w{px}-h{px}"));
+            #[cfg(target_arch = "wasm32")]
+            return (self.covers.url(&url, px as f32, 1.0), Instant::now());
+            #[cfg(not(target_arch = "wasm32"))]
+            {
             let id = rune::image::cache_key(&url);
             let file = self.library.saved.contains(&song.id).then(|| core::cover_file(&song.id));
             let image = self.covers.fetch_keyed_scaled(id, px as f32, 1.0, move |max| {
@@ -554,6 +579,7 @@ impl App {
                 }
             });
             (image, Instant::now())
+            }
         });
         image.size().is_some().then(|| image.pixels().clone())
     }
@@ -569,7 +595,7 @@ fn album_file(title: &str) -> FileDialogOptions {
 }
 
 /// No more of a chosen file is read, in case it is a film. The 5,000 songs a file may have take about 2 MB.
-const IMPORT_MAX: u64 = 4 << 20;
+const IMPORT_MAX: usize = 4 << 20;
 /// Rows left below the ones in view when more are asked for. A page takes about half a second.
 const AHEAD: usize = 8;
 const NOTICE: Duration = Duration::from_secs(4);

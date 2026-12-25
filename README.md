@@ -59,6 +59,18 @@ scripts/build-mac.sh                         # acomusic.app
 scripts/build-android.sh                     # signed arm64 APK
 ```
 
+### In a browser (an experiment)
+
+The screens run in the browser. The core stays on a computer, behind `web/serve.py`, because YouTube doesn't answer other websites. Rune's own script builds the page:
+
+```sh
+cd app && RUNE/scripts/web-build.sh acomusic --no-default-features --size --out PAGE    # needs wasm-bindgen
+cd core && blood build acomusic --release --opt z --emit cdylib -o libacomusic_core.so
+web/serve.py PAGE core/libacomusic_core.so DATA    # prints a link with a key, for this computer only
+```
+
+For other devices, put a tunnel with https in front. Everyone with the link shares one library, and songs kept "offline" are kept on that computer. The pitch can't be changed there.
+
 ## Test
 
 ```sh

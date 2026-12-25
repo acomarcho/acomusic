@@ -3,6 +3,7 @@
 use rune_json::{Node, Value, json};
 use std::{collections::HashSet, path::PathBuf, sync::OnceLock};
 
+#[cfg(not(target_arch = "wasm32"))]
 unsafe extern "C" {
     fn acomusic_call(dir: *const u8, dir_len: usize, req: *const u8, req_len: usize, out: *mut u8, cap: usize) -> i64;
     fn acomusic_fetch(url: *const u8, url_len: usize, out: *mut u8, cap: usize) -> i64;
@@ -10,6 +11,7 @@ unsafe extern "C" {
 
 /// Room for the largest reply. Zeroed pages cost nothing until used, and one fixed size means a
 /// change is never sent twice because its answer didn't fit.
+#[cfg(not(target_arch = "wasm32"))]
 const REPLY_MAX: usize = 8 << 20;
 
 static DIR: OnceLock<PathBuf> = OnceLock::new();
@@ -85,6 +87,7 @@ pub struct Play {
 /// How much of a song is in its file.
 #[derive(Clone, Debug)]
 pub struct Piece {
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub file: PathBuf,
     pub have: u64,
     pub bytes: u64,
@@ -95,6 +98,7 @@ pub fn set_data_dir(dir: PathBuf) {
     let _ = DIR.set(dir);
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn read(cap: usize, f: impl FnOnce(*mut u8, usize) -> i64) -> Result<Vec<u8>, String> {
     let mut out = vec![0u8; cap];
     let n = f(out.as_mut_ptr(), cap);
@@ -122,13 +126,28 @@ impl<T: std::fmt::Display> From<T> for Trouble {
 
 /// Sends one request and hands the `ok` part of the reply to `decode`.
 fn call<T>(req: Value, decode: impl FnOnce(Node<'_>) -> Option<T>) -> Result<T, Trouble> {
-    let dir = DIR.get().and_then(|d| d.to_str()).unwrap_or("");
     let req = rune_json::to_string(&req)?;
+    answer(&ask(&req)?, decode)
+}
+
+/// Like [`call`], for what uses the network. `then` gets the answer later.
+#[cfg(target_arch = "wasm32")]
+fn later<T: 'static>(req: &Value, decode: impl FnOnce(Node<'_>) -> Option<T> + 'static, then: impl FnOnce(Result<T, Trouble>) + 'static) {
+    let req = rune_json::to_string(req).unwrap_or_default();
+    crate::web::spawn(async move { then(answer(&crate::web::fetch(req).await, decode)) });
+}
+
+#[cfg(target_arch = "wasm32")]
+fn ask(req: &str) -> Result<String, Trouble> { Ok(crate::web::call(req)) }
+
+#[cfg(not(target_arch = "wasm32"))]
+fn ask(req: &str) -> Result<String, Trouble> {
+    let dir = DIR.get().and_then(|d| d.to_str()).unwrap_or("");
     // SAFETY: both inputs and the output outlive the call, and Blood writes at most `cap` bytes.
     let reply = read(REPLY_MAX, |out, cap| unsafe {
         acomusic_call(dir.as_ptr(), dir.len(), req.as_ptr(), req.len(), out, cap)
     })?;
-    answer(&String::from_utf8(reply)?, decode)
+    Ok(String::from_utf8(reply)?)
 }
 
 fn answer<T>(reply: &str, decode: impl FnOnce(Node<'_>) -> Option<T>) -> Result<T, Trouble> {
@@ -145,6 +164,7 @@ fn answer<T>(reply: &str, decode: impl FnOnce(Node<'_>) -> Option<T>) -> Result<
 }
 
 /// Any https resource, as bytes. Used for cover art.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn fetch(url: &str, cap: usize) -> Result<Vec<u8>, String> {
     #[cfg(feature = "drive")]
     let began = std::time::Instant::now();
@@ -314,6 +334,7 @@ pub fn history(query: &str) -> Result<Vec<Play>, Trouble> {
 }
 
 /// Test runs set `ACOMUSIC_OFFLINE` so they never ask YouTube for songs, searches or lyrics.
+#[cfg(not(target_arch = "wasm32"))]
 fn offline() -> Result<(), Trouble> {
     #[cfg(feature = "drive")]
     if crate::drive::CUT.load(std::sync::atomic::Ordering::Relaxed) { return Err("can't reach YouTube".into()) }
@@ -321,59 +342,79 @@ fn offline() -> Result<(), Trouble> {
     Ok(())
 }
 
-/// These use the network, so they belong on a background thread.
-pub fn search(query: &str) -> Result<Found, Trouble> {
-    find(json!({ "op": "search", "query": query }))
+/// `then` gets what was found, on another thread.
+pub fn search(query: &str, then: impl FnOnce(Result<Found, Trouble>) + Send + 'static) {
+    find(json!({ "op": "search", "query": query }), then);
 }
 
 /// The songs after `next`, without those whose ids are in `have`.
-pub fn more(next: &str, have: Vec<String>) -> Result<Found, Trouble> {
+pub fn more(next: &str, have: Vec<String>, then: impl FnOnce(Result<Found, Trouble>) + Send + 'static) {
     let have = Value::Array(have.into_iter().map(Value::from).collect());
-    find(json!({ "op": "more", "next": next, "have": have }))
+    find(json!({ "op": "more", "next": next, "have": have }), then);
 }
 
-fn find(req: Value) -> Result<Found, Trouble> {
+fn find(req: Value, then: impl FnOnce(Result<Found, Trouble>) + Send + 'static) {
     let read = |n: Node<'_>| Some(Found {
         songs: list(n.get("songs")?, Song::read),
         next: n.get("next").and_then(|t| t.as_str()).map(str::to_owned),
     });
-    #[cfg(feature = "dev")]
-    if let Some(reply) = crate::scenes::saved_reply(&req) { return answer(&reply, read) }
-    offline()?;
-    call(req, read)
+    #[cfg(target_arch = "wasm32")]
+    later(&req, read, then);
+    #[cfg(not(target_arch = "wasm32"))]
+    std::thread::spawn(move || then((|| {
+        #[cfg(feature = "dev")]
+        if let Some(reply) = crate::scenes::saved_reply(&req) { return answer(&reply, read) }
+        offline()?;
+        call(req, read)
+    })()));
 }
 
 fn read_piece(n: Node<'_>) -> Option<Piece> {
     Some(Piece { file: text(n, "file").into(), have: n.get("have")?.as_u64()?, bytes: n.get("bytes")?.as_u64()? })
 }
 
+/// The server fetches the beginning of a song.
+#[cfg(target_arch = "wasm32")]
+pub fn piece(id: &str, then: impl FnOnce(Result<Piece, Trouble>) + 'static) { later(&json!({ "op": "fetch", "id": id }), read_piece, then) }
+#[cfg(target_arch = "wasm32")]
+pub fn save(song: &Song, then: impl FnOnce(Result<Piece, Trouble>) + 'static) { later(&json!({ "op": "save", "song": song.json() }), read_piece, then) }
+#[cfg(target_arch = "wasm32")]
+pub fn lyrics(song: &Song, then: impl FnOnce(Result<Lyrics, Trouble>) + 'static) { later(&json!({ "op": "lyrics", "song": song.json() }), read_lyrics, then) }
+
 /// Fetches the next piece of a song, or nothing when it is whole.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn piece(id: &str) -> Result<Piece, Trouble> {
     if !cover_file(id).with_extension("m4a").exists() { offline()? }
     call(json!({ "op": "fetch", "id": id }), read_piece)
 }
 
 /// The same for a song to keep, and with the last piece its cover and lyrics.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn save(song: &Song) -> Result<Piece, Trouble> {
     offline()?;
     call(json!({ "op": "save", "song": song.json() }), read_piece)
 }
 
 /// Where the cover of a saved song is.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn cover_file(id: &str) -> PathBuf {
     DIR.get().map(|d| d.join("songs").join(format!("{id}.jpg"))).unwrap_or_default()
 }
 
-/// Those of a saved song come from its file.
-pub fn lyrics(song: &Song) -> Result<Lyrics, Trouble> {
-    let read = |n: Node<'_>| Some(Lyrics {
+fn read_lyrics(n: Node<'_>) -> Option<Lyrics> {
+    Some(Lyrics {
         synced: n.get("synced")?.as_bool()?,
         lines: list(n.get("lines")?, |l| Some((l.get("ms")?.as_u64()?, text(l, "text")))),
-    });
+    })
+}
+
+/// Those of a saved song come from its file.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn lyrics(song: &Song) -> Result<Lyrics, Trouble> {
     if !cover_file(&song.id).with_extension("lyrics").exists() {
         #[cfg(feature = "dev")]
-        if let Some(reply) = crate::scenes::saved_lyrics(&song.id) { return answer(&reply, read) }
+        if let Some(reply) = crate::scenes::saved_lyrics(&song.id) { return answer(&reply, read_lyrics) }
         offline()?;
     }
-    call(json!({ "op": "lyrics", "song": song.json() }), read)
+    call(json!({ "op": "lyrics", "song": song.json() }), read_lyrics)
 }

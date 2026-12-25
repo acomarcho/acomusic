@@ -4,6 +4,8 @@
 use std::{env, path::Path, process::Command};
 
 fn main() {
+    // In a browser the core runs on the server.
+    if env::var("CARGO_CFG_TARGET_ARCH").unwrap() == "wasm32" { return }
     let out = env::var("OUT_DIR").unwrap();
     let core = Path::new(&env::var("CARGO_MANIFEST_DIR").unwrap()).join("../core");
     println!("cargo:rerun-if-changed={}", core.display());

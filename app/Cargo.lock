@@ -7,11 +7,13 @@ name = "acomusic"
 version = "0.2.0"
 dependencies = [
  "acomusic-stretch",
+ "js-sys",
  "rune",
  "rune-audio",
  "rune-core",
  "rune-json",
  "rune-objc",
+ "wasm-bindgen",
 ]
 
 [[package]]

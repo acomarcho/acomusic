@@ -690,3 +690,31 @@ With the change from "Only what changes is animated" merged in.
 | The new Android case with the app from before | fails when a song is picked on the Offline page, as reported |
 
 Not tried: a real phone, and a real pause key on the Mac.
+
+# 25 December 2026: acomusic in a browser, an experiment
+
+Asked: can Rune run on the web, through a tunnel? Yes. Rune draws the same screens in the page. The Blood core can't come along, because YouTube doesn't answer other websites, so it runs behind `web/serve.py`.
+
+## How
+- `app/src/web/` has a `Playback`, `Saver` and `Words` with the same functions as the ones for the apps, so the rest of the app doesn't know the difference.
+- Changes to the library stop the page until the server answers. What waits for YouTube doesn't.
+- The browser's `<audio>` plays `/song/ID`. It asks for a part, gets what is here, and asks again.
+- The link holds a key. The server swaps it for a cookie. Without it everything is a 403.
+
+## Found by trying it
+- Export and import failed at first: without JSPI a page can only use Rune's async `read` and `write`. All platforms use those now.
+- The slider for the pitch did nothing, so it isn't there.
+- The first tunnel pointed at port 8787, where something else was already running. The default is 18790 now.
+- The Wi-Fi of the server went away for four minutes. The page said "can't reach the server" and worked again afterwards, at the same address.
+
+## Results
+
+| Check, through the tunnel | Result |
+|---|---|
+| Size | 16.4 MB, 6.5 MB as it is sent |
+| Chrome 149, desktop and phone size | search, play, jump, next, end of a song, lyrics, speed (6.1 s of music in 4.0 s at 1.5×), albums, export, reload |
+| Next song while the tab is hidden | plays |
+| WebKit, the engine of Safari | draws, exports. Its Linux build can't decode the sound of the songs, so playing isn't known |
+| Native after these changes | 53 of 53 button tests, 20 of 20 Rust tests |
+
+Not tried: a real Safari, a real phone, WebGPU (this computer has none for a browser, so the page drew on the CPU), import in the browser, Android and the Mac app after the change to export and import.

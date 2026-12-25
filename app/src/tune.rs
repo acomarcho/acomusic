@@ -8,6 +8,9 @@ use rune::{Align, Drag, El, Icon, InputMode, Key, ScrollSpec, TextEdit, Tx, col,
 pub enum Dial { Pitch, Speed }
 use Dial::{Pitch, Speed};
 
+/// What can be changed here. A browser's own player can't change the pitch.
+const DIALS: &[Dial] = if cfg!(target_arch = "wasm32") { &[Speed] } else { &[Pitch, Speed] };
+
 /// Values are whole semitones, or percent.
 impl Dial {
     fn name(self) -> &'static str { match self { Pitch => "Pitch", Speed => "Speed" } }
@@ -64,10 +67,11 @@ fn take(s: &mut App, d: Dial) {
     fill_in(s, d);
 }
 
-/// The two dials in one frame, and a way back to normal under it once something is changed.
+/// The dials in one frame, and a way back to normal under it once something is changed.
 pub fn panel(s: &App, t: Theme) -> El {
     let line = || el().w_full().h(1.0).fill(t.line);
-    let card = col().w_full().radius(RADIUS).border(1.0, t.line).child(dial(s, t, Pitch)).child(line()).child(dial(s, t, Speed));
+    let parts = DIALS.iter().enumerate().flat_map(|(i, &d)| [(i > 0).then(line), Some(dial(s, t, d))]).flatten();
+    let card = col().w_full().radius(RADIUS).border(1.0, t.line).children(parts);
     let reset = row().key("tune-reset").role("button").label("Reset").focusable(true)
         .h(HIT).px(M).gap(S).center_y().radius(RADIUS).hover_group()
         .child(icon(&icons::RETRY, M).color(t.dim).group_color(t.text)).child(text("Reset").font(SMALL).color(t.dim).group_color(t.text));
@@ -92,7 +96,7 @@ pub const PANEL: f32 = 480.0;
 
 /// What is changed, in short. Nothing when the music plays as it was made.
 pub fn summary(s: &App, t: Theme) -> Option<El> {
-    let parts = [Pitch, Speed].into_iter().map(|d| (d, d.of(s.library.tune))).filter(|(d, now)| *now != d.range().1);
+    let parts = DIALS.iter().map(|&d| (d, d.of(s.library.tune))).filter(|(d, now)| *now != d.range().1);
     let parts: Vec<_> = parts.map(|(d, now)| row().center_y().gap(S / 2.0)
         .child(icon(d.icon(), SMALL.size).color(t.dim).opacity(0.7)).child(text(d.show(now)).font(digits(SMALL)).color(t.dim))).collect();
     (!parts.is_empty()).then(|| row().center_y().gap(M).children(parts))

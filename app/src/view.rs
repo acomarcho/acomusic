@@ -437,7 +437,7 @@ fn history(s: &App, f: &Frame) -> El {
 
 /// How long ago, in the shortest form.
 fn ago(at_ms: u64) -> String {
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+    let now = rune::time::SystemTime::now().duration_since(rune::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
     match now.saturating_sub(at_ms) / 1000 {
         0..60 => "now".into(),
         secs @ 60..3600 => format!("{}m", secs / 60),
