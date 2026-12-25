@@ -1,23 +1,53 @@
 namespace acomusic
 
+/// A server's certificate was refused with the list in `certs`. Ask again without it. Only what uses the network ends
+/// like this, never a change to the library, and a song goes on from the pieces it has.
+const REFUSED: i64 = std.i64.MIN
+
 /// Sends one request and writes the reply to `out`. Returns the bytes written, or minus the size
 /// needed when `out` is too small. Zero means the call trapped. Blocks for as long as the network
 /// takes, so searches, streams and lyrics belong off the UI thread.
+///
+/// `certs` is what [[acomusic_certs]] gave, to save asking the system again, or nothing.
 @export("acomusic_call")
-pub fn acomusic_call(dir: [u8], req: [u8], mut out: [u8]) -> i64 {
-    provide { std.sys.Host, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig.default()) } {
-        let reply = call(std.text.from_utf8_slice(dir) ?? "", std.text.from_utf8_slice(req) ?? "")
-        put(std.bytes.of_str(reply), mut out)
+pub fn acomusic_call(dir: [u8], req: [u8], certs: [u8], mut out: [u8]) -> i64 {
+    let (dir, req) = (std.text.from_utf8_slice(dir) ?? "", std.text.from_utf8_slice(req) ?? "")
+    provide { std.sys.Host, http.DnsLookup } {
+        if acomusic.certs.unpack(certs) is .Some(list) {
+            provide { acomusic.certs.Held(list), http.ClientFetch(http.ClientFetchConfig.default()), acomusic.certs.Watch } {
+                let reply = call(dir, req)
+                return if acomusic.certs.Refused.any() { REFUSED } else { put(std.bytes.of_str(reply), mut out) }
+            }
+        }
+        provide { http.ClientFetch(http.ClientFetchConfig.default()) } { put(std.bytes.of_str(call(dir, req)), mut out) }
     }
 }
 
-/// Fetches an https URL into `out`, for cover art. Same return values as [[acomusic_call]].
+/// Fetches an https URL into `out`, for cover art. Same `certs` and return values as [[acomusic_call]].
 @export("acomusic_fetch")
-pub fn acomusic_fetch(url: [u8], mut out: [u8]) -> i64 {
-    provide { std.sys.Host, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig.default()) } {
-        let r = acomusic.yt.send(http.ClientRequest.get(std.text.from_utf8_slice(url) ?? ""), "") ?? return 0
-        if r.is_ok() { put(r.body, mut out) } else { 0 }
+pub fn acomusic_fetch(url: [u8], certs: [u8], mut out: [u8]) -> i64 {
+    let url = std.text.from_utf8_slice(url) ?? ""
+    provide { std.sys.Host, http.DnsLookup } {
+        if acomusic.certs.unpack(certs) is .Some(list) {
+            provide { acomusic.certs.Held(list), http.ClientFetch(http.ClientFetchConfig.default()), acomusic.certs.Watch } {
+                let n = get(url, mut out)
+                return if acomusic.certs.Refused.any() { REFUSED } else { n }
+            }
+        }
+        provide { http.ClientFetch(http.ClientFetchConfig.default()) } { get(url, mut out) }
     }
+}
+
+/// Writes the certificates macOS trusts, and those it blocks, to `out`. Takes 0.2 s. Zero when there are none to be had,
+/// also on other systems.
+@export("acomusic_certs")
+pub fn acomusic_certs(mut out: [u8]) -> i64 {
+    provide { std.sys.Host } { put(acomusic.certs.pack(std.sys.TlsRoots.system_roots() ?? return 0).view_of(), mut out) }
+}
+
+fn get(url: str, mut out: [u8]) -> i64 needs { http.Client } {
+    let r = acomusic.yt.send(http.ClientRequest.get(url), "") ?? return 0
+    if r.is_ok() { put(r.body, mut out) } else { 0 }
 }
 
 fn put(bytes: [u8], mut out: [u8]) -> i64 {

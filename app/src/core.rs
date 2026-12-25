@@ -4,13 +4,24 @@ use rune_json::{Node, Value, json};
 use std::{collections::HashSet, path::PathBuf, sync::OnceLock};
 
 unsafe extern "C" {
-    fn acomusic_call(dir: *const u8, dir_len: usize, req: *const u8, req_len: usize, out: *mut u8, cap: usize) -> i64;
-    fn acomusic_fetch(url: *const u8, url_len: usize, out: *mut u8, cap: usize) -> i64;
+    fn acomusic_call(dir: *const u8, dir_len: usize, req: *const u8, req_len: usize, certs: *const u8, certs_len: usize, out: *mut u8, cap: usize) -> i64;
+    fn acomusic_fetch(url: *const u8, url_len: usize, certs: *const u8, certs_len: usize, out: *mut u8, cap: usize) -> i64;
+    #[cfg(target_os = "macos")]
+    fn acomusic_certs(out: *mut u8, cap: usize) -> i64;
 }
 
 /// Room for the largest reply. Zeroed pages cost nothing until used, and one fixed size means a
 /// change is never sent twice because its answer didn't fit.
 const REPLY_MAX: usize = 8 << 20;
+
+/// The core's answer when a server's certificate was refused with the list it got.
+const REFUSED: i64 = i64::MIN;
+
+#[cfg(target_os = "macos")]
+pub static CERTS: crate::certs::Certs = crate::certs::Certs::new(|| {
+    // SAFETY: Blood writes at most `cap` bytes.
+    read(REPLY_MAX, |out, cap| unsafe { acomusic_certs(out, cap) }).ok()
+});
 
 static DIR: OnceLock<PathBuf> = OnceLock::new();
 
@@ -106,6 +117,25 @@ fn read(cap: usize, f: impl FnOnce(*mut u8, usize) -> i64) -> Result<Vec<u8>, St
     Ok(out)
 }
 
+/// Asks the core for something from the network. `ask` gets the certificates to check servers with, or none, and then
+/// the core asks the system itself. Other systems than macOS are quick, so there it always does.
+fn online(cap: usize, ask: impl Fn(&[u8], *mut u8, usize) -> i64) -> Result<Vec<u8>, String> {
+    let ask = |certs: &[u8]| {
+        let mut refused = false;
+        let got = read(cap, |out, cap| {
+            let n = ask(certs, out, cap);
+            refused = n == REFUSED;
+            n
+        });
+        (!refused).then_some(got)
+    };
+    #[cfg(target_os = "macos")]
+    let got = CERTS.ask(ask);
+    #[cfg(not(target_os = "macos"))]
+    let got = ask(&[]);
+    got.unwrap_or_else(|| Err("something broke".into()))
+}
+
 /// Why something didn't work, in words for the person using the app.
 #[derive(Clone, Debug)]
 pub struct Trouble {
@@ -120,15 +150,23 @@ impl<T: std::fmt::Display> From<T> for Trouble {
     fn from(why: T) -> Trouble { Trouble { why: why.to_string(), refused: false, full: false } }
 }
 
-/// Sends one request and hands the `ok` part of the reply to `decode`.
+/// Sends one request and hands the `ok` part of the reply to `decode`. For what needs no network.
 fn call<T>(req: Value, decode: impl FnOnce(Node<'_>) -> Option<T>) -> Result<T, Trouble> {
-    let dir = DIR.get().and_then(|d| d.to_str()).unwrap_or("");
     let req = rune_json::to_string(&req)?;
-    // SAFETY: both inputs and the output outlive the call, and Blood writes at most `cap` bytes.
-    let reply = read(REPLY_MAX, |out, cap| unsafe {
-        acomusic_call(dir.as_ptr(), dir.len(), req.as_ptr(), req.len(), out, cap)
-    })?;
-    answer(&String::from_utf8(reply)?, decode)
+    answer(&String::from_utf8(read(REPLY_MAX, |out, cap| send(&req, &[], out, cap))?)?, decode)
+}
+
+/// The same for what may use the network. Blocks as long as that takes.
+fn call_online<T>(req: Value, decode: impl FnOnce(Node<'_>) -> Option<T>) -> Result<T, Trouble> {
+    let req = rune_json::to_string(&req)?;
+    answer(&String::from_utf8(online(REPLY_MAX, |certs, out, cap| send(&req, certs, out, cap))?)?, decode)
+}
+
+fn send(req: &str, certs: &[u8], out: *mut u8, cap: usize) -> i64 {
+    let dir = DIR.get().and_then(|d| d.to_str()).unwrap_or("");
+    // SAFETY: the inputs and the output outlive the call. Blood only reads the inputs, keeps none of them, and writes
+    // at most `cap` bytes.
+    unsafe { acomusic_call(dir.as_ptr(), dir.len(), req.as_ptr(), req.len(), certs.as_ptr(), certs.len(), out, cap) }
 }
 
 fn answer<T>(reply: &str, decode: impl FnOnce(Node<'_>) -> Option<T>) -> Result<T, Trouble> {
@@ -148,8 +186,8 @@ fn answer<T>(reply: &str, decode: impl FnOnce(Node<'_>) -> Option<T>) -> Result<
 pub fn fetch(url: &str, cap: usize) -> Result<Vec<u8>, String> {
     #[cfg(feature = "drive")]
     let began = std::time::Instant::now();
-    // SAFETY: as in `call`.
-    let got = read(cap, |out, cap| unsafe { acomusic_fetch(url.as_ptr(), url.len(), out, cap) });
+    // SAFETY: as in `send`.
+    let got = online(cap, |certs, out, cap| unsafe { acomusic_fetch(url.as_ptr(), url.len(), certs.as_ptr(), certs.len(), out, cap) });
     #[cfg(feature = "drive")]
     eprintln!("fetch {:.2}s {:?} ...{}", began.elapsed().as_secs_f64(), got.as_ref().map(Vec::len), &url[url.len().saturating_sub(40)..]);
     got
@@ -340,7 +378,7 @@ fn find(req: Value) -> Result<Found, Trouble> {
     #[cfg(feature = "dev")]
     if let Some(reply) = crate::scenes::saved_reply(&req) { return answer(&reply, read) }
     offline()?;
-    call(req, read)
+    call_online(req, read)
 }
 
 fn read_piece(n: Node<'_>) -> Option<Piece> {
@@ -349,14 +387,16 @@ fn read_piece(n: Node<'_>) -> Option<Piece> {
 
 /// Fetches the next piece of a song, or nothing when it is whole.
 pub fn piece(id: &str) -> Result<Piece, Trouble> {
-    if !cover_file(id).with_extension("m4a").exists() { offline()? }
-    call(json!({ "op": "fetch", "id": id }), read_piece)
+    let req = json!({ "op": "fetch", "id": id });
+    if cover_file(id).with_extension("m4a").exists() { return call(req, read_piece) }
+    offline()?;
+    call_online(req, read_piece)
 }
 
 /// The same for a song to keep, and with the last piece its cover and lyrics.
 pub fn save(song: &Song) -> Result<Piece, Trouble> {
     offline()?;
-    call(json!({ "op": "save", "song": song.json() }), read_piece)
+    call_online(json!({ "op": "save", "song": song.json() }), read_piece)
 }
 
 /// Where the cover of a saved song is.
@@ -370,10 +410,12 @@ pub fn lyrics(song: &Song) -> Result<Lyrics, Trouble> {
         synced: n.get("synced")?.as_bool()?,
         lines: list(n.get("lines")?, |l| Some((l.get("ms")?.as_u64()?, text(l, "text")))),
     });
-    if !cover_file(&song.id).with_extension("lyrics").exists() {
-        #[cfg(feature = "dev")]
-        if let Some(reply) = crate::scenes::saved_lyrics(&song.id) { return answer(&reply, read) }
-        offline()?;
-    }
-    call(json!({ "op": "lyrics", "song": song.json() }), read)
+    let req = json!({ "op": "lyrics", "song": song.json() });
+    // An empty file says that none came when the song was saved, and then the core asks again.
+    let file = cover_file(&song.id).with_extension("lyrics");
+    if std::fs::metadata(file).is_ok_and(|f| f.len() > 0) { return call(req, read) }
+    #[cfg(feature = "dev")]
+    if let Some(reply) = crate::scenes::saved_lyrics(&song.id) { return answer(&reply, read) }
+    offline()?;
+    call_online(req, read)
 }

@@ -43,7 +43,7 @@ Most of it is Rune's own runtime. The Blood half, with its own HTTPS client, is 
 | `app/` | Rust + [Rune](https://github.com/anomalyco/rune) | Draws the screens and lets the system's player read the song file while it grows |
 | `app/stretch/` | Rust | Changes the pitch and speed of the music, only used when one of them isn't normal |
 
-Both apps share all of it. The two halves meet in two C functions, described in [docs/CONTRACT.md](docs/CONTRACT.md).
+Both apps share all of it. The two halves meet in three C functions, described in [docs/CONTRACT.md](docs/CONTRACT.md).
 
 There is no server and no yt-dlp. The app asks YouTube directly, or [LRCLIB](https://lrclib.net) for lyrics YouTube doesn't have, and everything it saves stays in its own data folder: small JSON files, and one `.m4a` per song.
 
@@ -64,6 +64,7 @@ scripts/build-android.sh                     # signed arm64 APK
 ```sh
 cd core && blood test                        # queue, albums, history, song files, saved YouTube replies
 cargo build --manifest-path app/Cargo.toml && scripts/test_ui.py    # taps through the real app
+scripts/test_certs.py                        # an https server on this machine, with certificates the app holds
 scripts/shots.sh OUT_DIR 390x844             # a picture of every screen
 scripts/test_android.py                      # taps through the APK in an emulator, see the top of the file
 scripts/mac-drive.sh play                    # plays real songs on the Mac, silently, see the top of the file

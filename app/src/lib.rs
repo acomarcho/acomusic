@@ -2,6 +2,8 @@
 
 #[cfg(target_os = "macos")]
 mod apple;
+#[cfg(any(target_os = "macos", test))]
+mod certs;
 mod core;
 #[cfg(feature = "drive")]
 mod drive;
@@ -130,6 +132,9 @@ impl App {
     fn new(handle: AppHandle<App>) -> App {
         let dirs = rune::dirs::AppDirs::new("dev.acomusic.app");
         core::set_data_dir(dirs.map(|d| d.data().to_path_buf()).unwrap_or_else(|| ".".into()));
+        // Ready before the first song is asked for.
+        #[cfg(target_os = "macos")]
+        core::CERTS.refresh();
         let (wake, look) = (handle.clone(), handle.clone());
         #[cfg(target_os = "android")]
         phone::attach(handle.clone());

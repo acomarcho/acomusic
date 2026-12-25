@@ -1,0 +1,20 @@
+/// Asks a server on this machine with a held list, for `scripts/test_certs.py`:
+/// `blood run acomusic.certs.cli.main -- URL TRUSTED.der [BLOCKED.der]`.
+namespace acomusic.certs.cli
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.Host, http.DnsLookup } {
+        let asked = std.os.args()
+        let denied: Vec<Vec<u8>> = []
+        if asked.len() > 2 { denied.push(std.sys.Fs.read(asked[2])?) }
+        let list = acomusic.certs.unpack(acomusic.certs.pack(.Der { certs: [std.sys.Fs.read(asked[1])?], ca_only: true, denied: move denied }).view_of()) ?? return 1
+        provide { acomusic.certs.Held(list), http.ClientFetch(http.ClientFetchConfig { allow_private_ips: true }), acomusic.certs.Watch } {
+            let said = match try acomusic.yt.send(http.ClientRequest.get(asked[0]), "") {
+                .Ok(r) => std.text.from_utf8_lossy(r.body.view_of())
+                .Err(e) => if acomusic.certs.Refused.any() { "refused" } else { "failed: $e" }
+            }
+            std.sys.Stdio.write_out("$said\n")?
+        }
+        0
+    }
+}
