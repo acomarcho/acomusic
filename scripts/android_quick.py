@@ -18,10 +18,12 @@ def tracks():
     return len(re.findall(rf"^\s*\d+\s+yes\s+{pid}\b", t.text("dumpsys media.audio_flinger"), re.M))
 
 
-def ten_presses():
+def ten_presses(pause):
     at, app = t.library()["queue"]["at"], t.text(f"pidof {t.APP}").strip()
     began = time.time()
-    t.sh("input keyevent" + " KEYCODE_MEDIA_NEXT" * 10)
+    # With a pause each song passed over gets a player that is dropped again. Without one most never get that far.
+    said = t.text(f"input keyevent --delay {pause}" + " KEYCODE_MEDIA_NEXT" * 10)
+    assert "rror" not in said, said
     took = time.time() - began
     want = (at + 10) % len(SONGS)
     t.until("all ten presses", lambda: t.library()["queue"]["at"] == want, 5)
@@ -49,11 +51,13 @@ t.online(False)
 try:
     t.tap("Play")
     t.until("sound", lambda: t.playing(), 10)
-    for _ in range(3): ten_presses()
-    heard = t.text(f"run-as {t.APP} cat {t.DATA}/history.json 2>/dev/null").count('"at_ms"')
-    # Only the songs that were left playing may have reached the five seconds that count.
-    assert heard <= 3, f"{heard} songs in the history"
-    print(f"pass, {heard} in the history")
+    for pause in (150, 0, 250): ten_presses(pause)
+    history = t.text(f"run-as {t.APP} cat {t.DATA}/history.json 2>/dev/null")
+    # The first and third song were left playing, the other two only passed over.
+    heard = [s["title"] for s in SONGS if s["id"] in history]
+    assert set(heard) <= {SONGS[0]["title"], SONGS[2]["title"]}, f"history has {heard}"
+    assert history.count('"at_ms"') <= 3, history
+    print(f"pass, history has {heard}")
 finally:
     t.online(True)
     t.key("MEDIA_PAUSE")
