@@ -1,63 +1,93 @@
 #!/usr/bin/env python3
-"""Ten quick presses of Next on songs that are on the phone, three times over, in the emulator. About a minute.
+"""Quick presses of Next on songs that are on the phone, in the emulator. Under 2 minutes.
 
   scripts/android-emu.sh; ACOMUSIC_OPEN=1 scripts/build-android.sh --install; scripts/android_quick.py
 
-Such a song starts at once, so each press makes a player and drops it again. Afterwards the last song has to play
-on, alone, and none of the ones passed over may be in the history.
+Such a song starts at once, so each press makes a player and drops it again. What sounds is read from Android's
+mixer all the while. Ten presses with Android's player and with the app's own (a changed pitch), without network:
+one song at a time, the last one plays on, no player is left over, no song passed over is in the history.
+Then a queue where one song isn't on the phone, with network: passing it quickly asks for nothing.
 """
 import base64, importlib, json, os, re, time
 
 t = importlib.import_module(os.environ.get("ACOMUSIC_ANDROID_TESTS", "test_android"))
-SONGS = [s for s in json.load(open(f"{t.ROOT}/app/fixtures/songs.json")) if s["title"] in ("dead season", "nujabes", "mystline", "silver morning")]
+ALL = {s["title"]: s for s in json.load(open(f"{t.ROOT}/app/fixtures/songs.json"))}
+SONGS = [ALL[name] for name in ("dead season", "nujabes", "mystline", "silver morning")]
+AWAY = next(s for s in ALL.values() if s not in SONGS)
 
 
-def tracks():
-    """How many sounds Android's mixer gets from the app right now."""
-    pid = t.text(f"pidof {t.APP}").strip()
-    return len(re.findall(rf"^\s*\d+\s+yes\s+{pid}\b", t.text("dumpsys media.audio_flinger"), re.M))
+def pid(): return t.text(f"pidof {t.APP}").strip()
 
+def start(songs, semitones=0, repeat="all"):
+    """Opens the app on these songs. Files from before stay."""
+    lib = {"queue": {"songs": songs, "at": 0, "repeat": repeat}, "next_id": 1, "albums": [], "kept": SONGS,
+           "tune": {"semitones": semitones, "percent": 100}}
+    packed = base64.b64encode(json.dumps(lib).encode()).decode()
+    t.sh(f"am force-stop {t.APP}; run-as {t.APP} mkdir -p {t.DATA}; run-as {t.APP} rm -f {t.DATA}/history.json; "
+         f"echo {packed} | base64 -d | run-as {t.APP} sh -c 'cat > {t.DATA}/library.json'")
+    t.launch()
 
-def ten_presses(pause):
-    at, app = t.library()["queue"]["at"], t.text(f"pidof {t.APP}").strip()
-    began = time.time()
-    # With a pause each song passed over gets a player that is dropped again. Without one most never get that far.
-    said = t.text(f"input keyevent --delay {pause}" + " KEYCODE_MEDIA_NEXT" * 10)
-    assert "rror" not in said, said
-    took = time.time() - began
-    want = (at + 10) % len(SONGS)
-    t.until("all ten presses", lambda: t.library()["queue"]["at"] == want, 5)
-    t.until("the last song", lambda: t.playing(SONGS[want]["title"]), 5)
+def press(button, times):
+    """Quick presses, 0.2 s apart. Returns how many songs Android's mixer had from the app, over and over."""
+    said = t.text(f"input keyevent --delay 200{f' KEYCODE_MEDIA_{button}' * times} & "
+                  f"while kill -0 $! 2>/dev/null; do dumpsys media.audio_flinger | grep -cE '^ *[0-9]+ +yes +{pid()} '; done")
+    assert re.fullmatch(r"[\d\s]+", said), said
+    return [int(n) for n in said.split()]
+
+def plays_on(song):
+    t.until(f"{song['title']} plays", lambda: t.playing(song["title"]), 5)
     first = t.session()[1]
-    time.sleep(2)
+    time.sleep(1.5)
     state, now, title = t.session()
-    assert state == "PLAYING" and now > first + 1, f"stuck at {now:.1f} s, {state}"
-    assert title.startswith(SONGS[want]["title"]), f"plays {title}"
-    assert tracks() == 1, f"{tracks()} songs sound at once"
-    assert t.text(f"pidof {t.APP}").strip() == app, "the app was restarted"
-    print(f"    ten presses in {took:.1f} s, {title!r} plays on")
+    assert state == "PLAYING" and now > first + 1 and title.startswith(song["title"]), f"stuck: {state} {now:.1f} s {title}"
+
+def players():
+    """The players Android still knows of the app."""
+    return re.findall(rf"AudioPlaybackConfiguration piid:\d+.*?type:(\S+) u/pid:\d+/{pid()} state:(\w+)", t.text("dumpsys audio"))
+
+def ten_presses(name, semitones):
+    start(SONGS, semitones)
+    t.tap("Play")
+    t.until("sound", t.playing, 10)
+    app, before = pid(), players()
+    for want in (SONGS[2], SONGS[0]):
+        heard = press("NEXT", 10)
+        assert heard and max(heard) == 1, f"songs sounding at once: {heard}"
+        plays_on(want)
+        assert len(players()) <= len(before), f"players left over: {before} then {players()}"
+        print(f"    {name}: songs sounding during the presses {heard}, {want['title']!r} plays on")
+    assert pid() == app, "the app was restarted"
+    history = t.text(f"run-as {t.APP} cat {t.DATA}/history.json 2>/dev/null")
+    assert not any(s["id"] in history for s in (SONGS[1], SONGS[3])), f"a song passed over is in the history: {history}"
+
+def one_away():
+    files = lambda: [f for f in t.text(f"run-as {t.APP} ls {t.DATA}/songs").split() if AWAY["id"] in f]
+    t.sh(f"run-as {t.APP} sh -c 'rm -f {t.DATA}/songs/{AWAY['id']}*'")
+    start([SONGS[0], SONGS[1], AWAY, SONGS[2]], repeat="off")
+    t.tap("Play")
+    t.until("sound", t.playing, 10)
+    for button, want in ("NEXT", SONGS[2]), ("PREVIOUS", SONGS[0]), ("NEXT", SONGS[2]):
+        heard = press(button, 3)
+        assert max(heard, default=0) <= 1, heard
+        plays_on(want)
+        assert not files(), f"asked for a song that was passed over: {files()}"
+        print(f"    one song away, {button.lower()}: nothing asked, {want['title']!r} plays on")
+    # The same song does leave files once it stays, or the check above would prove nothing.
+    t.key("MEDIA_PREVIOUS")
+    t.until("the song that was away is asked for", files, 15)
 
 
 line = t.connect()
-assert len(SONGS) == 4
-lib = {"queue": {"songs": SONGS, "at": 0, "repeat": "all"}, "next_id": 1, "albums": [], "kept": SONGS}
-packed = base64.b64encode(json.dumps(lib).encode()).decode()
-t.sh("svc wifi enable; svc data enable")
-t.sh(f"am force-stop {t.APP}; run-as {t.APP} mkdir -p {t.DATA}; run-as {t.APP} rm -f {t.DATA}/history.json; "
-     f"echo {packed} | base64 -d | run-as {t.APP} sh -c 'cat > {t.DATA}/library.json'")
-t.launch()
-t.until("the songs saved", lambda: t.folder().count(".lyrics") == len(SONGS), 90)
-t.online(False)
 try:
-    t.tap("Play")
-    t.until("sound", lambda: t.playing(), 10)
-    for pause in (150, 0, 250): ten_presses(pause)
-    history = t.text(f"run-as {t.APP} cat {t.DATA}/history.json 2>/dev/null")
-    # The first and third song were left playing, the other two only passed over.
-    heard = [s["title"] for s in SONGS if s["id"] in history]
-    assert set(heard) <= {SONGS[0]["title"], SONGS[2]["title"]}, f"history has {heard}"
-    assert history.count('"at_ms"') <= 3, history
-    print(f"pass, history has {heard}")
+    t.sh("svc wifi enable; svc data enable")
+    start(SONGS)
+    t.until("the songs saved", lambda: all(any(f == s["id"] + ".m4a" for f in t.text(f"run-as {t.APP} ls {t.DATA}/songs").split()) for s in SONGS), 90)
+    t.online(False)
+    ten_presses("Android's player", 0)
+    ten_presses("our player", 3)
+    t.online(True)
+    one_away()
+    print("pass")
 finally:
     t.online(True)
     t.key("MEDIA_PAUSE")
