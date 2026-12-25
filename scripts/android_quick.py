@@ -16,6 +16,10 @@ SONGS = [ALL[name] for name in ("dead season", "nujabes", "mystline", "silver mo
 AWAY = next(s for s in ALL.values() if s not in SONGS)
 
 
+def online(on):
+    """Mobile data only. The emulator's wifi breaks downloads off."""
+    t.sh("svc wifi disable; svc data " + ("enable" if on else "disable"))
+
 def connected(): t.until("a network", lambda: "&VALIDATED" in t.text("dumpsys connectivity | grep 'NetworkAgentInfo{'"), 40)
 
 def pid(): return t.text(f"pidof {t.APP}").strip()
@@ -88,19 +92,20 @@ def one_away():
 
 line = t.connect()
 try:
-    t.sh("svc wifi enable; svc data enable")
+    online(True)
     connected()
     start(SONGS)
     t.until("the songs saved", lambda: all(any(f == s["id"] + ".m4a" for f in t.text(f"run-as {t.APP} ls {t.DATA}/songs").split()) for s in SONGS), 90)
-    t.online(False)
+    online(False)
     ten_presses("Android's player", 0, songs=1)
     # At each change of songs ours empties its last tenth of a second while the next one begins.
     ten_presses("our player", 3, songs=2)
-    t.online(True)
+    online(True)
     connected()
     one_away()
     print("pass")
 finally:
-    t.online(True)
+    online(True)
+    t.sh("svc wifi enable")
     t.key("MEDIA_PAUSE")
     line.terminate()
