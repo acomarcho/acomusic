@@ -714,7 +714,7 @@ Asked: can Rune run on the web, through a tunnel? Yes. Rune draws the same scree
 | Size | 16.4 MB, 6.5 MB as it is sent |
 | Chrome 149, desktop and phone size | search, play, jump, next, end of a song, lyrics, speed (6.1 s of music in 4.0 s at 1.5×), albums, export, reload |
 | Next song while the tab is hidden | plays |
-| WebKit, the engine of Safari | draws, exports. Its Linux build can't decode the sound of the songs, so playing isn't known |
+| WebKit, the engine of Safari | draws, exports, imports. Its Linux build can't decode the sound of the songs, so playing isn't known |
 | Native after these changes | 53 of 53 button tests, 20 of 20 Rust tests |
 
-Not tried: a real Safari, a real phone, WebGPU (this computer has none for a browser, so the page drew on the CPU), import in the browser, Android and the Mac app after the change to export and import.
+Not tried: a real Safari, a real phone, WebGPU (this computer has none for a browser, so the page drew on the CPU), Android and the Mac app after the change to export and import.
