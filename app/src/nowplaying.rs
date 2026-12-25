@@ -36,8 +36,8 @@ pub fn listen(app: &AppHandle<App>) {
     unsafe {
         let center: Id = msg_send![class!(MPRemoteCommandCenter), sharedCommandCenter];
         on(msg_send![center, togglePlayPauseCommand], |s, _| s.toggle());
-        on(msg_send![center, playCommand], |s, _| if !s.playback.is_playing() { s.toggle() });
-        on(msg_send![center, pauseCommand], |s, _| if s.playback.is_playing() { s.toggle() });
+        on(msg_send![center, playCommand], |s, _| if !s.playback.is_on() { s.toggle() });
+        on(msg_send![center, pauseCommand], |s, _| if s.playback.is_on() { s.toggle() });
         on(msg_send![center, nextTrackCommand], |s, _| s.change(Change::Next));
         on(msg_send![center, previousTrackCommand], |s, _| s.previous());
         on(msg_send![center, changePlaybackPositionCommand], |s, to| s.seek(to));

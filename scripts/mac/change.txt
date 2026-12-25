@@ -1,0 +1,36 @@
+# Whatever changes the song, the lyrics in view, the pitch, the speed and macOS's own panel go along, also while the window is hidden.
+peek
+repeat all
+album 0
+until playing 0
+open
+side lyrics
+until lyrics
+tune 3 125
+wait 3
+next
+until lyrics
+shot 1-next.png
+until playing 1
+page search
+results SONGS
+play-result 4
+open
+until lyrics
+shot 2-picked.png
+until playing 0
+page library
+album 0
+until playing 0
+open
+until lyrics
+hide
+wait 1
+seek-end 3
+until playing 1
+panel
+wait 1
+next
+until playing 2
+panel
+quit

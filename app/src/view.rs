@@ -469,10 +469,7 @@ fn transport(s: &App, f: &Frame, prefix: &str) -> El {
         .child(primary(f.t, &k("play"), label, i).opacity(if s.playback.is_loading() { 0.5 } else { 1.0 }).on_press(|s: &mut App| s.toggle()))
         .child(button(f.t, &k("next"), "Next", &icons::NEXT, true).on_press(|s: &mut App| s.change(Change::Next)))
         .child(toggle(f.t, &k("lyrics"), "Lyrics", &icons::LYRICS, side == Side::Lyrics).on_press(|s: &mut App| {
-            if s.open { s.show(Side::Lyrics) } else {
-                s.open = true;
-                if s.side != Side::Lyrics { s.show(Side::Lyrics) }
-            }
+            if s.open { s.show(Side::Lyrics) } else { (s.open, s.side) = (true, Side::Lyrics) }
         }))
 }
 
@@ -496,6 +493,8 @@ fn scrubber(s: &App, f: &Frame, key: &str) -> El {
         .w_full().h(L).center_y()
         .on_drag(|s: &mut App, d: &mut Drag, tx: &mut Tx| {
             let to = f64::from((d.x / d.w.max(1.0)).clamp(0.0, 1.0)) * s.playback.duration();
+            // Gone when another song began under the finger. The place means nothing in that one.
+            if d.phase != Phase::Down && s.drag.is_none() { return }
             s.drag = (d.phase != Phase::Up).then_some(to);
             if d.phase == Phase::Up && !d.cancelled() { s.seek(to) }
             tx.instant();
@@ -608,15 +607,16 @@ fn now_playing(s: &App, f: &Frame) -> El {
 }
 
 fn lyrics(s: &App, f: &Frame) -> El {
-    let lines = match &s.lyrics {
-        Load::Ready(l) if !l.lines.is_empty() => l,
-        Load::Idle | Load::Busy => return col().w_full().grow(1.0).min_h(0.0).clip_y().pt(S).gap(L + S)
+    let lines = match s.lyrics() {
+        Some(Ok(l)) if !l.lines.is_empty() => l,
+        None => return col().w_full().grow(1.0).min_h(0.0).clip_y().pt(S).gap(L + S)
             .children((0..8).map(|i| bar(f, 160.0 + (i * 53 % 120) as f32))),
-        Load::Failed(why) => return retry(f, &icons::LYRICS, why, |s| s.find_lyrics()),
-        Load::Ready(_) => return blank(f.t, &icons::LYRICS, "No lyrics for this song", "", None),
+        Some(Err(t)) => return retry(f, &icons::LYRICS, &t.why, |s| s.words.retry()),
+        Some(Ok(_)) => return blank(f.t, &icons::LYRICS, "No lyrics for this song", "", None),
     };
     let now = s.line();
-    scroll("lyrics").gap(M).children(lines.lines.iter().enumerate().map(|(i, (ms, words))| {
+    // Its own key per song, or the next one's open where this one's were scrolled to.
+    scroll(&format!("lyrics-{}", s.song().map_or("", |x| &x.id))).gap(M).children(lines.lines.iter().enumerate().map(|(i, (ms, words))| {
             let at = *ms as f64 / 1000.0;
             let line = text(words.clone()).key(format!("line-{i}")).font(TITLE).wrap().w_full()
                 .color(if !lines.synced || now == Some(i) { f.t.text } else { f.t.faint });
@@ -683,21 +683,25 @@ fn add_to(s: &App, f: &Frame, song: &Song) -> El {
 #[cfg(all(test, feature = "dev"))]
 mod tests {
     use super::*;
-    use rune::{AppSpec, ElementInfo, Env, Runtime, TitlebarAction};
+    use crate::tests::Alone;
+    use rune::{ElementInfo, Env, Runtime, TitlebarAction};
 
     /// A phone, and a window with room for two columns.
     const SIZES: [(f32, f32); 2] = [(412.0, 892.0), (1080.0, 760.0)];
 
-    /// An app with three songs in the queue. Nothing in it asks the network.
-    fn queued() -> App {
-        let mut app = App::new(rune::App::new(AppSpec::without_init("acomusic", SIZES[0], root)).handle());
+    /// An app with three songs in the queue and the lyrics of the first.
+    fn queued(size: (f32, f32)) -> (App, Alone) {
+        let (mut app, one) = crate::tests::app(size);
         let mut songs = crate::core::read_songs(include_str!("../fixtures/songs.json"));
         songs.truncate(3);
         for song in &mut songs { song.art.clear() }
         app.results = Load::Ready(crate::core::Found { songs: songs.clone(), next: None });
         app.library = crate::core::Library { queue: songs, at: Some(0), ..Default::default() };
-        app.lyrics = Load::Ready(crate::core::Lyrics { synced: true, lines: (0..30).map(|i| (i * 4000, format!("Line {i}"))).collect() });
-        app
+        app.words.source = |_| Ok(crate::core::Lyrics { synced: true, lines: (0..30).map(|i| (i * 4000, format!("Line {i}"))).collect() });
+        (app.open, app.side) = (true, Side::Lyrics);
+        assert!(crate::tests::read(&mut app).is_some_and(|x| x.is_ok()));
+        (app.open, app.side) = (false, Side::Cover);
+        (app, one)
     }
 
     fn started(app: App, size: (f32, f32)) -> Runtime<App> {
@@ -741,10 +745,9 @@ mod tests {
 
     #[test]
     fn only_the_middle_of_the_player_changes_with_its_view() {
-        let _alone = alone();
         for size in SIZES {
             for changed in [false, true] {
-                let mut app = queued();
+                let (mut app, _one) = queued(size);
                 if changed { app.library.tune = Tune { semitones: 3, percent: 100 } }
                 app.open = true;
                 let (title, artist) = (app.library.queue[0].title.clone(), app.library.queue[0].artist.clone());
@@ -766,11 +769,10 @@ mod tests {
     /// What two pages share stays as it is. What only looks alike to Rune must not turn into one another on the way.
     #[test]
     fn a_tab_changes_the_page_and_nothing_slides() {
-        let _alone = alone();
         for size in SIZES {
-            let mut nothing = queued();
-            (nothing.library, nothing.results) = Default::default();
-            for app in [queued(), nothing] {
+            for empty in [false, true] {
+                let (mut app, _one) = queued(size);
+                if empty { (app.library, app.results) = Default::default() }
                 let mut rt = started(app, size);
                 for key in ["nav-library", "nav-history", "nav-search", "nav-history", "nav-library", "nav-search"] {
                     let look = |rt: &Runtime<App>| -> std::collections::HashMap<_, _> {
@@ -789,30 +791,14 @@ mod tests {
         }
     }
 
-    /// Tests share one data folder, so they take turns. It goes away with the turn.
-    struct Alone { data: std::path::PathBuf, _turn: std::sync::MutexGuard<'static, ()> }
-
-    impl Drop for Alone {
-        fn drop(&mut self) { std::fs::remove_dir_all(&self.data).ok(); }
-    }
-
-    fn alone() -> Alone {
-        static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        let _turn = TURN.lock().unwrap_or_else(|broken| broken.into_inner());
-        let data = std::env::temp_dir().join(format!("acomusic-view-{}", std::process::id()));
-        // SAFETY: only these tests read it, and they take turns.
-        unsafe { std::env::set_var("RUNE_DIRS_ROOT", &data) };
-        Alone { data, _turn }
-    }
-
     /// Presses a grid of points at the top of every scene, as the window of a Mac shows it.
     #[test]
     fn only_the_empty_top_of_a_window_moves_it() {
-        let _alone = alone();
         for size in [(1080.0, 760.0), (360.0, 560.0)] {
             for (name, scene) in crate::scenes::ALL {
-                let mut app = App::new(rune::App::new(AppSpec::without_init("acomusic", size, root)).handle());
+                let (mut app, _one) = crate::tests::app(size);
                 scene(&mut app);
+                if *name != "lyrics-busy" { crate::tests::read(&mut app); }
                 let layer = if app.sheet != Sheet::None { "scrim/" } else if app.open { "now/" } else { "" };
                 let height = if app.sheet != Sheet::None { TITLEBAR } else { S * 4.0 + L + HIT };
                 let mut rt = Runtime::new(app, root, size, Env::new(true, 2.0));

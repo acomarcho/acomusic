@@ -628,3 +628,65 @@ A mistake on the way: in a low window the cover was at the left and not in the m
 `back_closes_one_thing_at_a_time` failed in the first run: the page was right on the screenshot, but Android's tool that reads the screen was too slow while other pictures were made on the same machine. It passed twice after. The case for what lies behind the player ran on the build before the last change, which only moves the cover in low wide windows.
 
 Playback code is untouched, so its tests weren't run. Not tried: a real phone, and the real Mac app.
+
+# What belongs to a song follows the song (2026-12-25)
+
+## Goal
+Reported from a real phone: with the lyrics open, another song leaves the grey bars up. Fix it for every way to change the song, make the same kind of mistake impossible, and look for it everywhere else.
+
+## Cause
+Lyrics were fetched by hand from two places: the lyrics button, and the arrival of a song's sound while the lyrics were in view. So:
+1. The lyrics stay chosen when the big player closes. Pick a song from any page, open the player again, and neither place had run for the new song. The bars stayed for good.
+2. With the lyrics in view they were only asked for once the new song's sound was there, and never if that didn't come.
+
+Lyrics exist for both songs in the report and take 0.2 s to fetch, so neither YouTube nor LRCLIB was to blame. Why they came at 0:07 in one of the pictures is not explained: that is longer than the second cause accounts for.
+
+## Decisions
+1. **The song decides, not the button.** `words.rs` is told before every frame which song's lyrics are in view, and asks when that is another one. Rune's `Latest::request_if_changed` does this; its guide for React people names it as the counterpart of `useEffect`. Blood's effects are something else: they list what a function may touch, such as files or the network, and don't watch values.
+2. **Lyrics carry the id of their song**, and the screen can only get them by naming a song. A late answer for another one can't be drawn.
+3. **They no longer wait for the sound**, but follow the same rule as songs: skipped past within 0.4 s, never asked for.
+4. **The rest stays as it is where it is worked out from the current song on each frame** (title, cover, badges, queue). Nothing there can be left over. Only what is stored next to the song can, so that is what was looked through.
+5. **Failed lyrics are asked for again when the song's sound arrives.** That means the network is back.
+
+## Everything else that belongs to one song
+| What | Found | Now |
+|---|---|---|
+| Lyrics | left on grey bars | fixed |
+| The line being sung | timing right. The next song's lyrics opened where the last one's were scrolled to, and a repeated song didn't go back to its first line | fixed |
+| Pitch and speed | right: one setting for all songs, given to every new player before it sounds, also when the song changes while the two players trade places | tests added |
+| Repeat | right: kept. There is no shuffle | test added |
+| Place in the queue | right: the core decides | |
+| Cover, title, artist | right: worked out from the current song on every frame | |
+| Position and length | start over. But a finger holding the position line when the next song began made that one jump | fixed |
+| Offline badge, kept or not | right: by the song's id | |
+| History | right: 5 seconds count anew for every song | |
+| Lock screen, notification, Mac panel | right, also while nothing is drawn. A cover that comes late is dropped. On the Mac, the pause key did nothing while the next song was loading | the key is fixed, not tried on a real keyboard |
+| Passing over songs YouTube refuses | the count went on into the next queue, so after a queue of only such songs the next one stopped at its first | fixed |
+| Giving a song a new player when its own breaks off, once per 30 s | the 30 s went on into the next song | fixed, no test: nothing here breaks on demand |
+| Short messages | stay for their 4 seconds when the song changes | left like that, or nobody could read why a song was passed over |
+
+## Seen on the way
+- On the Mac every request spends 0.2 s reading the system's certificates, and only one can do that at a time. Eight covers and the lyrics at once: the lyrics take 1.1 s, or 3.6 s on the slow cores. curl needs 0.04 s for a cover. Blood knows (anomalyco/blood#372). We pay it per request because the core keeps nothing between calls. Android reads its certificates in under 10 ms.
+- `Latest` runs four requests at a time. Four lyrics that hang on a dead network hold up a fifth until one gives up.
+
+## Tests
+- `scripts/test_ui.py`: every way to change the song in the player and from each page, on a desktop and a phone, streamed and saved; late answers; failures; quick skipping; the place in the song. All six cases fail on the code from before. Lyrics now come from saved replies here too.
+- Runs with a real clock wait 1.2 s before the first tap and share ten places. On a busy computer two taps fell into one frame, and the second found no button.
+- `cargo test`: eight ways to another song at four settings of pitch and speed.
+- `lyrics_pitch_and_speed_go_along` in `scripts/test_android.py`, with real songs and lyrics. It took the place of `lyrics`.
+- `scripts/mac-drive.sh change`. The drive script now waits until a command is done, because `until` could see the state from before it.
+- Three Android cases failed, the same way with the app from before this change. What closes (a sheet, the big player) takes every tap until it has faded out. On the emulator that needs up to a second, the cases waited 0.5 to 0.7 s, and the tap got lost or the next one hit another page. They wait in one place now, `gone()`. The speed is only measured once it has settled: right after a start the emulator's clock lags.
+
+## Results
+With the change from "Only what changes is animated" merged in.
+
+| Check | Result |
+|---|---|
+| Button tests, headless | 53 of 53, 79 s |
+| Rust tests | 20 of 20 |
+| Blood core, not changed | 82 of 82 |
+| Mac, `mac-drive.sh change` | pass. One run each: lyrics 1.0 s after "next", before 3.2 s |
+| Android emulator, all cases | 21 of 21, 354 s. That is over the 5 minutes these should take |
+| The new Android case with the app from before | fails when a song is picked on the Offline page, as reported |
+
+Not tried: a real phone, and a real pause key on the Mac.

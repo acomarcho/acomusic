@@ -7,8 +7,11 @@ data folder. No sound is involved, and searches are answered from saved replies.
 
   cargo build --manifest-path app/Cargo.toml && scripts/test_ui.py
 """
-import json, os, re, subprocess, sys, tempfile
+import json, os, re, shutil, subprocess, sys, tempfile
+from contextlib import nullcontext
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
+from threading import Semaphore
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 APP = os.environ.get("CARGO_TARGET_DIR", f"{ROOT}/app/target") + "/debug/acomusic"
@@ -17,6 +20,8 @@ WORK = os.path.expanduser("~/bloodtube-work/ui-tests")
 SONGS = json.load(open(f"{ROOT}/app/fixtures/songs.json"))
 MORE = json.load(open(f"{ROOT}/app/fixtures/more.json"))
 ROW = 64
+# With a real clock, a busy computer draws too late for the next tap.
+REAL_CLOCKS = Semaphore(10)
 
 
 def row(at, title):
@@ -34,6 +39,8 @@ class Run:
         self.queue = [s["title"] for s in self.lib["queue"]["songs"]]
         self.at = self.lib["queue"]["at"]
         self.albums = {a["title"]: [s["title"] for s in a["songs"]] for a in self.lib["albums"]}
+        asked = f"{folder}/../searches/lyrics/asked"
+        self.asked_lyrics = open(asked).read().split() if os.path.exists(asked) else []
         self.asked = [json.load(open(f"{folder}/../searches/{n}")) for n in sorted(os.listdir(f"{folder}/../searches")) if n.endswith(".asked")]
         # Search rows in view as {key: top}, and how many rows the whole list has.
         found = {e["path"].split("/results/")[1]: e["rect"] for e in json.loads(words)["elements"] if "/results/rows" in e["path"]}
@@ -57,18 +64,25 @@ class Run:
         return {e["path"]: e["rect"] for e in self.all if e["focusable"] or e.get("role") in ("button", "checkbox", "slider", "textbox")}
 
 
-def run(scene, *steps, size="1080x760", searches=()):
+def words(id):
+    """Lyrics no other song has, with a line every 10 seconds from the 5th on."""
+    return {"synced": True, "source": "a test", "lines": [{"ms": 5000 + 10_000 * i, "text": f"{id} line {i}"} for i in range(40)]}
+
+def run(scene, *steps, size="1080x760", searches=(), slow={}, down=(), here=(), live=False):
     """A step is a key to tap, ("double-tap", key), ("type", text), ("key", name), ("scroll", points) in
     the results, ("drag", key, points) from its middle to the right,
     ("flick", key, other) pressing on one and letting go on the other without a move between, ("focus", key), ("file", path) to answer the system's file window with (None cancels), ("wait", seconds), or a dict: an event as
     Rune's scripts have it.
-    `searches` answers each search or page in turn."""
-    events, t = [], 0.4
+    `searches` answers each search or page in turn. The lyrics of a song are `words(id)`: after the milliseconds `slow` has for
+    it, not at all for those in `down`, and from the phone, with the song itself, for those in `here`. With `live` the clock is a real one."""
+    # With a real clock the app needs a moment to open, or two taps fall into its first frame.
+    events, t = [], 1.2 if live else 0.4
     for step in steps:
         if isinstance(step, str):
             events.append({"t": t, "type": "tap", "key": step})
         elif isinstance(step, dict):
             events.append({"t": t} | step)
+            t -= 0.7 - step.get("gap", 0.7)
         elif step[0] == "scroll":
             events.append({"t": t, "type": "scroll", "key": "results", "dy": -step[1]})
         elif step[0] == "drag":
@@ -87,13 +101,23 @@ def run(scene, *steps, size="1080x760", searches=()):
         t += 0.7
     with tempfile.TemporaryDirectory(dir=WORK) as d:
         json.dump(events, open(f"{d}/script.json", "w"))
-        os.mkdir(f"{d}/searches")
+        os.makedirs(f"{d}/searches/lyrics")
+        for song in SONGS:
+            answer = {"err": "can't reach YouTube"} if song["id"] in down else {"ok": words(song["id"])}
+            # Without a real clock nobody can tell when they would arrive.
+            json.dump(answer | {"wait_ms": slow.get(song["id"], 0) if live else 60_000}, open(f"{d}/searches/lyrics/{song['id']}.json", "w"))
+        os.makedirs(f"{d}/data/dev.acomusic.app/songs")
+        for id in here:
+            shutil.copy(f"{ROOT}/app/fixtures/stairs.m4a", f"{d}/data/dev.acomusic.app/songs/{id}.m4a")
+            json.dump(words(id), open(f"{d}/data/dev.acomusic.app/songs/{id}.lyrics", "w"))
         for i, reply in enumerate(searches, 1):
             json.dump(reply, open(f"{d}/searches/{i}.json", "w"))
-        p = subprocess.run(
-            [APP, "--tree", f"{d}/tree.json", "--scene", scene, "--size", size, "--script", f"{d}/script.json", "--at", str(t)] + ["--realtime"] * (bool(searches) or any(s[0] == "file" for s in steps if not isinstance(s, dict))),
+        real = live or bool(searches) or any(s[0] == "file" for s in steps if not isinstance(s, dict))
+        with REAL_CLOCKS if real else nullcontext(): p = subprocess.run(
+            [APP, "--tree", f"{d}/tree.json", "--scene", scene, "--size", size, "--script", f"{d}/script.json", "--at", str(t)] + ["--realtime"] * real,
             env=os.environ | {"RUNE_DIRS_ROOT": d, "ACOMUSIC_OFFLINE": "1", "ACOMUSIC_SEARCHES": f"{d}/searches"}, capture_output=True, text=True, timeout=50)
-        assert p.returncode == 0, p.stderr[-600:]
+        said = "\n".join(line for line in p.stderr.splitlines() if "unkeyed sibling" not in line and not line.startswith("ALSA"))
+        assert p.returncode == 0, f"exit {p.returncode}: {said[-600:]}"
         return Run(f"{d}/data", open(f"{d}/tree.json").read())
 
 
@@ -547,8 +571,94 @@ def every_icon_button_has_a_tooltip():
         icons = [e for e in json.loads(run(scene).words)["elements"] if e.get("role") == "button" and e["rect"][2:] == [44, 44]]
         assert len(icons) > 3 and all(e.get("help") for e in icons), (scene, [e["path"] for e in icons if not e.get("help")])
 
+def together(*jobs):
+    """Runs these side by side."""
+    with ThreadPoolExecutor(8) as pool: list(pool.map(lambda job: job(), jobs))
 
-CASES = [scrolling_loads_more_before_the_end, rows_keep_their_place_when_more_arrive, the_list_ends, a_failed_page_waits_for_a_tap,
+def id(title): return next(s["id"] for s in SONGS if s["title"] == title)
+
+def sing(scene, *steps, song=None, line=None, **more):
+    """Ends with the lyrics of the current song in view, and no other's."""
+    r = run(scene, *steps, ("wait", 1.2), live=True, **more)
+    now, seen = r.lib["queue"]["songs"][r.at], set(re.findall(r'"([\w-]{11}) line 0"', r.words))
+    assert seen == {now["id"]}, f"{scene} {steps} {more}: {now['title']} plays with the lyrics of {seen or 'nobody'}"
+    assert song in (None, now["title"]), now["title"]
+    if line is not None:
+        # The bright one is the one being sung, and it is in the middle.
+        top = r.box(f"line-{line}")[1]
+        assert 200 < top < 450, f"{scene} {steps}: line {line} is at {top}"
+    return r
+
+ALBUM = [s["id"] for s in SONGS if s["album"] == "Modal Soul"]
+
+def lyrics_follow_every_way_to_change_the_song_in_the_player():
+    ways = ((["now-next"], "sea of cloud"), (["now-next", "now-next", "now-prev"], "sea of cloud"), ([("key", "MediaTrackNext")], "sea of cloud"),
+            (["queue", "row-2", "now-lyrics"], "Thank you (feat. Apani B)"))
+    together(*(partial(sing, "now", "now-lyrics", *steps, song=song, size=size, here=here) for here in ((), ALBUM) for size in (WIDE, PHONE) for steps, song in ways
+               # There the message that the song can't come lies over that button for a while.
+               if (steps[0], size, here) != ("queue", PHONE, ())))
+
+def lyrics_follow_a_song_picked_on_any_page():
+    third = SONGS[3]
+    picks = (("results", [row(4, "mystline")], "mystline", [id("mystline")]), ("album", ["row-2"], "Thank you (feat. Apani B)", ALBUM),
+             ("library", ["album-2", "play-album"], "mystline", [id("mystline")]), ("offline", ["row-1"], "sea of cloud", ALBUM), ("history", [f"3-{third['id']}"], third["title"], [third["id"]]))
+    def pick(scene, steps, song, here, size):
+        # The player was left with the lyrics open, and is opened again after another song was picked.
+        bar = "bar-song" if size == WIDE else "bar"
+        sing(scene, *([row(0, SONGS[0]["title"])] if scene == "results" else []), bar, "now-lyrics", "close", *steps, bar, song=song, size=size, here=here)
+    together(*(partial(pick, *p[:3], here, size) for p in picks for here in ((), p[3]) for size in (WIDE, PHONE)),
+             # Skipped in the small player, and opened again by its own lyrics button.
+             *(partial(sing, "playing", "bar-lyrics", "close", "bar-next", again, song="sea of cloud") for again in ("bar-lyrics", "bar-song")))
+
+def late_lyrics_never_land_on_the_next_song():
+    a, b, c = ALBUM[:3]
+    # The first song's come long after the second's, also when that one's are saved.
+    for here in (), [b]:
+        r = sing("now", "now-lyrics", "now-next", ("wait", 2.2), slow={a: 2000}, here=here)
+        assert r.at == 1 and a in r.asked_lyrics, (r.at, r.asked_lyrics)
+    # Back at a song that was left while its lyrics were on their way.
+    sing("now", "now-lyrics", "now-next", "now-prev", ("wait", 1.5), slow={a: 1200, b: 1200}, song=SONGS[0]["title"])
+    # While the second's are on their way, the first's are gone.
+    r = run("now", "now-lyrics", "now-next", ("wait", 1), slow={b: 9000}, live=True)
+    assert "line 0" not in r.words, "the lyrics of the song before"
+
+def lyrics_that_failed_are_asked_for_again():
+    first = ALBUM[0]
+    r = run("now", "now-lyrics", ("wait", 1), down=[first], live=True)
+    assert "Can't reach YouTube" in r.words and r.asked_lyrics == [first], r.asked_lyrics
+    r = run("now", "now-lyrics", "retry", ("wait", 1), down=[first], live=True)
+    assert r.asked_lyrics == [first] * 2, r.asked_lyrics
+    sing("now", "now-lyrics", "now-next", down=[first], song="sea of cloud")
+    r = run("now", "now-lyrics", "now-next", "now-prev", ("wait", 1), down=[first], live=True)
+    assert r.asked_lyrics == [first, ALBUM[1], first], r.asked_lyrics
+
+def songs_skipped_past_are_never_asked_for_lyrics():
+    r = sing("now", "now-lyrics", *[{"type": "tap", "key": "now-next", "gap": 0.15}] * 4, song="Light on the land")
+    assert r.asked_lyrics in ([ALBUM[0], ALBUM[4]], [ALBUM[0], ALBUM[1], ALBUM[4]]), r.asked_lyrics
+    # Nor are they without a look at them, and once is enough.
+    assert run("now", "now-next", ("wait", 1), live=True).asked_lyrics == []
+    r = sing("now", "now-lyrics", "queue", "now-lyrics", "close", "bar-lyrics")
+    assert r.asked_lyrics == [ALBUM[0]], r.asked_lyrics
+
+def the_place_in_the_song_starts_over():
+    # Dragged to the middle of a song of about 3 minutes, a line far down is sung.
+    far = [("drag", "seek", 100), ("wait", 1.5)]
+    r = run("now", "now-lyrics", *far, live=True)
+    assert r.box("line-0")[1] < 0, "it didn't scroll there"
+    # A finger still holds the line when the next song begins. Letting go doesn't jump in that one.
+    held = [{"type": "down", "key": "seek"}, ("key", "MediaTrackNext")]
+    for steps in held, [*held, {"type": "up", "key": "seek"}]:
+        r = run("now", *steps)
+        assert r.at == 1 and "0:00" in r.words, (steps, "it jumped")
+    # The next song starts at its top, and so does the same one again.
+    for again in "now-next", "now-prev":
+        r = sing("now", "now-lyrics", *far, again, ("wait", 1.5))
+        assert r.box("line-0")[1] > 0, (again, r.box("line-0"))
+
+
+CASES = [lyrics_follow_every_way_to_change_the_song_in_the_player, lyrics_follow_a_song_picked_on_any_page, late_lyrics_never_land_on_the_next_song,
+         lyrics_that_failed_are_asked_for_again, songs_skipped_past_are_never_asked_for_lyrics, the_place_in_the_song_starts_over,
+         scrolling_loads_more_before_the_end, rows_keep_their_place_when_more_arrive, the_list_ends, a_failed_page_waits_for_a_tap,
          nothing_new_can_be_asked_again, a_new_search_never_mixes_with_a_late_page, clearing_the_field_starts_over, recent_searches,
          every_blank_page_says_what_to_do, blank_pages_lead_on, every_icon_button_has_a_tooltip,
          play_from_search, play_an_album_and_skip, next_stops_at_the_end, repeat_goes_round, add_to_an_album_and_take_out,

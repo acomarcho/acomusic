@@ -140,6 +140,8 @@ pub struct Playback {
     /// Counts next songs, so only the latest is being fetched.
     warms: Arc<AtomicU64>,
     opened: Option<Instant>,
+    /// The song was opened so soon after the one before that nothing is asked about it for a moment.
+    hurried: bool,
     repaired: Option<Instant>,
     loading: bool,
     failed: bool,
@@ -176,6 +178,9 @@ impl Playback {
         let id = self.id.fetch_add(1, Relaxed) + 1;
         // Skipping through ten songs would ask YouTube for all ten, and too many questions get us blocked.
         let hurried = self.opened.replace(Instant::now()).is_some_and(|last| last.elapsed() < SKIM);
+        self.hurried = hurried;
+        // Another song's player may break off too.
+        if self.song != song.id { self.repaired = None }
         self.song = song.id.clone();
         self.loading = true;
         self.failed = false;
@@ -189,6 +194,11 @@ impl Playback {
             if hurried { std::thread::sleep(SKIM) }
             get(&song, &wanted, &handle);
         });
+    }
+
+    /// How long the current song has to stay before anyone is asked about it.
+    pub fn rush(&self) -> Duration {
+        self.opened.filter(|_| self.hurried).map_or(Duration::ZERO, |at| SKIM.saturating_sub(at.elapsed()))
     }
 
     /// The first piece of the song being loaded is here.
@@ -374,7 +384,7 @@ impl Playback {
     }
 
     /// Who makes the sound, for the log of a test.
-    #[cfg(feature = "drive")]
+    #[cfg(any(feature = "drive", test))]
     pub fn by(&self) -> String {
         let name = |d: &Deck| if d.is_tuned() { "ours" } else { "system" };
         format!("  {}{}", self.deck.as_ref().map_or("nobody", name), self.next.as_ref().map_or(String::new(), |n| format!(" to {}", name(&n.deck))))

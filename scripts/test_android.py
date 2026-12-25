@@ -95,6 +95,10 @@ def press(box):
 
 def key(name): sh(f"input keyevent KEYCODE_{name}")
 
+def gone():
+    """What closes takes every tap until it has faded out, and the emulator needs up to a second for that."""
+    time.sleep(1.8)
+
 def library(): return json.loads(text(f"run-as {APP} cat {DATA}/library.json"))
 
 def session():
@@ -127,11 +131,11 @@ def seek(part):
     y, x = (y0 + y1) // 2, int(x0 + (x1 - x0) * part)
     sh(f"input swipe {x0 + 20} {y} {x} {y} 250")
 
-def fresh(queue="", at=0, repeat="off", heard=(), kept=(), searches=(), stocked=True):
+def fresh(queue="", at=0, repeat="off", heard=(), kept=(), searches=(), stocked=True, tune=None):
     """Closes the app, puts the prepared library in and opens it, with that album paused in the player.
 
     `heard` fills the history with these songs, the first on top. `kept` are songs to have offline. Without
-    `stocked` there are no albums.
+    `stocked` there are no albums. `tune` is semitones and percent.
     """
     songs = json.load(open(f"{ROOT}/app/fixtures/songs.json"))
     albums = {"Modal Soul": ["Modal Soul", ""],
@@ -143,7 +147,7 @@ def fresh(queue="", at=0, repeat="off", heard=(), kept=(), searches=(), stocked=
     if not stocked: albums = {}
     lib = {"queue": {"songs": albums.get(queue, []), "at": at if queue else None, "repeat": repeat}, "next_id": 9,
            "kept": [s for s in songs if s["title"] in kept], "searches": list(searches),
-           "tune": dict(zip(("semitones", "percent"), map(int, os.environ.get("ACOMUSIC_TUNE", "0,100").split(",")))),
+           "tune": dict(zip(("semitones", "percent"), tune or map(int, os.environ.get("ACOMUSIC_TUNE", "0,100").split(",")))),
            "albums": [{"id": i + 1, "title": t, "songs": s} for i, (t, s) in enumerate(albums.items())]}
     sh(f"am force-stop {APP}; run-as {APP} mkdir -p {DATA}")
     for name, what in ("library", lib), ("history", plays):
@@ -211,7 +215,7 @@ def an_album_changes_while_it_plays():
     plus = [b for n, b in see("Add to album") if n == "Add to album"][1]
     press(plus)
     pick = where(see("Two"), "Two")
-    key("BACK")
+    key("BACK"); gone()
     press(SMALL["Library"])
     tile = where(see("Two"), "Two")
     press(tile)
@@ -224,7 +228,7 @@ def an_album_changes_while_it_plays():
     before, began = session(), time.time()
     press(pick); time.sleep(0.5)
     after, took = session(), time.time() - began
-    key("BACK"); time.sleep(0.5)
+    key("BACK"); gone()
     assert after[0] == "PLAYING" and after[2] == before[2] and sounding(), (before, after)
     assert abs(after[1] - before[1] - took) < 1.5, f"the song jumped: {before} {after} in {took:.1f} s"
     titles = lambda: [s["title"].split()[0] for s in library()["queue"]["songs"]]
@@ -239,7 +243,7 @@ def an_album_changes_while_it_plays():
     shot("40-went-round")
 
     # Out go the song after this one, then this one, which plays on.
-    press(BIG["Close"]); time.sleep(0.7)
+    press(BIG["Close"]); gone()
     press(SMALL["Library"]); time.sleep(0.5); press(tile); time.sleep(0.7)
     for box in [b for n, b in album if n == "Remove"][::-1]:
         press(box); time.sleep(0.7)
@@ -251,7 +255,7 @@ def an_album_changes_while_it_plays():
     until("the next one still there", lambda: playing("Hommage"), 20)
     assert titles() == ["Hommage"], titles()
     # Deleting the album: this song plays to its end and nothing follows.
-    press(BIG["Close"]); time.sleep(0.7)
+    press(BIG["Close"]); gone()
     trash = where(album, "Delete album")
     press(trash); time.sleep(0.7); press(trash); time.sleep(0.7)
     assert playing("Hommage") and "Two" not in [a["title"] for a in library()["albums"]]
@@ -424,6 +428,13 @@ def lock_screen_buttons():
     key("MEDIA_PREVIOUS")
     until("back to the start or the song before", lambda: playing() and session()[1] < 5)
 
+def goes(pace, title="dead season"):
+    """The lock screen's clock runs that fast. It changes when the new speed is heard."""
+    a, began = session()[1], time.time()
+    time.sleep(2)
+    b, ended = session()[1], time.time()
+    return playing(title) and abs((b - a) / (ended - began) - pace) < 0.15
+
 def repeat_one_at_another_pitch_and_speed():
     """Repeats a song as it is, then changes both while it plays, one with a slider and one typed, repeats it like that,
     and goes back to normal."""
@@ -438,12 +449,6 @@ def repeat_one_at_another_pitch_and_speed():
         # Not quite to the edge, where a finger would miss.
         y, x = (y0 + y1) // 2, int(x0 + (x1 - x0) * (0.022 + 0.956 * part))
         sh(f"input swipe {(x0 + x1) // 2} {y} {x} {y} 250")
-    def goes(pace):
-        """The lock screen's clock runs that fast. It changes when the new speed is heard."""
-        a, began = session()[1], time.time()
-        time.sleep(2)
-        b, ended = session()[1], time.time()
-        return playing("dead season") and abs((b - a) / (ended - began) - pace) < 0.15
     def again():
         near_the_end(88)
         until("the start again", lambda: playing("dead season") and session()[1] < 10, 15)
@@ -471,13 +476,38 @@ def repeat_one_at_another_pitch_and_speed():
     until("normal speed", lambda: goes(1.0))
     assert library()["tune"] == {"semitones": 0, "percent": 100}
 
-def lyrics():
-    start("Modal Soul", "Feather")
+def lyrics_pitch_and_speed_go_along():
+    """With the lyrics open and both changed, the song is changed in every way that needs no search."""
+    # One line early in each song.
+    line = {"Feather": "Reading through the daily news", "sea of cloud": "No lyrics for this song", "Thank you": "Almost to Japan",
+            "Music is mine": "Because we don't know what we are", "nujabes": "Et j'suis pas"}
+    def goes_along(title, change):
+        change()
+        until(f"sound of {title}", lambda: playing(title), 15)
+        until(f"{title} at the same speed", lambda: goes(1.25, title), 12)
+        key("MEDIA_PAUSE")
+        until(f"the words of {title}", lambda: any(n.startswith(line[title]) for n in names()), 6)
+    def pick(*steps):
+        """On a page, with the big player closed in between."""
+        press(BIG["Close"]); gone()
+        for step in steps: press(step) if isinstance(step, list) else tap(step)
+        time.sleep(0.5)
+        press(SMALL["Now playing"])
+    fresh("Modal Soul", heard=["nujabes"], kept=["Thank you (feat. Apani B)"], tune=(3, 125))
+    press(SMALL["Now playing"]); time.sleep(0.7)
     press(BIG["Lyrics"])
-    time.sleep(5)
+    goes_along("Feather", lambda: press(BIG["Play"]))
     shot("23-lyrics")
-    key("MEDIA_PAUSE")
-    until("lyrics", lambda: len(names()) > len(BIG) + 5)
+    goes_along("sea of cloud", lambda: key("MEDIA_NEXT"))
+    goes_along("Feather", lambda: key("MEDIA_PREVIOUS"))
+    until("a song on the phone", lambda: ".lyrics" in folder(), 40)
+    goes_along("Thank you", lambda: pick(SMALL["Library"], "Offline", "Thank you (feat. Apani B)"))
+    goes_along("nujabes", lambda: pick(SMALL["History"], "nujabes"))
+    goes_along("Music is mine", lambda: pick(SMALL["Library"], "Modal Soul", "Music is mine"))
+    def from_the_queue():
+        press(BIG["Queue"]); tap("Thank you (feat. Apani B)"); press(BIG["Lyrics"])
+    goes_along("Thank you", from_the_queue)
+    assert library()["tune"] == {"semitones": 3, "percent": 125}
 
 def back_closes_one_thing_at_a_time():
     # The edge swipe sends the same Back. The emulator has the swipe itself switched off.
@@ -582,7 +612,7 @@ def blank_pages():
     key("BACK")
     tap("Add to album")
     see("add", "Add to")
-    key("BACK")
+    key("BACK"); gone()
     tap("mystline")
     until("sound", lambda: playing("mystline"), 20)
     key("MEDIA_PAUSE")
@@ -645,7 +675,7 @@ def keep_songs_while_the_offline_page_plays():
     plus = until("the history", lambda: find("Add to album"))
     press(plus)
     pick = until("the sheet", lambda: find("Offline"))
-    key("BACK")
+    key("BACK"); gone()
     press(SMALL["Library"])
     tap("Champloo")
     whole = until("the album", lambda: find("Keep offline"))
@@ -679,9 +709,10 @@ def keep_songs_while_the_offline_page_plays():
         until("sound without network", lambda: playing("dead season"), 6)
         screen(SMALL["History"], plus)
         unnoticed(pick)
-        key("BACK"); time.sleep(0.5)
+        key("BACK"); gone()
         assert waiting() == ["mystline", "silver", "1st", "dead", "nujabes"], waiting()
         screen(SMALL["Library"], tiles["Offline"])
+        see("Play all")
         shot("33-kept-without-network")
         press(SMALL["Now playing"])
         time.sleep(1.5)
@@ -691,7 +722,7 @@ def keep_songs_while_the_offline_page_plays():
         until("the first song, because the new one can't come", lambda: playing("mystline"), 20)
     finally: online(True)
 
-    press(BIG["Close"]); time.sleep(0.7)
+    press(BIG["Close"]); gone()
     # After a long outage test builds try once a minute. Pressing something makes them try at once, but Android needs a
     # few seconds to be back.
     def arrived():
@@ -709,7 +740,8 @@ def keep_songs_while_the_offline_page_plays():
     near_the_end(159)
     until("the first song of the album", lambda: playing("Feather"), 20)
     # Out go the first song on the page, then the whole album with the current song in it.
-    screen(BIG["Close"], SMALL["Library"], tiles["Offline"])
+    press(BIG["Close"]); gone()
+    screen(SMALL["Library"], tiles["Offline"])
     unnoticed(where("Remove"))
     screen(SMALL["Library"], tiles["Modal Soul"])
     unnoticed(whole)
@@ -820,7 +852,7 @@ def find_a_song_and_keep_it():
     key("MEDIA_PAUSE")
     tap("Add to album")
     tap("New album")
-    key("BACK")
+    key("BACK"); gone()
     press(SMALL["Library"])
     tap(until("the new album", lambda: [n for n in names() if n not in SMALL and n != "New album"])[0])
     until("the album", lambda: find("Play album"))
@@ -875,7 +907,7 @@ ASKED = [find_a_song_and_keep_it, pictures, blank_pages, rests_after_a_long_outa
 # The long ones first, so neither emulator is left with one at the end.
 CASES = [an_album_changes_while_it_plays, keep_songs_while_the_offline_page_plays, albums_move_to_a_fresh_install, network_lost_mid_song,
          ends_and_replays_many_times, repeat_one_at_another_pitch_and_speed, network_lost_and_back, saving_survives_a_kill_and_a_lost_network,
-         the_lock_screen_clock_stops_while_waiting, next_song_with_the_screen_off, saving_goes_on_after_home, lyrics,
+         the_lock_screen_clock_stops_while_waiting, next_song_with_the_screen_off, saving_goes_on_after_home, lyrics_pitch_and_speed_go_along,
          nothing_behind_the_player_or_the_sheet_can_be_reached, back_closes_one_thing_at_a_time, play_from_library, paused_stays_paused, letting_go_deletes,
          pauses_for_a_phone_call, turning_the_phone, comes_back_after_being_killed,
          lock_screen_buttons]

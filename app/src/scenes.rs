@@ -4,6 +4,8 @@
 //! see `scene` in drive.rs. Left out of shipped builds.
 
 use crate::{App, Load, Page, Sheet, Side, core::{self, Change, Found, Song, Source}};
+#[cfg(feature = "dev")]
+use std::io::Write;
 
 fn songs() -> Vec<Song> {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/songs.json");
@@ -19,10 +21,24 @@ pub fn saved_reply(req: &rune_json::Value) -> Option<String> {
     let dir = std::env::var("ACOMUSIC_SEARCHES").ok()?;
     let n = ASKED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let _ = std::fs::write(format!("{dir}/{n}.asked"), rune_json::to_string(req).unwrap_or_default());
-    let reply = std::fs::read_to_string(format!("{dir}/{n}.json")).unwrap_or(r#"{"err":"nothing saved"}"#.into());
+    Some(late(&format!("{dir}/{n}.json")))
+}
+
+/// The same for the lyrics of a song: `lyrics/ID.json`. Each time they are asked for adds a line to `lyrics/asked`.
+#[cfg(feature = "dev")]
+pub fn saved_lyrics(id: &str) -> Option<String> {
+    let dir = std::env::var("ACOMUSIC_SEARCHES").ok()? + "/lyrics";
+    if let Ok(mut asked) = std::fs::File::options().append(true).create(true).open(format!("{dir}/asked")) { let _ = writeln!(asked, "{id}"); }
+    Some(late(&format!("{dir}/{id}.json")))
+}
+
+/// A saved reply, once its time is over.
+#[cfg(feature = "dev")]
+fn late(file: &str) -> String {
+    let reply = std::fs::read_to_string(file).unwrap_or(r#"{"err":"nothing saved"}"#.into());
     let wait = rune_json::parse(&reply).ok().and_then(|d| d.root().get("wait_ms")?.as_u64()).unwrap_or(0);
     std::thread::sleep(std::time::Duration::from_millis(wait));
-    Some(reply)
+    reply
 }
 
 /// Three albums made the way a person would, once per data folder.
@@ -73,10 +89,10 @@ fn one_song(s: &mut App) {
     s.open = true;
 }
 
-fn lyrics(s: &mut App, found: Load<core::Lyrics>) {
+fn lyrics(s: &mut App, source: fn(&Song) -> Result<core::Lyrics, core::Trouble>) {
     one_song(s);
     s.side = Side::Lyrics;
-    s.lyrics = found;
+    s.words.source = source;
 }
 
 fn tune(s: &mut App, semitones: i64, percent: i64) {
@@ -97,9 +113,6 @@ pub const ALL: &[(&str, fn(&mut App))] = &[
     ("lyrics", |s| {
         now(s);
         s.side = Side::Lyrics;
-        if let Some(song) = s.song().cloned() {
-            s.lyrics = core::lyrics(&song).map_or_else(|t| Load::Failed(t.why), Load::Ready);
-        }
     }),
     ("tune", |s| tune(s, 0, 100)),
     ("tune-on", |s| tune(s, 3, 125)),
@@ -194,7 +207,7 @@ pub const ALL: &[(&str, fn(&mut App))] = &[
         one_song(s);
         s.side = Side::Queue;
     }),
-    ("lyrics-busy", |s| lyrics(s, Load::Busy)),
-    ("lyrics-none", |s| lyrics(s, Load::Ready(core::Lyrics::default()))),
-    ("lyrics-failed", |s| lyrics(s, Load::Failed(DOWN.into()))),
+    ("lyrics-busy", |s| lyrics(s, |_| loop { std::thread::park() })),
+    ("lyrics-none", |s| lyrics(s, |_| Ok(core::Lyrics::default()))),
+    ("lyrics-failed", |s| lyrics(s, |_| Err(DOWN.into()))),
 ];
