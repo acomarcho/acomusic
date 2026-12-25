@@ -84,7 +84,6 @@ if __name__ == "__main__":
     os.makedirs(f"{t.WORK}/scratch", exist_ok=True)
     line, bad = t.connect(), 0
     try:
-        t.learn()
         for name in sys.argv[1:] or ["pause", "headphones", "cover"]:
             began = time.time()
             try: globals()[name](); print(f"pass  {name}  ({time.time() - began:.0f} s)", flush=True)
