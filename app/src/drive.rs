@@ -60,12 +60,29 @@ pub fn attach(app: rune::App<App>, handle: AppHandle<App>) -> rune::App<App> {
                     _ => {
                         let (cmd, rest, note) = (cmd.to_owned(), rest.to_owned(), note.clone());
                         let app = handle.clone();
-                        handle.update(move |s, tx| act(s, tx, &app, window, &cmd, &rest, &note));
+                        let (tell, told, seen) = { let (a, b) = std::sync::mpsc::channel(); (a, b, seen.clone()) };
+                        handle.update(move |s, tx| {
+                            act(s, tx, &app, window, &cmd, &rest, &note);
+                            *seen.lock().unwrap() = look(s);
+                            tell.send(()).ok();
+                        });
+                        // Or the next line would find what was there before this one.
+                        told.recv_timeout(Duration::from_secs(5)).ok();
                     }
                 }
             }
         });
     })
+}
+
+fn look(s: &App) -> Seen {
+    let p = &s.playback;
+    Seen {
+        at: s.library.at, playing: p.is_playing() && !p.is_loading(), loading: p.is_loading(),
+        pos: p.time(), lyrics: matches!(s.lyrics(), Some(Ok(_))),
+        found: matches!(&s.results, Load::Ready(r) if !r.songs.is_empty()),
+        over: p.at_end(), saved: !s.library.saved.is_empty() && s.library.saved.len() == s.library.kept.len(),
+    }
 }
 
 /// Logs the player every half second, from the UI thread but not from `poll`, so the log also shows
@@ -77,17 +94,11 @@ fn watch(handle: AppHandle<App>, seen: Arc<Mutex<Seen>>, note: impl Fn(&str) + C
         let (seen, note) = (seen.clone(), note.clone());
         // `update_if` with false: looking must not cause a redraw or a poll by itself.
         handle.update_if(move |s, _| {
-            let p = &s.playback;
-            let now = Seen {
-                at: s.library.at, playing: p.is_playing() && !p.is_loading(), loading: p.is_loading(),
-                pos: p.time(), lyrics: matches!(s.lyrics, Load::Ready(_)),
-                found: matches!(&s.results, Load::Ready(r) if !r.songs.is_empty()),
-                over: p.at_end(), saved: !s.library.saved.is_empty() && s.library.saved.len() == s.library.kept.len(),
-            };
+            let (p, now) = (&s.playback, look(s));
             if i % 5 == 0 {
                 let state = if p.has_failed() { "failed" } else if now.loading { "loading" } else if now.playing { "playing" } else { "still" };
-                let line = match (&s.lyrics, s.line()) {
-                    (Load::Ready(l), Some(n)) => format!("  line {n} due {:.1}s", l.lines[n].0 as f64 / 1000.0),
+                let line = match (s.lyrics(), s.line()) {
+                    (Some(Ok(l)), Some(n)) => format!("  line {n} due {:.1}s", l.lines[n].0 as f64 / 1000.0),
                     _ => String::new(),
                 };
                 let id = s.song().map_or("-", |x| x.id.as_str());
@@ -202,6 +213,12 @@ fn act(s: &mut App, tx: &mut Tx, app: &AppHandle<App>, window: Option<u32>, cmd:
         "tune" => {
             let (semitones, percent) = rest.split_once(' ').expect("two numbers");
             s.change(Change::Tune(core::Tune { semitones: semitones.parse().expect("a number"), percent: percent.parse().expect("a number") }));
+        }
+        // What macOS's own panel was last told.
+        #[cfg(target_os = "macos")]
+        "panel" => {
+            let right = s.told.as_ref().zip(s.song()).is_some_and(|(told, song)| told.0 == song.id && told.3 == s.playback.speed());
+            note(if right { "the panel shows this song" } else { "WRONG: the panel shows something else" });
         }
         "network" => CUT.store(rest == "off", Relaxed),
         "close" => tx.close_window(),

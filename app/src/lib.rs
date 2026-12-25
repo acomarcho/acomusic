@@ -25,10 +25,12 @@ mod tune;
 mod tuned;
 mod ui;
 mod view;
+mod words;
 
 use crate::core::{Change, Found, Library, Lyrics, Play, Repeat, Song};
 use player::Playback;
 use saver::Saver;
+use words::Words;
 use rune::{AppHandle, AppSpec, FileDialogOptions, FileHandle, Image, ImageCache, Key, KeyEvent, MediaKey, TextEdit, Titlebar, Tx};
 use std::{cell::RefCell, collections::HashMap, io::Read, sync::Arc, time::{Duration, Instant}};
 
@@ -92,9 +94,7 @@ pub struct App {
     /// The now-playing screen is open.
     pub open: bool,
     pub side: Side,
-    pub lyrics: Load<Lyrics>,
-    /// The song those lyrics belong to.
-    lyrics_for: String,
+    pub words: Words,
     /// This play is in the history already.
     noted: bool,
     pub playback: Playback,
@@ -130,7 +130,7 @@ impl App {
     fn new(handle: AppHandle<App>) -> App {
         let dirs = rune::dirs::AppDirs::new("dev.acomusic.app");
         core::set_data_dir(dirs.map(|d| d.data().to_path_buf()).unwrap_or_else(|| ".".into()));
-        let wake = handle.clone();
+        let (wake, look) = (handle.clone(), handle.clone());
         #[cfg(target_os = "android")]
         phone::attach(handle.clone());
         let mut app = App {
@@ -150,8 +150,7 @@ impl App {
             sheet: Sheet::None,
             open: false,
             side: Side::Cover,
-            lyrics: Load::Idle,
-            lyrics_for: String::new(),
+            words: Words::new(Arc::new(move || look.wake())),
             noted: true,
             playback: Playback::default(),
             saver: Saver::default(),
@@ -188,6 +187,8 @@ impl App {
         // Nothing else can play. Going on would wake the saver before its time, on every try.
         if !start && matches!(change, Change::Missing) { return Ok(()) }
         self.library = library;
+        // Another queue may have songs that do play.
+        if matches!(change, Change::Play { .. } | Change::PlayList(..) | Change::Jump(_)) { self.refused = 0 }
         let core::Tune { semitones, percent } = self.library.tune;
         self.playback.set_tune(acomusic_stretch::Tune { pitch: (semitones as f64 / 12.0).exp2(), speed: percent as f64 / 100.0 }, &self.handle);
         self.save_songs();
@@ -334,16 +335,17 @@ impl App {
     /// Plays the current song from the top.
     fn start(&mut self) {
         self.noted = false;
-        if self.song().is_some_and(|x| x.id != self.lyrics_for) { self.lyrics = Load::Idle }
+        // A finger may still hold the line of the song before.
+        self.drag = None;
         self.play_from(0.0);
     }
 
-    /// The current song is here, or enough of it to begin. Lyrics wait for this, so songs skipped past
-    /// don't ask for any.
+    /// The current song is here, or enough of it to begin.
     pub fn play_sound(&mut self, sound: Arc<sound::Sound>) {
         self.refused = 0;
+        // The network is back, or was never needed.
+        if let Some(Err(_)) = self.lyrics() { self.words.retry() }
         self.playback.start(sound, &self.handle);
-        if self.open && self.side == Side::Lyrics && matches!(self.lyrics, Load::Idle) { self.find_lyrics() }
     }
 
     /// YouTube swapped the song's file while it played, so what is left of the old one is no use.
@@ -500,29 +502,24 @@ impl App {
         news
     }
 
-    pub fn show(&mut self, side: Side) {
-        self.side = if self.side == side { Side::Cover } else { side };
-        if self.side == Side::Lyrics && matches!(self.lyrics, Load::Idle) { self.find_lyrics() }
+    pub fn show(&mut self, side: Side) { self.side = if self.side == side { Side::Cover } else { side } }
+
+    fn shows_lyrics(&self) -> bool { self.open && self.side == Side::Lyrics }
+
+    /// Keeps the lyrics in view those of the current song. True when some came in.
+    fn follow_lyrics(&mut self, tx: &mut Tx) -> bool {
+        let song = self.library.at.filter(|_| self.shows_lyrics()).and_then(|at| self.library.queue.get(at));
+        let rush = self.playback.rush();
+        if song.is_some() && !rush.is_zero() { tx.wake_after(rush) }
+        self.words.follow(song.filter(|_| rush.is_zero()))
     }
 
-    pub fn find_lyrics(&mut self) {
-        let Some(song) = self.song().cloned() else { return };
-        self.lyrics = Load::Busy;
-        self.lyrics_for = song.id.clone();
-        let handle = self.handle.clone();
-        std::thread::spawn(move || {
-            let found = core::lyrics(&song);
-            handle.update_if(move |s, _| {
-                if s.song().is_none_or(|now| now.id != song.id) { return false }
-                s.lyrics = found.map_or_else(|t| Load::Failed(t.why), Load::Ready);
-                true
-            });
-        });
-    }
+    /// The lyrics of the current song, or why there are none. `None` while they are on their way.
+    pub fn lyrics(&self) -> Option<&Result<Lyrics, core::Trouble>> { self.words.of(self.song()?) }
 
     /// The line being sung, when the lyrics are timed.
     pub fn line(&self) -> Option<usize> {
-        let Load::Ready(l) = &self.lyrics else { return None };
+        let Some(Ok(l)) = self.lyrics() else { return None };
         if !l.synced { return None }
         let now = (self.playback.time() * 1000.0) as u64;
         l.lines.partition_point(|(ms, _)| *ms <= now).checked_sub(1)
@@ -586,7 +583,7 @@ const DOUBLE: f64 = 0.3;
 
 /// Runs before each frame. Redraws once a second while playing.
 fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
-    let mut news = s.follow_sound();
+    let mut news = s.follow_sound() | s.follow_lyrics(tx);
     // The first half of a double press may have closed what lay on top. The second must not reach what that covered.
     if s.layers() < s.layers {
         s.closing = Some(now + DOUBLE);
@@ -610,17 +607,16 @@ fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
         }
     }
     if s.playback.is_playing() {
-        tx.wake_after(Duration::from_millis(if s.open && s.side == Side::Lyrics { 100 } else { 250 }));
+        tx.wake_after(Duration::from_millis(if s.shows_lyrics() { 100 } else { 250 }));
     }
     #[cfg(target_os = "macos")]
     s.tell_system();
     // Only while the lyrics show, so opening them counts as a new line and scrolls there.
-    let line = if s.open && s.side == Side::Lyrics { s.line() } else { None };
+    let line = if s.shows_lyrics() { s.line() } else { None };
     let tick = (s.playback.time() as u64, line);
     let moved = tick != s.tick;
-    if tick.1 != s.tick.1 && let Some(i) = tick.1 {
-        tx.scroll_center(format!("line-{i}"));
-    }
+    // Before the first line is sung, the song was started again.
+    if tick.1 != s.tick.1 { tx.scroll_center(format!("line-{}", line.unwrap_or(0))) }
     s.tick = tick;
     // After a message ran out by itself, which is no press.
     s.layers = s.layers();
@@ -700,3 +696,109 @@ pub fn start() {
 }
 
 rune::android_main!(start);
+
+#[cfg(all(test, feature = "dev"))]
+mod tests {
+    use super::*;
+    use crate::{core::{Source, Tune}, music::tests::stairs, scenes};
+    use std::sync::{Mutex, MutexGuard};
+
+    /// Only one test has an app at a time, because its data folder and settings are the whole program's. The folder goes with this.
+    pub struct Alone(std::path::PathBuf, #[allow(dead_code)] MutexGuard<'static, ()>);
+
+    impl Drop for Alone {
+        fn drop(&mut self) { std::fs::remove_dir_all(&self.0).ok(); }
+    }
+
+    /// An app with its own data folder and no network.
+    pub fn app(size: (f32, f32)) -> (App, Alone) {
+        static ONE: Mutex<()> = Mutex::new(());
+        let one = ONE.lock().unwrap_or_else(|broken| broken.into_inner());
+        let data = std::env::temp_dir().join(format!("acomusic-test-{}", std::process::id()));
+        // SAFETY: only here, one at a time, and always to the same values.
+        unsafe {
+            std::env::set_var("RUNE_DIRS_ROOT", &data);
+            std::env::set_var("ACOMUSIC_OFFLINE", "1");
+        }
+        (App::new(rune::App::new(AppSpec::without_init("acomusic", size, view::root)).handle()), Alone(data, one))
+    }
+
+    /// Waits for the lyrics in view, which no frame asks for here.
+    pub fn read(s: &mut App) -> Option<&Result<Lyrics, core::Trouble>> {
+        for _ in 0..100 {
+            let song = s.song().cloned().filter(|_| s.shows_lyrics());
+            s.words.follow(song.as_ref());
+            if song.is_none() || s.lyrics().is_some() { break }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        s.lyrics()
+    }
+
+    fn stocked() -> (App, Alone) {
+        let (mut s, one) = app((1080.0, 760.0));
+        scenes::ALL.iter().find(|(name, _)| *name == "playing").unwrap().1(&mut s);
+        (s, one)
+    }
+
+    /// The song's first piece arrived. Paused, because tests make no sound.
+    fn arrives(s: &mut App) -> String {
+        s.playback.on = false;
+        s.play_sound(stairs(|all| all).0);
+        s.playback.by()
+    }
+
+    #[test]
+    fn every_way_to_another_song_keeps_pitch_speed_and_repeat() {
+        let (mut s, _one) = stocked();
+        let (album, songs) = (s.library.albums[0].id, s.library.queue.clone());
+        s.change(Change::Repeat(Repeat::All));
+        s.change(Change::Keep(songs.clone()));
+        std::fs::create_dir_all(core::cover_file("x").parent().unwrap()).unwrap();
+        std::fs::write(core::cover_file(&songs[3].id).with_extension("m4a"), "").unwrap();
+        let ways = || [
+            Change::PlayList(Source::Album(album), 1), Change::Next, Change::Prev { position_ms: 0 }, Change::Jump(2), Change::Ended,
+            Change::Play { songs: songs[1..3].to_vec(), at: 1 }, Change::PlayList(Source::Offline, 0),
+            // Nothing comes, so the song that is on this device plays instead.
+            Change::Missing,
+        ];
+        for (semitones, percent, player) in [(3, 125, "  ours"), (0, 150, "  ours"), (-2, 100, "  ours"), (0, 100, "  system")] {
+            s.change(Change::Tune(Tune { semitones, percent }));
+            for way in ways() {
+                let before = s.song().unwrap().id.clone();
+                s.change(way);
+                assert_ne!(s.song().unwrap().id, before);
+                assert_eq!(arrives(&mut s), player, "at {semitones} and {percent}");
+                let tune = s.playback.tune();
+                assert!((tune.pitch.log2() * 12.0 - semitones as f64).abs() < 1e-9 && tune.speed == percent as f64 / 100.0, "{tune:?}");
+                assert_eq!(s.playback.speed(), tune.speed);
+                assert!(s.library.repeat == Repeat::All && s.playback.time() == 0.0);
+            }
+        }
+    }
+
+    #[test]
+    fn lyrics_that_failed_come_with_the_sound() {
+        let (mut s, _one) = stocked();
+        (s.open, s.side) = (true, Side::Lyrics);
+        s.words.source = |_| Err("no network".into());
+        assert!(matches!(read(&mut s), Some(Err(_))));
+        s.words.source = |_| Ok(Lyrics::default());
+        assert!(matches!(read(&mut s), Some(Err(_))), "asked again by itself");
+        arrives(&mut s);
+        assert!(matches!(read(&mut s), Some(Ok(_))));
+    }
+
+    #[test]
+    fn songs_that_are_refused_are_passed_over_in_every_new_queue() {
+        let (mut s, _one) = stocked();
+        let songs = s.library.queue[..3].to_vec();
+        let refused = || core::Trouble { refused: true, ..core::Trouble::from("no") };
+        for _ in 0..2 {
+            s.change(Change::Play { songs: songs.clone(), at: 0 });
+            for at in [1, 2, 2, 2] {
+                s.stuck(refused());
+                assert_eq!(s.library.at, Some(at));
+            }
+        }
+    }
+}

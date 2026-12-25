@@ -313,7 +313,7 @@ pub fn history(query: &str) -> Result<Vec<Play>, Trouble> {
     })
 }
 
-/// Test runs set `ACOMUSIC_OFFLINE` so they never ask YouTube for songs or searches.
+/// Test runs set `ACOMUSIC_OFFLINE` so they never ask YouTube for songs, searches or lyrics.
 fn offline() -> Result<(), Trouble> {
     #[cfg(feature = "drive")]
     if crate::drive::CUT.load(std::sync::atomic::Ordering::Relaxed) { return Err("can't reach YouTube".into()) }
@@ -364,9 +364,16 @@ pub fn cover_file(id: &str) -> PathBuf {
     DIR.get().map(|d| d.join("songs").join(format!("{id}.jpg"))).unwrap_or_default()
 }
 
+/// Those of a saved song come from its file.
 pub fn lyrics(song: &Song) -> Result<Lyrics, Trouble> {
-    call(json!({ "op": "lyrics", "song": song.json() }), |n| Some(Lyrics {
+    let read = |n: Node<'_>| Some(Lyrics {
         synced: n.get("synced")?.as_bool()?,
         lines: list(n.get("lines")?, |l| Some((l.get("ms")?.as_u64()?, text(l, "text")))),
-    }))
+    });
+    if !cover_file(&song.id).with_extension("lyrics").exists() {
+        #[cfg(feature = "dev")]
+        if let Some(reply) = crate::scenes::saved_lyrics(&song.id) { return answer(&reply, read) }
+        offline()?;
+    }
+    call(json!({ "op": "lyrics", "song": song.json() }), read)
 }
