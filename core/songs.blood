@@ -40,15 +40,15 @@ fn is_id(id: str) -> bool {
 }
 
 /// Adds the next piece of a song to its file. Does nothing when the song is whole.
-pub fn fetch(dir: str, id: str) -> Piece needs { std.sys.Fs, std.sys.Clock, http.Client } fails { SongError } {
+pub fn fetch(dir: str, id: str, soon: bool = false) -> Piece needs { std.sys.Fs, std.sys.Clock, http.Client } fails { SongError } {
     if !is_id(id) { fail .BadId }
     if whole(dir, id) is .Some(done) { return done }
-    let got = try { grow(dir, id)? } catch {
+    let got = try { grow(dir, id, soon)? } catch {
         SongError.Disk { full } if full => {
             // Songs that are only here to save a download make way.
             try {
                 if trim_cache(dir, id, 0) == 0 { fail .Disk { full } }
-                grow(dir, id)?
+                grow(dir, id, soon)?
             } catch {
                 SongError.Disk { full } if full => {
                     // Without a little room the library can't be saved either, and no song would play.
@@ -70,7 +70,7 @@ fn whole(dir: str, id: str) -> Option<Piece> needs { std.sys.Fs } {
     .Some(Piece { file, have: bytes, bytes })
 }
 
-fn grow(dir: str, id: str) -> Piece needs { std.sys.Fs, std.sys.Clock, http.Client } fails { SongError } {
+fn grow(dir: str, id: str, soon: bool) -> Piece needs { std.sys.Fs, std.sys.Clock, http.Client } fails { SongError } {
     let file = song_file(dir, id, "part")
     try {
         std.sys.Fs.make_dir_all(std.path.join(dir, "songs"))?
@@ -91,7 +91,7 @@ fn grow(dir: str, id: str) -> Piece needs { std.sys.Fs, std.sys.Clock, http.Clie
             new_link(dir, id)?
         }
         if have < link.bytes {
-            let got = try piece(link, have)
+            let got = try piece(link, have, soon)
             if link_died(got) {
                 // Links die after six hours or on another network. A new one goes on where this one stopped.
                 let old = move link
@@ -100,7 +100,7 @@ fn grow(dir: str, id: str) -> Piece needs { std.sys.Fs, std.sys.Clock, http.Clie
                     std.sys.Fs.truncate(part, 0)?
                     have = 0
                 }
-                got = try piece(link, have)
+                got = try piece(link, have, soon)
             }
             let bytes = match move got { .Ok(b) => b, .Err(why) => fail .YouTube { why } }
             have += std.sys.Fs.write_at(part, have, bytes)?
@@ -175,8 +175,8 @@ fn new_link(dir: str, id: str) -> acomusic.yt.Stream needs { std.sys.Fs, std.sys
     link
 }
 
-fn piece(link: acomusic.yt.Stream, from: u64) -> Vec<u8> needs { http.Client } fails { acomusic.yt.Error } {
-    let size = std.num.clamp(from, PIECE_MIN, PIECE_MAX)
+fn piece(link: acomusic.yt.Stream, from: u64, soon: bool) -> Vec<u8> needs { http.Client } fails { acomusic.yt.Error } {
+    let size = if soon { PIECE_MIN } else { std.num.clamp(from, PIECE_MIN, PIECE_MAX) }
     acomusic.yt.part(link, from, std.num.min(from + size, link.bytes))?
 }
 

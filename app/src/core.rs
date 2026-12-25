@@ -385,9 +385,9 @@ fn read_piece(n: Node<'_>) -> Option<Piece> {
     Some(Piece { file: text(n, "file").into(), have: n.get("have")?.as_u64()?, bytes: n.get("bytes")?.as_u64()? })
 }
 
-/// Fetches the next piece of a song, or nothing when it is whole.
-pub fn piece(id: &str) -> Result<Piece, Trouble> {
-    let req = json!({ "op": "fetch", "id": id });
+/// Fetches the next piece of a song, or nothing when it is whole. A small one when someone waits for sound.
+pub fn piece(id: &str, soon: bool) -> Result<Piece, Trouble> {
+    let req = json!({ "op": "fetch", "id": id, "soon": soon });
     if cover_file(id).with_extension("m4a").exists() { return call(req, read_piece) }
     offline()?;
     call_online(req, read_piece)

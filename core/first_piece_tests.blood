@@ -1,0 +1,128 @@
+/// The piece someone waits for is a small one, however much of the song is here.
+namespace acomusic
+
+/// The song is taken off YouTube once there is a file "refused". Its old links stop as well.
+layer Refuses: http.Client needs { http.Client, http.ClientStubCtrl, std.sys.Fs } {
+    fn open(req: http.ClientRequest) -> http.OpenedResponse fails { http.ClientError } {
+        if req.url.contains("/player") && (std.sys.Fs.read_text("refused") ?? "") == "yes" {
+            http.ClientStubCtrl.on_get("/gone", 200, acomusic.yt.PLAYER_GONE)
+            return http.Client.open(http.ClientRequest.get("https://a.test/gone"))?
+        }
+        http.Client.open(req)?
+    }
+    ..
+}
+
+/// The app fetched ahead until this much was here.
+fn ahead(to: u64) needs { std.sys.Fs, std.sys.Clock, http.Client } fails { SongError } {
+    for _ in 0..9 { if fetch("d", ID)?.have >= to { return } }
+}
+
+test "the first piece after a part of the song is small, the next ones are as big as before" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()), OneSong } {
+        acomusic.yt.all_well()
+        ahead(1048576)?
+        assert fetch("d", ID, true)?.have == 1048576 + 262144
+        assert fetch("d", ID)?.have == 2 * 1048576 + 262144
+        ahead(BYTES)?
+        assert std.sys.Fs.read("d/songs/$ID.m4a")? == bytes_of(0, BYTES)
+    }
+}
+
+test "a song that is nearly here ends with that piece" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()), OneSong } {
+        acomusic.yt.all_well()
+        ahead(3145728)?
+        for want in [3145728u64 + 262144, 3145728 + 524288, BYTES] { assert fetch("d", ID, true)?.have == want }
+        assert std.sys.Fs.read("d/songs/$ID.m4a")? == bytes_of(0, BYTES)
+        assert fetch("d", ID, true)?.have == BYTES
+    }
+}
+
+test "a new song starts with the piece it always did" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()), OneSong } {
+        acomusic.yt.all_well()
+        assert fetch("d", ID, true)?.have == 262144
+        assert fetch("d", ID)?.have == 524288
+    }
+}
+
+test "a dead link is replaced first, and the small piece goes on where the file was" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()), OneSong } {
+        acomusic.yt.all_well()
+        ahead(1048576)?
+        std.sys.write_text("dead", "1")?
+        assert fetch("d", ID, true)?.have == 1048576 + 262144 && links_asked() == 2
+        ahead(BYTES)?
+        assert std.sys.Fs.read("d/songs/$ID.m4a")? == bytes_of(0, BYTES)
+    }
+}
+
+test "a song that YouTube refuses by now is refused, with a part of it here" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()), OneSong, Refuses } {
+        acomusic.yt.all_well()
+        ahead(1048576)?
+        std.sys.write_text("dead", "9")?
+        std.sys.write_text("refused", "yes")?
+        for soon in [false, true] {
+            assert (try fetch("d", ID, soon)) is .Err(SongError.YouTube { why: acomusic.yt.Error.Refused { .. } })
+        }
+        assert std.sys.Fs.stat("d/songs/$ID.part")?.len == 1048576
+    }
+}
+
+test "a request without the flag means today's sizes" {
+    assert std.json.decode<Request>("{\"op\":\"fetch\",\"id\":\"$ID\"}")? is .Fetch { soon: false, .. }
+    assert std.json.decode<Request>("{\"op\":\"fetch\",\"id\":\"$ID\",\"soon\":true}")? is .Fetch { soon: true, .. }
+}
+
+const SOON: str = "{\"op\":\"fetch\",\"id\":\"9RfVp-GhKfs\",\"soon\":true}"
+
+test "a small piece waits like any other while YouTube turns the network away" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        provide { http.Client.Stub(.empty()), OneSong } {
+            acomusic.yt.all_well()
+            ahead(1048576)?
+        }
+        provide { http.Client.Stub(.empty()), OneSong } {
+            std.sys.write_text("dead", "99")?
+            http.ClientStubCtrl.on_post("/youtubei/v1/visitor_id", 200, acomusic.yt.VISITOR)
+            http.ClientStubCtrl.on_post("/youtubei/v1/player", 200, acomusic.yt.PLAYER_BOT)
+            // The one someone waits for and the ones fetched ahead share one count.
+            for i in 0..AWAY_TIMES {
+                let _ = call("d", if i % 2 == 0 { SOON } else { FETCH })
+                assert links_asked() == (i + 1) * acomusic.yt.BOT_TRIES
+                assert call("d", SOON) == "{\"err\":\"YouTube is turning this network away, try again later\"}"
+                assert links_asked() == (i + 1) * acomusic.yt.BOT_TRIES
+                std.sys.Clock.Test.advance(std.time.seconds(10))
+            }
+            std.sys.Clock.Test.advance(std.time.seconds(580))
+            let _ = call("d", SOON)
+            assert links_asked() == AWAY_TIMES * acomusic.yt.BOT_TRIES
+            let _ = call("d", "{\"op\":\"ask_again\"}")
+            let _ = call("d", SOON)
+            assert links_asked() == (AWAY_TIMES + 1) * acomusic.yt.BOT_TRIES
+            assert std.sys.Fs.stat("d/songs/$ID.part")?.len == 1048576
+        }
+    }
+}
+
+/// Every piece arrives without its end.
+layer CutShort: http.Client needs { http.Client, http.ClientStubCtrl } {
+    fn open(req: http.ClientRequest) -> http.OpenedResponse fails { http.ClientError } {
+        if !req.url.contains("&range=") { return http.Client.open(req)? }
+        http.ClientStubCtrl.on_get("/short", 200, "a bit")
+        http.Client.open(http.ClientRequest.get("https://a.test/short"))?
+    }
+    ..
+}
+
+test "a small piece that arrives cut short is a lost network, and changes nothing" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()), OneSong } {
+        acomusic.yt.all_well()
+        ahead(1048576)?
+        provide { CutShort } { assert call("d", SOON) == "{\"err\":\"can't reach YouTube\"}" }
+        assert std.sys.Fs.stat("d/songs/$ID.part")?.len == 1048576 && links_asked() == 1
+        assert fetch("d", ID, true)?.have == 1048576 + 262144
+    }
+}

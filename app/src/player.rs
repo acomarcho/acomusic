@@ -232,7 +232,7 @@ impl Playback {
             let mut tries = 0;
             while wanted.still() {
                 let presses = wanted.presses.load(Relaxed);
-                match core::piece(&song) {
+                match core::piece(&song, false) {
                     Ok(piece) if piece.have < piece.bytes => tries = 0,
                     Err(t) if !t.full && !t.refused => wanted.pause(&mut tries, presses),
                     _ => break,
@@ -582,7 +582,7 @@ fn get(song: &str, wanted: &Wanted, handle: &AppHandle<App>) {
     let mut tries = 0;
     while wanted.still() {
         let presses = wanted.presses.load(Relaxed);
-        let piece = match core::piece(song) {
+        let piece = match core::piece(song, sound.is_none()) {
             Ok(piece) => piece,
             // A lost network is only a wait, so an album plays on after a tunnel.
             Err(t) if !t.full && !t.refused => {
