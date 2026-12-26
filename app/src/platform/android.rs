@@ -114,7 +114,7 @@ extern "system" fn Java_dev_acomusic_app_Sound_press(_: *mut JNIEnv, _: jclass, 
     app.update(move |s, _| {
         match what {
             1 if !s.playback.is_on() => s.toggle(),
-            2 if s.playback.is_on() => s.toggle(),
+            2 => s.pause(),
             3 => s.change(Change::Next),
             4 => s.previous(),
             5 => s.seek(ms as f64 / 1000.0),

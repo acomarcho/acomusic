@@ -469,6 +469,12 @@ impl App {
 
     /// Play or pause. After a restart nothing is loaded yet, so the first press loads the song. A song
     /// that broke off picks up where it was.
+    /// What a headset, a call or the lock screen asks for. Music that waits for the rest of its list isn't on, but would be.
+    pub fn pause(&mut self) {
+        if self.playback.is_on() { self.toggle() }
+        self.waiting = false;
+    }
+
     pub fn toggle(&mut self) {
         self.waiting = false;
         if std::mem::take(&mut self.stopped) { self.noted = false }
@@ -649,7 +655,7 @@ fn on_key(s: &mut App, e: &KeyEvent, _: &mut Tx) -> bool {
     match &e.key {
         Key::Media(MediaKey::PlayPause) => s.toggle(),
         Key::Media(MediaKey::Play) => if !s.playback.is_on() { s.toggle() },
-        Key::Media(MediaKey::Pause) => if s.playback.is_on() { s.toggle() },
+        Key::Media(MediaKey::Pause) => s.pause(),
         Key::Media(MediaKey::Next) => s.change(Change::Next),
         Key::Media(MediaKey::Previous) => s.previous(),
         Key::Text(t) if t == " " => s.toggle(),
@@ -764,6 +770,25 @@ mod tests {
         s.playback.on = false;
         s.play_sound(stairs(|all| all).0);
         s.playback.by()
+    }
+
+    #[test]
+    fn music_that_waits_for_its_list_goes_on_unless_someone_stopped_it() {
+        let (mut s, _one) = stocked();
+        let songs = s.library.queue.clone();
+        let came = |s: &mut App| {
+            s.change(Change::Arrived { at: "2".into(), songs: songs[1..2].to_vec(), next: None });
+            s.library.at
+        };
+        let ways: [(fn(&mut App), usize); 4] = [(|_| {}, 1), (App::pause, 0), (App::toggle, 0), (|s| s.seek(5.0), 0)];
+        for (stop, at) in ways {
+            s.change(Change::PlayFound { id: "VLx".into(), songs: songs[..1].to_vec(), next: Some("2".into()), at: 0, mix: false });
+            arrives(&mut s);
+            s.change(Change::Ended);
+            stop(&mut s);
+            assert_eq!(came(&mut s), Some(at));
+            assert_eq!(s.library.queue.len(), 2);
+        }
     }
 
     #[test]

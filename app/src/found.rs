@@ -213,6 +213,8 @@ impl App {
             handle.update(move |s, _| {
                 let taken = s.rest_came(&at, page);
                 if s.loading.as_ref() == Some(&at) { s.tries = if taken { 0 } else { tries + 1 } }
+                // Music that starts much later would only startle.
+                if s.tries >= player::PATIENCE { s.waiting = false }
                 tell.send(taken).ok();
             });
             std::thread::sleep(if told.recv().unwrap_or(true) { PAUSE } else { player::wait(tries) });
@@ -247,9 +249,9 @@ impl App {
             Ok(()) => true,
             // YouTube doesn't have it any more, or the library is full. The list ends here.
             Err(trouble) if trouble.refused => {
-                self.change(Change::Arrived { at, songs: vec![], next: None });
+                let ended = self.try_change(Change::Arrived { at, songs: vec![], next: None }).is_ok();
                 self.say("the rest of a list couldn't be loaded".into());
-                true
+                ended
             }
             Err(_) => false,
         }
