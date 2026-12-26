@@ -2,7 +2,7 @@
 //! reads that file while it grows (see `sound.rs`). A saved song takes the same path with no fetching.
 //! At another pitch or speed our own player takes over (see `tuned.rs`).
 
-use crate::{App, core::{self, Song}, sound::{Reader, Sound}, tuned::{NORMAL, Tuned}};
+use crate::{App, core::{self, Song}, hang::{self, Alarm, Hang}, sound::{Reader, Sound}, tuned::{NORMAL, Tuned}};
 use acomusic_stretch::Tune;
 #[cfg(target_os = "macos")]
 use crate::apple::Player;
@@ -158,6 +158,9 @@ pub struct Playback {
     seen: (u64, u64, bool, bool, bool, bool, f64),
     /// The position at the last change, and when that was.
     told: Option<(f64, Instant)>,
+    hang: Hang,
+    /// Rings when `watch` wants to look again.
+    alarm: Option<Alarm>,
 }
 
 impl Playback {
@@ -282,6 +285,8 @@ impl Playback {
                     let before = s.playback.speed();
                     let wait = s.playback.trade(&app);
                     s.playback.trades = wait.is_some();
+                    // Nobody watched the end while two players were at it.
+                    if wait.is_none() { s.playback.watch(&app) }
                     tell.send(wait).ok();
                     s.playback.speed() != before && s.follow_sound()
                 });
@@ -429,6 +434,36 @@ impl Playback {
     /// Playing, or will be once it has loaded.
     pub fn is_on(&self) -> bool {
         self.is_playing() || self.loading && self.on
+    }
+
+    /// The sound comes from Rune's Android player, out of a file that is all here, so it has no reason to stand still.
+    fn must_move(&self) -> bool {
+        cfg!(target_os = "android") && self.on && self.is_playing() && !self.is_loading() && self.is_whole()
+            && self.next.is_none() && self.deck.as_ref().is_some_and(|d| !d.is_tuned())
+    }
+
+    /// True once when a song hangs just before its end, which then counts as its end.
+    /// `held` is while a finger is on the position line. The song then waits for where the finger lets go.
+    pub fn hung(&mut self, held: bool) -> bool {
+        let hung = self.hangs(held);
+        if hung { self.finish() }
+        hung
+    }
+
+    fn hangs(&mut self, held: bool) -> bool {
+        if held || !self.must_move() { self.hang.forget(); return false }
+        let at = self.time();
+        self.hang.look(at, self.duration() - at, Instant::now())
+    }
+
+    /// Looks again when the song should be over. No frames run while the screen is off, and a song that hangs makes no news.
+    pub fn watch(&mut self, handle: &AppHandle<App>) {
+        if !self.must_move() { return }
+        let wait = hang::next_look(self.duration() - self.time());
+        self.alarm.get_or_insert_with(|| {
+            let handle = handle.clone();
+            Alarm::new(move || handle.update_if(|s: &mut App, _| s.follow_sound()))
+        }).set(Instant::now() + wait);
     }
 
     pub fn toggle(&mut self, handle: &AppHandle<App>) {
