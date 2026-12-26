@@ -272,7 +272,10 @@ const OTHER_WORDS: &str = "Try another title or artist.";
 
 /// The last searches, to do again with one press.
 fn recent(s: &App, f: &Frame) -> El {
-    scroll("recent").child(heading(f.t, "Recent")).children(s.library.searches.iter().enumerate().map(|(i, query)| {
+    let mut head = row().key("recent-head").w_full().h(HIT).pr(S).center_y().child(heading(f.t, "Recent").grow(1.0));
+    // A single one has its own button.
+    if s.library.searches.len() > 1 { head = head.child(clear_recent(s, f)) }
+    scroll("recent").child(head).children(s.library.searches.iter().enumerate().map(|(i, query)| {
         let (again, gone) = (query.clone(), query.clone());
         row().key(format!("recent-{i}")).role("button").label(query.clone()).focusable(true)
             .w_full().h(HIT).px(S).gap(M).center_y().radius(RADIUS).hover_fill(f.t.raised)
@@ -284,6 +287,26 @@ fn recent(s: &App, f: &Frame) -> El {
                 s.search();
             })
     }))
+}
+
+/// Clears the list on a second press, since that can't be undone. The tick lands where the first press was.
+fn clear_recent(s: &App, f: &Frame) -> El {
+    let sure = s.clearing.is_some();
+    let label = if sure { "Clear all" } else { "Clear recent searches" };
+    let words = sure.then(|| text(label).font(SMALL).color(f.t.text).pl(EDGE));
+    let (i, color) = if sure { (&icons::CHECK, f.t.text) } else { (&icons::TRASH, f.t.dim) };
+    row().key("clear-recent").role("button").label(label).help(label).focusable(true)
+        .h(HIT).center_y().radius(RADIUS).hover_fill(f.t.hover)
+        .children(words).child(el().size(HIT, HIT).center().child(icon(i, ICON).color(color)))
+        .on_press(|s: &mut App| match s.clearing {
+            None => s.clearing = Some(std::time::Instant::now()),
+            // A double tap is one press. Counting clicks misses one here, because the button gets wider under the finger.
+            Some(since) if since.elapsed().as_secs_f64() < crate::DOUBLE => {}
+            Some(_) => {
+                s.clearing = None;
+                s.change(Change::ForgetSearches);
+            }
+        })
 }
 
 fn skeleton(f: &Frame) -> El {

@@ -34,6 +34,7 @@ pub enum Request {
     /// This search found something, so it is offered again. Or it no longer should be.
     Searched { query: str }
     ForgetSearch { query: str }
+    ForgetSearches
     /// The next page of a search, without the songs whose ids are in `have`.
     More { next: str, have: Vec<str> }
     /// Gets the next piece of a song, a small one when someone waits for sound. The app reads the file itself.
@@ -199,6 +200,7 @@ fn apply(mut s: State, move req: Request) -> bool fails { ApiError } {
         }
         .Searched { query } => { s.searched(move query); false }
         .ForgetSearch { query } => { s.forget_search(query); false }
+        .ForgetSearches => { s.searches = []; false }
         .SetRepeat { mode } => { s.queue.repeat = mode; false }
         .SetTune { tune } => { s.tune = tune.within(); false }
         .CreateAlbum { title } => {

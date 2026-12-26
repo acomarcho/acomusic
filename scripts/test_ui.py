@@ -517,6 +517,17 @@ def recent_searches():
     r = run("recent", ("double-tap", "forget-0"))
     assert r.lib["searches"] == ["samurai champloo", "florin"] and not r.asked, r.lib["searches"]
 
+def recent_searches_clear_on_a_second_press():
+    for size in "1080x760", "360x560":
+        r = run("recent", ("double-tap", "clear-recent"), size=size)
+        assert len(r.lib["searches"]) == 3 and "Clear all" in r.words, "a double tap only asks"
+        r = run("recent", "clear-recent", ("wait", 1), "clear-recent", size=size, live=True)
+        assert r.lib["searches"] == [] and "Find a song" in r.words, r.lib["searches"]
+        r = run("recent", "clear-recent", ("wait", 5), "clear-recent", size=size, live=True)
+        assert len(r.lib["searches"]) == 3, "the first press is forgotten after a while"
+    r = run("recent", "forget-0", ("wait", 1), "forget-0")
+    assert len(r.lib["searches"]) == 1 and "clear-recent" not in r.words, "one search has its own button"
+
 def every_blank_page_says_what_to_do():
     says = {"empty": "Find a song", "search-none": "No songs found", "search-failed": "Can't reach YouTube", "first-library": "No albums yet",
             "first-album": "No songs yet", "first-offline": "Nothing offline", "first-history": "Nothing played yet", "history-none": "No matches",
@@ -629,7 +640,7 @@ CASES = [a_wrong_file_or_none_changes_nothing, the_place_in_the_song_starts_over
          songs_skipped_past_are_never_asked_for_lyrics, lyrics_that_failed_are_asked_for_again, nothing_behind_a_message_can_be_reached,
          lyrics_follow_every_way_to_change_the_song_in_the_player, lyrics_follow_a_song_picked_on_any_page, scrolling_loads_more_before_the_end,
          rows_keep_their_place_when_more_arrive, the_list_ends, a_failed_page_waits_for_a_tap, nothing_new_can_be_asked_again,
-         a_new_search_never_mixes_with_a_late_page, clearing_the_field_starts_over, recent_searches, every_blank_page_says_what_to_do, blank_pages_lead_on,
+         a_new_search_never_mixes_with_a_late_page, clearing_the_field_starts_over, recent_searches, recent_searches_clear_on_a_second_press, every_blank_page_says_what_to_do, blank_pages_lead_on,
          every_icon_button_has_a_tooltip, play_from_search, play_an_album_and_skip, repeat_goes_round, add_to_an_album_and_take_out,
          songs_added_while_an_album_plays_join_it, songs_taken_out_while_an_album_plays_leave_it, no_page_can_be_reached_behind_the_player,
          closing_with_a_double_press_reaches_nothing, what_lies_on_top_still_works, add_to_the_queue, take_out_of_the_queue, make_name_and_delete_an_album,
