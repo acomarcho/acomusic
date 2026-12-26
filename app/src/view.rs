@@ -541,6 +541,9 @@ pub fn play_icon(s: &App) -> (&'static str, &'static Icon) {
     else { ("Play", &icons::PLAY) }
 }
 
+/// How bright the play button is. Dimmed until there is sound, so a slow start doesn't look like silence.
+pub fn play_light(s: &App) -> f32 { if s.playback.is_loading() || s.waiting { 0.5 } else { 1.0 } }
+
 fn transport(s: &App, f: &Frame, prefix: &str) -> El {
     let (label, i) = play_icon(s);
     let k = |name: &str| format!("{prefix}-{name}");
@@ -553,8 +556,7 @@ fn transport(s: &App, f: &Frame, prefix: &str) -> El {
         .child(toggle(f.t, &k("repeat"), "Repeat", r_icon, s.library.repeat != Repeat::Off)
             .on_press(move |s: &mut App| s.change(Change::Repeat(r_next))))
         .child(button(f.t, &k("prev"), "Previous", &icons::PREV, true).on_press(|s: &mut App| s.previous()))
-        // Dimmed until there is sound, so a slow start doesn't look like silence.
-        .child(primary(f.t, &k("play"), label, i).opacity(if s.playback.is_loading() || s.waiting { 0.5 } else { 1.0 }).on_press(|s: &mut App| s.toggle()))
+        .child(primary(f.t, &k("play"), label, i).opacity(play_light(s)).on_press(|s: &mut App| s.toggle()))
         .child(button(f.t, &k("next"), "Next", &icons::NEXT, true).on_press(|s: &mut App| s.change(Change::Next)))
         .child(toggle(f.t, &k("lyrics"), "Lyrics", &icons::LYRICS, s.shows_lyrics()).on_press(|s: &mut App| {
             if s.open { s.show(Side::Lyrics) } else { (s.open, s.side) = (true, Side::Lyrics) }

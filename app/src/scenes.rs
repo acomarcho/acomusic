@@ -362,6 +362,12 @@ pub const ALL: &[(&str, fn(&mut App))] = &[
         s.say(DOWN.into());
         crate::tray::toggle(s);
     }),
+    #[cfg(tray)]
+    ("tray-long-message", |s| {
+        playing(s);
+        s.say("YouTube is turning this network away, try again later".into());
+        crate::tray::toggle(s);
+    }),
     ("lyrics-busy", |s| lyrics(s, |_| loop { std::thread::park() })),
     ("lyrics-none", |s| lyrics(s, |_| Ok(core::Lyrics::default()))),
     ("lyrics-failed", |s| lyrics(s, |_| Err(DOWN.into()))),

@@ -33,6 +33,8 @@ pub fn loud() -> f32 { arg("--loud").map_or(0.0, |n| n.parse().expect("a number"
 
 pub fn attach(app: rune::App<App>, handle: AppHandle<App>) -> rune::App<App> {
     let Some(script) = arg("--drive") else { return app };
+    // A script plays, skips and saves. Never with the library of whoever uses this computer.
+    assert!(std::env::var_os("RUNE_DIRS_ROOT").is_some_and(|root| !root.is_empty()), "set RUNE_DIRS_ROOT to a folder for this run");
     let script = std::fs::read_to_string(script).expect("read the script");
     let log = Arc::new(Mutex::new(File::create(arg("--log").expect("--log")).expect("create the log")));
     let mut started = false;

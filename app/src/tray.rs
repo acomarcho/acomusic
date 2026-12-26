@@ -14,6 +14,9 @@ const ROUND: f32 = if cfg!(windows) { 0.0 } else { 12.0 };
 /// A press on the icon first takes the focus from the panel, which closes it, and must not open it again.
 const SAME_PRESS: Duration = Duration::from_millis(500);
 
+/// How long a panel stays that never got the focus, and so has none to lose.
+const STAY: Duration = Duration::from_secs(8);
+
 #[derive(Default)]
 pub struct Tray {
     icon: Option<rune::Tray>,
@@ -21,8 +24,20 @@ pub struct Tray {
     closed: Option<Instant>,
     /// The panel had the focus. Losing it closes the panel, but Windows may also open one without.
     focused: bool,
+    /// The pointer is over the panel.
+    hovered: bool,
+    /// When the panel opened, or the pointer last left it.
+    alone: Option<Instant>,
     /// The second the panel shows.
     second: u64,
+}
+
+impl Tray {
+    /// How long the panel may still stay when nobody uses it. Nothing when only the focus decides, or the pointer is over it.
+    fn left(&self) -> Option<Duration> {
+        if self.focused || self.hovered { return None }
+        self.alone.map(|since| STAY.saturating_sub(since.elapsed()))
+    }
 }
 
 /// Puts the icon there once the app runs.
@@ -66,6 +81,7 @@ pub fn toggle(s: &mut App) {
     #[cfg(windows)] { spec = spec.on_created(|window| round(&window)) }
     if let Some(at) = at { spec = spec.logical_position(at) }
     if let Some(icon) = &s.tray.icon { icon.set_highlighted(true) }
+    s.tray.alone = Some(Instant::now());
     s.tray.panel = Some(s.handle.open_shared_window(spec));
 }
 
@@ -83,7 +99,7 @@ fn round(window: &WindowHandle) {
 /// itself where the icon is, and never again. A Mac needs no such help, as the app stays in the Dock.
 #[cfg(windows)]
 pub fn first_close(s: &mut App) {
-    if rune::quitting() || !s.playback.is_on() { return }
+    if rune::quitting() || !s.is_on() { return }
     let Some(shown) = rune::dirs::AppDirs::new("dev.acomusic.app").map(|d| d.data().join("icon-shown")) else { return };
     if !shown.exists() && std::fs::write(shown, "").is_ok() { toggle(s) }
 }
@@ -103,7 +119,7 @@ pub fn close(s: &mut App) {
 
 fn forget(s: &mut App) {
     if s.tray.panel.take().is_none() { return }
-    (s.tray.closed, s.tray.focused) = (Some(Instant::now()), false);
+    (s.tray.closed, s.tray.focused, s.tray.hovered) = (Some(Instant::now()), false, false);
     s.drag = None;
     if let Some(icon) = &s.tray.icon { icon.set_highlighted(false) }
 }
@@ -117,6 +133,11 @@ pub fn full(s: &mut App) {
 /// Runs before each frame of the panel, whose window may be the only one there is.
 fn poll(s: &mut App, _: f64, tx: &mut Tx) -> bool {
     let news = s.follow_sound() | s.end_notice(tx);
+    match s.tray.left() {
+        Some(Duration::ZERO) => close(s),
+        Some(left) => tx.wake_after(left),
+        None => {}
+    }
     if s.playback.is_playing() { tx.wake_after(Duration::from_millis(250)) }
     let second = s.playback.time() as u64;
     news | (std::mem::replace(&mut s.tray.second, second) != second)
@@ -135,7 +156,8 @@ fn height(s: &App) -> f32 {
 
 fn root(s: &App, cx: &mut Cx<App>) -> El {
     let t = theme(cx);
-    let panel = col().w_full().h_full().radius(ROUND).fill(t.bg).border(if cfg!(windows) { 0.0 } else { 1.0 }, t.line).px(M).pt(M).hover_group();
+    let panel = col().w_full().h_full().radius(ROUND).fill(t.bg).border(if cfg!(windows) { 0.0 } else { 1.0 }, t.line).px(M).pt(M).hover_group()
+        .on_hover_change(|s: &mut App, over, _| (s.tray.hovered, s.tray.alone) = (over, Some(Instant::now())));
     let open = button(t, "tray-open", "Open acomusic", &icons::OPEN, false).mr(-EDGE).on_press(full);
     // The button has room of its own around its icon.
     let head = |art: El, words: El| row().key("tray-song").w_full().h(ART).center_y().child(art).child(words.ml(M).mr(S)).child(open);
@@ -146,7 +168,7 @@ fn root(s: &App, cx: &mut Cx<App>) -> El {
     let under = s.notice.as_ref().map_or(&song.artist, |(words, _)| words);
     let names = col().grow(1.0).min_w(0.0).gap(2.0)
         .child(text(song.title.clone()).font(BODY).color(t.text).truncate().help_when_truncated(song.title.clone()))
-        .child(text(under.clone()).font(SMALL).color(t.dim).truncate());
+        .child(text(under.clone()).font(SMALL).color(t.dim).truncate().help_when_truncated(under.clone()));
     let head = head(cover(t, s.art(song, ART, cx.env().scale).as_ref(), ART), names);
     let clock = |secs: f64| text(time(secs as u64)).font(digits(SMALL)).color(t.dim).group_opacity(0.0, 1.0);
     let (label, i) = view::play_icon(s);
@@ -154,7 +176,7 @@ fn root(s: &App, cx: &mut Cx<App>) -> El {
     let quiet = |button: El| button.help("");
     let keys = row().absolute(0.0, 0.0).w_full().h(HIT).center().gap(M)
         .child(quiet(button(t, "tray-prev", "Previous", &icons::PREV, true)).on_press(|s: &mut App| s.previous()))
-        .child(quiet(primary(t, "tray-play", label, i)).opacity(if s.playback.is_loading() { 0.5 } else { 1.0 }).on_press(|s: &mut App| s.toggle()))
+        .child(quiet(primary(t, "tray-play", label, i)).opacity(view::play_light(s)).on_press(|s: &mut App| s.toggle()))
         .child(quiet(button(t, "tray-next", "Next", &icons::NEXT, true)).on_press(|s: &mut App| s.change(Change::Next)));
     panel
         .child(head.on_press(full))
@@ -287,6 +309,34 @@ mod tests {
         assert!(open(&s));
         full(&mut s);
         assert!(!open(&s), "in the way of the window");
+    }
+
+    #[cfg(feature = "dev")]
+    #[test]
+    fn a_panel_that_never_had_the_focus_goes_by_itself() {
+        use rune::{Env, Runtime};
+        let (mut s, _one) = crate::tests::app((1080.0, 760.0));
+        toggle(&mut s);
+        let mut rt = Runtime::new(s, root, (WIDTH, 88.0), Env::new(true, 2.0));
+        // Whether it is still open so much later.
+        let open_after = |rt: &mut Runtime<App>, secs| {
+            rt.state.tray.alone = rt.state.tray.alone.and_then(|at| at.checked_sub(Duration::from_secs(secs)));
+            rt.update(|s, tx| { poll(s, 0.0, tx); });
+            rt.state.tray.panel.is_some()
+        };
+        let draw = |rt: &mut Runtime<App>| for _ in 0..5 { rt.frame(1.0 / 60.0); };
+        draw(&mut rt);
+        assert!(open_after(&mut rt, 7), "went too soon");
+        rt.pointer_move(100.0, 40.0);
+        draw(&mut rt);
+        assert!(open_after(&mut rt, 60), "went from under the pointer");
+        rt.pointer_leave();
+        draw(&mut rt);
+        assert!(open_after(&mut rt, 7), "went as soon as the pointer left");
+        rt.state.tray.focused = true;
+        assert!(open_after(&mut rt, 60), "it has the focus to lose");
+        rt.state.tray.focused = false;
+        assert!(!open_after(&mut rt, 1), "stayed for good");
     }
 
     #[test]

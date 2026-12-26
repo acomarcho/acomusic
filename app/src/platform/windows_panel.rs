@@ -1,8 +1,8 @@
 //! The media keys and the panel Windows shows for them, which reach the app whatever is in front.
 //! Rune's own media keys only work while its window has focus.
 
-use crate::{App, core::Change, platform::Playing};
-use rune::{AppHandle, WindowHandle, raw_window_handle::RawWindowHandle};
+use crate::{App, platform::Playing};
+use rune::{AppHandle, MediaKey, WindowHandle, raw_window_handle::RawWindowHandle};
 use rune_core::com::{ComInterface, ComPtr, ComResult, FreeThreaded, Guid, HResult, IInspectableVtbl, winrt::{TypedEventHandlerCom, ro_get_activation_factory, with_hstring_ref}};
 use std::{ffi::c_void, sync::OnceLock};
 
@@ -83,13 +83,8 @@ fn connect(window: This, app: &AppHandle<App>) -> ComResult<ComPtr<Controls>> {
             let what = ComPtr::<Pressed>::from_raw_borrowed(&what).ok_or(HResult::E_POINTER)?;
             let mut button = 0;
             (what.vtbl().button)(what.as_raw(), &mut button).ok()?;
-            app.update(move |s, _| match button {
-                0 => if !s.playback.is_on() { s.toggle() },
-                1 => if s.playback.is_on() { s.toggle() },
-                6 => s.change(Change::Next),
-                7 => s.previous(),
-                _ => {}
-            });
+            let key = match button { 0 => MediaKey::Play, 1 => MediaKey::Pause, 6 => MediaKey::Next, 7 => MediaKey::Previous, _ => return Ok(()) };
+            app.update(move |s, _| _ = s.media_key(key));
             Ok(())
         });
         let (t, this) = (c.vtbl(), c.as_raw());

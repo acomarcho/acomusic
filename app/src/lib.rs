@@ -504,6 +504,19 @@ impl App {
     /// Someone wants to hear music, also while the rest of its list is still on its way.
     pub fn is_on(&self) -> bool { self.playback.is_on() || self.waiting }
 
+    /// A media key, however the system hands it over. False for one that does nothing here.
+    pub fn media_key(&mut self, key: MediaKey) -> bool {
+        match key {
+            MediaKey::PlayPause => self.toggle(),
+            MediaKey::Play => if !self.is_on() { self.toggle() },
+            MediaKey::Pause => self.pause(),
+            MediaKey::Next => self.change(Change::Next),
+            MediaKey::Previous => self.previous(),
+            _ => return false,
+        }
+        true
+    }
+
     /// What a headset, a call or the lock screen asks for.
     pub fn pause(&mut self) {
         if self.playback.is_on() { self.toggle() }
@@ -682,11 +695,7 @@ fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
 
 fn on_key(s: &mut App, e: &KeyEvent, _: &mut Tx) -> bool {
     match &e.key {
-        Key::Media(MediaKey::PlayPause) => s.toggle(),
-        Key::Media(MediaKey::Play) => if !s.is_on() { s.toggle() },
-        Key::Media(MediaKey::Pause) => s.pause(),
-        Key::Media(MediaKey::Next) => s.change(Change::Next),
-        Key::Media(MediaKey::Previous) => s.previous(),
+        Key::Media(key) => return s.media_key(*key),
         Key::Text(t) if t == " " => s.toggle(),
         Key::Escape => return s.back(),
         _ => return false,
