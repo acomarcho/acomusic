@@ -56,8 +56,8 @@ Most of it is Rune's own runtime. The Blood half, with its own HTTPS client, is 
 | Part | Language | What it does |
 |---|---|---|
 | `core/` | [Blood](https://github.com/anomalyco/blood) | Talks to YouTube, fetches songs into files, decides what plays next, keeps albums and history |
-| `app/` | Rust + [Rune](https://github.com/anomalyco/rune) | Draws the screens and lets the system's player read the song file while it grows. Windows' can't read YouTube's files, so there the app plays them itself |
-| `app/stretch/` | Rust | Changes the pitch and speed of the music, only used when one of them isn't normal, and for every song on Windows |
+| `app/` | Rust + [Rune](https://github.com/anomalyco/rune) | Draws the screens and lets the system's player read the song file while it grows. The ones of Windows and many Linux systems can't read YouTube's files, so there the app plays them itself |
+| `app/stretch/` | Rust | Changes the pitch and speed of the music, only used when one of them isn't normal, and for every song on Windows and Linux |
 
 All apps share all of it. The two halves meet in three C functions, described in [docs/CONTRACT.md](docs/CONTRACT.md).
 

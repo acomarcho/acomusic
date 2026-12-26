@@ -743,3 +743,18 @@ The code asked "is this Android?" or "is this a Mac?" in about 45 places in 9 fi
 | Android emulator, the 8 cases about sound, lock screen, network and saving | 8 of 8, 116 s |
 
 Not tried: a real phone.
+
+# Releases and Linux (2026-12-26)
+
+## Goal
+Anyone can make all downloads, without the computers they were first made on.
+
+## Decisions
+- One script per download, `scripts/setup.sh` for what it needs, `scripts/release.sh` for all of them, and a GitHub workflow that runs the same scripts for a tag. It stops at a draft, so a person tries the files first.
+- The Windows installer is NSIS, because that also runs on Linux. It installs for one user and asks for no administrator.
+- The Mac app comes in a disk image now, not a zip.
+- On Linux our own player plays every song, as on Windows. GStreamer needs an extra package for AAC that many systems don't have: songs came in, and then stood still with the retry button.
+
+## Lessons
+- `yes | sdkmanager` fails with `pipefail` after everything went well, because `yes` is cut off.
+- A fresh computer needs `blood pkg fetch` before the core builds. Here it had been done long ago.

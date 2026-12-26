@@ -8,6 +8,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 . scripts/common.sh
 export RUSTFLAGS="$(short_paths)"
+(cd core && blood pkg fetch)
 cargo +1.99.1 rustc --locked --release --no-default-features --bin acomusic --manifest-path app/Cargo.toml "$@"
 
 name=acomusic-$version-linux-$(uname -m)

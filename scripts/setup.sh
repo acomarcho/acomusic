@@ -63,7 +63,8 @@ android() {
     mkdir -p "$sdk/cmdline-tools"; unzip -q "$tmp/tools.zip" -d "$tmp"; mv "$tmp/cmdline-tools" "$sdk/cmdline-tools/latest"
     manager=$sdk/cmdline-tools/latest/bin/sdkmanager
   }
-  yes 2>/dev/null | "$manager" --sdk_root="$sdk" "platforms;android-36" "build-tools;36.1.0" "ndk;29.0.14206865" > "$tmp/sdk.log" || { tail "$tmp/sdk.log" >&2; exit 1; }
+  # It asks about licenses. `yes` ends with an error when nobody listens any more, so it is no part of a pipe here.
+  "$manager" --sdk_root="$sdk" "platforms;android-36" "build-tools;36.1.0" "ndk;29.0.14206865" < <(yes 2>/dev/null) > "$tmp/sdk.log" 2>&1 || { tail "$tmp/sdk.log" >&2; exit 1; }
   command -v kotlinc > /dev/null || [ -x "$sdk/kotlinc/bin/kotlinc" ] || {
     curl -fsSL https://github.com/JetBrains/kotlin/releases/download/v2.4.21/kotlin-compiler-2.4.21.zip -o "$tmp/kotlin.zip"
     unzip -q "$tmp/kotlin.zip" -d "$sdk"

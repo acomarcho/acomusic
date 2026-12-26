@@ -50,6 +50,7 @@ export PATH=$PATH:$bin
 export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-C force-unwind-tables=no -C link-arg=-Wl,--gc-sections,--icf=all"
 
 echo "== Blood, Rust, Kotlin and APK"
+(cd core && blood pkg fetch)
 # Quiets a JDK 25 warning from apksigner.
 export JAVA_TOOL_OPTIONS=--enable-native-access=ALL-UNNAMED
 # The library check only knows NDK libraries, so it would reject libacomusic_core.so.
