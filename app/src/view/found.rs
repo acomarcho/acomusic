@@ -235,7 +235,9 @@ fn buttons(s: &App, f: &Frame, v: &Visit, open: Option<&Opened>) -> El {
     } else {
         let album = s.saved_as();
         let save = match album {
-            Some(_) => button(f.t, "save", "Open in library", &icons::CHECK, true).on_press(|s: &mut App| s.open_saved()),
+            Some(_) => button(f.t, "save", "Open in library", &icons::CHECK, true)
+                // The second half of a double press on the plus that was here.
+                .on_press(|s: &mut App, tx: &mut Tx| if tx.press_clicks() < 2 { s.open_saved() }),
             None => button(f.t, "save", "Add to library", &icons::PLUS, false).on_press(|s: &mut App| s.save_visit(false)),
         };
         let (songs, rest) = match (album, open) {

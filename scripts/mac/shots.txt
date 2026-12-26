@@ -1,9 +1,10 @@
-# Every screen, in the theme THEME.
+# Every screen, in the theme THEME. The search is a real one.
 peek
 album 0
 until playing 0
 page search
-results SONGS
+search nujabes
+until found
 wait 9
 shot results-THEME.png
 keep-album

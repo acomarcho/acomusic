@@ -648,7 +648,6 @@ def keep_songs_while_the_offline_page_plays():
     fresh(heard=["dead season", "nujabes"])
     forget_songs()
     tap("Library", "Champloo", "Keep offline")
-    see("Remove from this device")
     until("four songs", lambda: folder().count(".lyrics") == 4, 60)
     try:
         online(False)

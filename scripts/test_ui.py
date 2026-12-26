@@ -637,6 +637,8 @@ def a_list_is_saved_once_and_grows_by_itself():
     assert r.albums == {"Luv(sic) Hexalogy": NINE} and not r.lib["kept"], r.albums
     a = r.lib["albums"][0]
     assert a["from"] == ALBUM_LINK and a["by"] == "Nujabes" and a["art"] and a["rest"] is None
+    r = visit(("double-tap", "save"), ("wait", 1), pages=PARTS)
+    assert not r.box("album-title") and len(r.lib["albums"]) == 1, "a double press adds it, and stays here"
     # The button now leads to the album, and back leads here again.
     r = visit("save", ("wait", 1), "save", pages=PARTS)
     assert r.box("album-title") and len(r.lib["albums"]) == 1
