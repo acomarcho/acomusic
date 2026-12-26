@@ -27,7 +27,7 @@ Done means, on both targets:
 3. **The core keeps nothing in memory.** Each call reads and writes small files, so killing the app loses nothing and the queue comes back after a restart. A call takes 0.1 to 0.2 ms.
 4. **One big reply buffer, never a retry.** Retrying a too-small reply would apply the change twice (two albums made).
 
-## YouTube facts (measured 2026-12-23 from acobox)
+## YouTube facts (measured 2026-12-23)
 - Search: `POST music.youtube.com/youtubei/v1/search`, client `WEB_REMIX`.
 - Audio link: `POST www.youtube.com/youtubei/v1/player`, client `VISIONOS` 1.02, itag 140 (AAC m4a, about 3 MB a song).
 - `visitorData` from `/visitor_id` is required: without it, 8/8 "Sign in to confirm you're not a bot".
