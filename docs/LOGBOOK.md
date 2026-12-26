@@ -822,3 +822,16 @@ Not tried: a real phone, a list of thousands of songs on the real YouTube.
 - Known and left: after getting missing songs, one that was taken out of the queue only, not out of the album, is in the queue again.
 - The tabs, also those of the app itself, tell a screen reader which one is open.
 - Private people's names don't belong in recorded replies. A profile's handle, id and picture were in one, and three lesser known artists were in the other.
+
+## Results
+| Check | Result |
+|---|---|
+| Blood core | 121 of 121 |
+| Rust tests | 60 of 60 |
+| Button tests, headless | 65 of 65 |
+| Android emulator | all 15 normal cases before the last fix (waiting counts as on). After it: four about the lock screen, calls and pausing, blank pages, the real YouTube case, playback check 2 of 2 |
+| Mac | `playback_mac.py` 3 of 3. `mac-drive.sh` found, album, offline, keys pass, and before the last fix transfer, covered, change, keep |
+| Windows laptop, the `found` script | pass, 26 songs kept in 58 s and played without a network |
+| Saving 5,000 songs in one go | 22 to 45 ms |
+
+The wait itself was only tried with a made-up system, not on a real lock screen or headset.
