@@ -309,7 +309,7 @@ fn tile_size(f: &Frame) -> f32 {
     let side = if f.wide { XL } else { M };
     let columns = if f.wide { 4.0 } else { 2.0 };
     let nav = if f.wide { HIT + M * 2.0 } else { 0.0 };
-    let room = f.width.min(COLUMN + side * 2.0 + nav) - side * 2.0 - nav;
+    let room = (f.width - f.safe[1] - f.safe[3]).min(COLUMN + side * 2.0 + nav) - side * 2.0 - nav;
     ((room - M * (columns - 1.0)) / columns).floor()
 }
 
@@ -374,17 +374,23 @@ fn export(s: &App, f: &Frame) -> El {
         let (id, on) = (a.id, s.picked.contains(&a.id));
         let size = tile_size(f);
         let mark = row().absolute(0.0, 0.0).w(size).padding(S).justify_end().child(tick(f.t, on));
-        tile(s, f, a, mark).role("checkbox").on_press(move |s: &mut App| {
+        tile(s, f, a, mark).role("checkbox").checked(on).on_press(move |s: &mut App| {
             if on { s.picked.retain(|x| *x != id) } else { s.picked.push(id) }
         })
     });
     page(f, Some(head), grid(tiles))
 }
 
+/// `None` when it couldn't be saved.
+fn create_album(s: &mut App, title: String) -> Option<u64> {
+    let before = s.library.albums.len();
+    s.change(Change::CreateAlbum(title));
+    s.library.albums.get(before).map(|a| a.id)
+}
+
 /// Makes an album and opens it with the title ready to be typed over.
 fn new_album(s: &mut App) {
-    s.change(Change::CreateAlbum("New album".into()));
-    if let Some(id) = s.library.albums.last().map(|a| a.id) { s.go(Page::Album(id)) }
+    if let Some(id) = create_album(s, "New album".into()) { s.go(Page::Album(id)) }
 }
 
 const ADD_HERE: &str = "Press + on any song to add it here.";
@@ -665,9 +671,12 @@ fn add_to(s: &App, f: &Frame, song: &Song) -> El {
             .w_full().h(ROW).px(S).gap(M).center_y().radius(RADIUS).hover_fill(f.t.raised)
             .child(framed(f.t, &icons::PLUS))
             .child(names(f.t, "New album", ""))
-            .on_press(move |s: &mut App| {
-                s.change(Change::CreateAlbum(if song.album.is_empty() { song.title.clone() } else { song.album.clone() }));
-                if let Some(id) = s.library.albums.last().map(|a| a.id) { s.change(Change::AddSong(id, song.clone())) }
+            .on_press(move |s: &mut App, tx: &mut Tx| {
+                // The second half of a double press would make another album, or take the song out again.
+                if tx.press_clicks() > 1 { return }
+                let title = if song.album.is_empty() { &song.title } else { &song.album };
+                if let Some(id) = create_album(s, title.clone()) { s.change(Change::AddSong(id, song.clone())) }
+                s.sheet = Sheet::None;
             })
     };
     let card = col().key("sheet").w((f.width - M * 2.0).min(400.0)).max_h(f.height * 0.6).padding(S).radius(RADIUS)
@@ -679,6 +688,9 @@ fn add_to(s: &App, f: &Frame, song: &Song) -> El {
     el().key("scrim").absolute(0.0, 0.0).w_full().h_full().fill(rune::Color::srgba(0x00000099)).center()
         .pb(f.safe[2]).children(handle).child(card)
 }
+
+#[cfg(all(test, feature = "dev"))]
+mod album_tests;
 
 #[cfg(all(test, feature = "dev"))]
 mod tests {
