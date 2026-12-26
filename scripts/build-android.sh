@@ -1,20 +1,23 @@
 #!/usr/bin/env bash
 # Build the small, signed arm64 release APK and print the size of each part.
-#   scripts/build-android.sh            build
+#   scripts/build-android.sh            build, as dist/acomusic-VERSION-android.apk
 #   scripts/build-android.sh --install  build, then install and open it in the emulator
 # For testing only:
 #   ACOMUSIC_OPEN=1   the same code, but scripts/test_android.py can get into the app's data folder, and
 #                     music without a network is paused after 45 s instead of 5 minutes
 #   ACOMUSIC_QUICK=1  that, and skip the slow link step (a bigger APK)
-# Without RUNE_ANDROID_KEYSTORE and RUNE_ANDROID_STORE_PASS it signs with a debug key.
+# `scripts/setup.sh android` gets what it needs. An Android SDK somewhere else: ANDROID_HOME.
+# Android only updates an app when the new one has the same key. ANDROID_KEYSTORE (the file, with one key)
+# and ANDROID_KEYSTORE_PASSWORD are yours. Without them it makes a debug key once and keeps it in ACOMUSIC_WORK.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 app=$root/app
-work=${ACOMUSIC_WORK:-$HOME/bloodtube-work}
+cd "$root"
+export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-${ACOMUSIC_WORK:-$HOME/.cache/acomusic-build}/android-target}
+. scripts/common.sh
 export ANDROID_HOME=${ANDROID_HOME:-$work/android-sdk}
 export ANDROID_NDK_HOME=${ANDROID_NDK_HOME:-$(ls -d "$ANDROID_HOME"/ndk/* | sort -V | tail -1)}
-export PATH=$HOME/.blood/bin:$HOME/.cargo/bin:$work/rune-cli/bin:$ANDROID_HOME/kotlinc/bin:$PATH
-export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$work/android-target}
+export PATH=$PATH:$ANDROID_HOME/kotlinc/bin
 out=$CARGO_TARGET_DIR/apk
 libs=$CARGO_TARGET_DIR/extra/lib/arm64-v8a
 open=()
@@ -47,6 +50,7 @@ export PATH=$PATH:$bin
 export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-C force-unwind-tables=no -C link-arg=-Wl,--gc-sections,--icf=all"
 
 echo "== Blood, Rust, Kotlin and APK"
+(cd core && blood pkg fetch)
 # Quiets a JDK 25 warning from apksigner.
 export JAVA_TOOL_OPTIONS=--enable-native-access=ALL-UNNAMED
 # The library check only knows NDK libraries, so it would reject libacomusic_core.so.
@@ -64,9 +68,8 @@ core=${built%/output}/out/libacomusic_core.so
 cp "$out/acomusic-arm64-v8a.apk" "$out/unaligned.apk"
 (cd "$CARGO_TARGET_DIR/extra" && zip -q -9 "$out/unaligned.apk" lib/arm64-v8a/libacomusic_core.so)
 "$tools/zipalign" -f -P 16 4 "$out/unaligned.apk" "$apk"
-if [ -n "${RUNE_ANDROID_KEYSTORE:-}" ]; then
-  "$tools/apksigner" sign --ks "$RUNE_ANDROID_KEYSTORE" --ks-pass env:RUNE_ANDROID_STORE_PASS \
-    ${RUNE_ANDROID_KEY_ALIAS:+--ks-key-alias "$RUNE_ANDROID_KEY_ALIAS"} "$apk"
+if [ -n "${ANDROID_KEYSTORE:-}" ]; then
+  "$tools/apksigner" sign --ks "$ANDROID_KEYSTORE" --ks-pass env:ANDROID_KEYSTORE_PASSWORD "$apk"
 else
   key=$work/android-debug.keystore
   [ -f "$key" ] || keytool -genkeypair -keystore "$key" -storepass android -alias androiddebugkey \
@@ -79,6 +82,10 @@ rm -f "$out/unaligned.apk" "$apk.idsig"
 echo "== Sizes"
 unzip -lv "$apk" | awk '/\.so$|\.dex$|\.arsc$|AndroidManifest|META-INF/ { printf "%-34s %9d bytes, %9d in the APK\n", $8, $1, $3 }'
 printf '%-34s %9d bytes\n' "total APK" "$(stat -c %s "$apk")"
+if [ -z "${ACOMUSIC_OPEN:-}" ]; then
+  cp "$apk" "$root/dist/acomusic-$version-android.apk"
+  apk=$root/dist/acomusic-$version-android.apk
+fi
 echo "$apk"
 
 if [ "${1:-}" = --install ]; then

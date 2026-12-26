@@ -1,0 +1,82 @@
+# A tag like v1.2.3 builds every download and publishes them as a release. See docs/RELEASING.md.
+# Pull requests that change how things are built only build, so the files can be tried first.
+name: release
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths: [".github/workflows/release.yml", "scripts/build-*", "scripts/setup.sh", "scripts/release.sh", "scripts/common.sh", "packaging/**", "app/build.rs", "app/Cargo.lock"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # An older system, so the app also runs on systems from then.
+          - { target: linux, os: ubuntu-24.04 }
+          - { target: windows, os: ubuntu-26.04 }
+          - { target: android, os: ubuntu-26.04 }
+          - { target: mac, os: macos-15 }
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: The tag is the version
+        if: github.ref_type == 'tag'
+        run: grep -qx "version = \"${GITHUB_REF_NAME#v}\"" app/Cargo.toml || { echo "app/Cargo.toml has another version than $GITHUB_REF_NAME"; exit 1; }
+      - name: Programs
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -qy clang lld llvm nsis
+      # Tools and Microsoft's libraries, which rarely change.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/acomusic-build/bin
+            ~/.cache/acomusic-build/rune-cli.rev
+            ~/.cache/acomusic-build/windows-sdk
+          key: tools-${{ matrix.target }}-${{ hashFiles('scripts/setup.sh', 'app/Cargo.toml') }}
+      - run: scripts/setup.sh ${{ matrix.target }}
+      - name: Android key
+        if: matrix.target == 'android'
+        env:
+          KEY: ${{ secrets.ANDROID_KEYSTORE }}
+          PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -n "$KEY" ]; then
+            base64 -d <<< "$KEY" > "$RUNNER_TEMP/key"
+            echo "ANDROID_KEYSTORE=$RUNNER_TEMP/key" >> "$GITHUB_ENV"
+            echo "ANDROID_KEYSTORE_PASSWORD=$PASS" >> "$GITHUB_ENV"
+          elif [ "$GITHUB_REF_TYPE" = tag ]; then
+            echo "::error::Set the secrets ANDROID_KEYSTORE and ANDROID_KEYSTORE_PASSWORD. With a new key each time nobody could update."; exit 1
+          fi
+      - run: scripts/release.sh ${{ matrix.target }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.target }}
+          path: dist/acomusic-*
+          if-no-files-found: error
+
+  publish:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { path: dist, merge-multiple: true }
+      # A draft, so someone can try the files before everybody gets them.
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (cd dist && sha256sum * > SHA256SUMS && cat SHA256SUMS)
+          gh release create "$GITHUB_REF_NAME" dist/* --draft --verify-tag --title "acomusic ${GITHUB_REF_NAME#v}" --notes-file packaging/release-notes.md --generate-notes

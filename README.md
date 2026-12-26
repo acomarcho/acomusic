@@ -1,6 +1,8 @@
 # acomusic
 
-A small YouTube Music player for macOS, Windows and Android. No account, no ads.
+A small YouTube Music player for Mac, Windows, Linux and Android. No account, no ads.
+
+**[Download it](https://github.com/acomarcho/acomusic/releases/latest)**
 
 Search songs without an end to the list, keep them in albums, play an album through, repeat all, one or nothing, follow synced lyrics, and look back through everything you played.
 
@@ -39,13 +41,12 @@ All pictures are the real app, on a Mac, a Windows laptop and the Android emulat
 
 ## Size
 
-What someone downloads, and what it is made of.
-
-| | Download | Rust + Rune | Blood |
-|---|---|---|---|
-| Mac | 9.54 MB (`.app` unpacked: 15.29 MB) | one binary, 15.26 MB | inside it |
-| Windows | 20.76 MB (one `.exe`, nothing to install) | the `.exe` | inside it |
-| Android APK | 9.13 MB | 14.11 MB unpacked | 1.48 MB unpacked |
+| | Download | On your device |
+|---|---|---|
+| Mac | 7.6 MB `.dmg` | 15.3 MB |
+| Windows | 8.2 MB installer, or 20.8 MB as one portable `.exe` | 20.8 MB |
+| Android | 9.1 MB `.apk` | 15.6 MB |
+| Linux | 11.9 MB `.tar.gz` | 24.2 MB |
 
 Most of it is Rune's own runtime. The Blood half, with its own HTTPS client, is about 1.4 MB.
 
@@ -54,8 +55,8 @@ Most of it is Rune's own runtime. The Blood half, with its own HTTPS client, is 
 | Part | Language | What it does |
 |---|---|---|
 | `core/` | [Blood](https://github.com/anomalyco/blood) | Talks to YouTube, fetches songs into files, decides what plays next, keeps albums and history |
-| `app/` | Rust + [Rune](https://github.com/anomalyco/rune) | Draws the screens and lets the system's player read the song file while it grows. Windows' can't read YouTube's files, so there the app plays them itself |
-| `app/stretch/` | Rust | Changes the pitch and speed of the music, only used when one of them isn't normal, and for every song on Windows |
+| `app/` | Rust + [Rune](https://github.com/anomalyco/rune) | Draws the screens and lets the system's player read the song file while it grows. The ones of Windows and many Linux systems can't read YouTube's files, so there the app plays them itself |
+| `app/stretch/` | Rust | Changes the pitch and speed of the music, only used when one of them isn't normal, and for every song on Windows and Linux |
 
 All apps share all of it. The two halves meet in three C functions, described in [docs/CONTRACT.md](docs/CONTRACT.md).
 
@@ -71,11 +72,11 @@ Needs Rust 1.99.1 and Blood 0.0.21 (`blood toolchain install 0.0.21`). The build
 
 ```sh
 cargo run --manifest-path app/Cargo.toml     # run it here
-scripts/build-mac.sh                         # acomusic.app
-scripts/mac-sizes.py LINK_MAP                # what fills it, see the top of the file
-scripts/build-android.sh                     # signed arm64 APK
-scripts/build-windows.sh                     # one .exe for 64-bit Windows, made on Linux, see the top of the file
+scripts/setup.sh linux                       # get what a build needs: linux, windows, android or mac
+scripts/release.sh linux                     # make the download, into dist/
 ```
+
+One tag builds all of them on GitHub. That and the rest: [docs/RELEASING.md](docs/RELEASING.md).
 
 ## Test
 
