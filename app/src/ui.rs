@@ -21,6 +21,8 @@ pub const CARD: f32 = 400.0;
 /// Text columns stop growing here so wide windows keep their white space.
 pub const COLUMN: f32 = 720.0;
 
+/// The name on top of a list, where there is room for it.
+pub const HERO: TextStyle = TextStyle::new(28.0, 600.0);
 pub const TITLE: TextStyle = TextStyle::new(22.0, 600.0);
 pub const BODY: TextStyle = TextStyle::new(15.0, 500.0);
 pub const SMALL: TextStyle = TextStyle::new(13.0, 400.0);
@@ -122,12 +124,15 @@ pub fn step(t: Theme, key: &str, label: &str, i: &'static Icon) -> El {
 }
 
 /// The thin edge keeps a white cover from melting into a white page.
-pub fn cover(t: Theme, art: Option<&Pixels>, size: f32) -> El {
-    let frame = el().size(size, size).radius(RADIUS).fill(t.hover).center().clip_rounded(RADIUS);
+pub fn cover(t: Theme, art: Option<&Pixels>, size: f32) -> El { framed_art(t, art, size, RADIUS, &icons::DISC) }
+
+/// A picture with corners this round, and `i` in its place until it is there.
+pub fn framed_art(t: Theme, art: Option<&Pixels>, size: f32, radius: f32, i: &'static Icon) -> El {
+    let frame = el().size(size, size).radius(radius).fill(t.hover).center().clip_rounded(radius);
     match art {
-        Some(p) => frame.child(el().size(size, size).radius(RADIUS).pixels_fit(p, SurfaceFit::Fill))
-            .child(el().absolute(0.0, 0.0).size(size, size).radius(RADIUS).border(1.0, t.line)),
-        None => frame.child(icon(&icons::DISC, (size * 0.4).min(XL)).color(t.faint)),
+        Some(p) => frame.child(el().size(size, size).radius(radius).pixels_fit(p, SurfaceFit::Fill))
+            .child(el().absolute(0.0, 0.0).size(size, size).radius(radius).border(1.0, t.line)),
+        None => frame.child(icon(i, (size * 0.4).min(XL)).color(t.faint)),
     }
 }
 
@@ -148,17 +153,19 @@ pub fn names_and(t: Theme, title: &str, under: &str, end: Option<El>) -> El {
     lines.child(row().w_full().center_y().gap(M).child(under.grow(1.0).min_w(0.0)).children(end))
 }
 
-/// One song. `end` is whatever sits at the right edge.
-pub fn song_row(t: Theme, song: &Song, art: Option<&Pixels>, playing: bool, end: El) -> El {
-    let art = if playing {
-        el().size(COVER, COVER).radius(RADIUS).fill(t.hover).center().child(icon(&icons::PLAYING, ICON).color(t.text))
-    } else {
-        cover(t, art, COVER)
-    };
+/// Its place in the album, instead of the cover that all songs there share.
+pub fn number(t: Theme, n: usize) -> El {
+    el().size(COVER, COVER).center().child(text(n.to_string()).font(digits(SMALL)).color(t.dim))
+}
+
+/// One song. `art` makes room for the mark when it plays, `under` is its second line, and `end` is whatever sits at the
+/// right edge.
+pub fn song_row(t: Theme, song: &Song, art: El, under: &str, playing: bool, end: El) -> El {
+    let art = if playing { el().size(COVER, COVER).radius(RADIUS).fill(t.hover).center().child(icon(&icons::PLAYING, ICON).color(t.text)) } else { art };
     row().role("button").label(song.title.clone()).focusable(true)
         .w_full().h(ROW).px(S).gap(M).center_y().radius(RADIUS).hover_fill(t.raised)
         .child(art)
-        .child(names(t, &song.title, &song.artist))
+        .child(names(t, &song.title, under))
         .child(end)
 }
 

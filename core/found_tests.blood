@@ -1,0 +1,287 @@
+/// Playing, saving and keeping a list on YouTube, through the calls the app makes.
+namespace acomusic
+
+const LIST: str = r#""id":"VLPL1""#
+
+fn some(ids: str) -> str { "[${std.text.join([one(id) for id in ids.split(" ") if id != ""], ",")}]" }
+
+fn token(next: str) -> str { if next.is_empty() { "null" } else { "\"$next\"" } }
+
+/// Plays the YouTube list with these songs. `next` asks for the others.
+fn play_found(ids: str, next: str, at: u64, more: str = "") needs { std.sys.Fs, std.sys.Clock, http.Client } {
+    std.sys.Fs.make_dir_all("d") ?? ()
+    let _ = call("d", "{\"op\":\"play_found\",$LIST,\"songs\":${some(ids)},\"next\":${token(next)},\"at\":$at$more}")
+}
+
+fn save_found(ids: str, next: str, keep: bool) needs { std.sys.Fs, std.sys.Clock, http.Client } {
+    std.sys.Fs.make_dir_all("d") ?? ()
+    let _ = call("d", "{\"op\":\"save_found\",\"list\":{$LIST,\"title\":\"Rain\",\"by\":\"Ana\",\"art\":\"pic\"},\"songs\":${some(ids)},\"next\":${token(next)},\"keep\":$keep}")
+}
+
+fn arrived_at(at: str, ids: str, next: str) needs { std.sys.Fs, std.sys.Clock, http.Client } {
+    let _ = call("d", "{\"op\":\"arrived\",\"at\":\"$at\",\"songs\":${some(ids)},\"next\":${token(next)}}")
+}
+
+fn songs_of(songs: Vec<Song>) -> str { std.text.join([x.id.clone() for x in songs], " ") }
+
+test "songs that arrive later play after the first ones, once each" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
+        play_found("a b", "2", 1)
+        repeat("all")
+        arrived_at("2", "b c", "3")
+        assert queue_now() == "a [b] c"
+        // The same answer again, or one for another list.
+        arrived_at("2", "z", "9")
+        assert queue_now() == "a [b] c"
+        arrived_at("3", "d", "")
+        assert queue_now() == "a [b] c d"
+        assert load_state("d")?.queue.rest == .None
+        assert heard(6) == "b c d a b c"
+    }
+}
+
+test "another queue forgets what was to come" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
+        play_found("a", "2", 0)
+        let _ = call("d", "{\"op\":\"play\",\"songs\":${some("x")},\"at\":0}")
+        let _ = op("ended")
+        arrived_at("2", "b", "")
+        assert queue_now() == "[x]"
+    }
+}
+
+test "saved once, however often, and the queue then follows the album" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
+        play_found("a b", "2", 0)
+        save_found("a b", "2", false)
+        save_found("a b", "2", false)
+        let s = load_state("d")?
+        assert s.albums.len() == 1 && s.albums[0].title == "Rain" && s.albums[0].by == "Ana" && s.albums[0].art == "pic"
+        // One answer for the queue and for the album.
+        arrived_at("2", "c d", "")
+        assert queue_now() == "[a] b c d" && songs_of(load_state("d")?.albums[0].songs) == "a b c d"
+        let _ = take_from(1, "c")
+        let _ = add_to(1, "x")
+        assert queue_now() == "[a] b d x"
+        // Changed or renamed, it is still the same one.
+        let _ = call("d", r#"{"op":"rename_album","id":1,"title":"Mine"}"#)
+        save_found("a b", "2", false)
+        assert load_state("d")?.albums.len() == 1
+        // Deleted, nothing more of it comes, and it can be saved again.
+        let _ = call("d", r#"{"op":"delete_album","id":1}"#)
+        assert queue_now() == "[a]"
+        save_found("a b", "", false)
+        assert load_state("d")?.albums[0].id == 2
+    }
+}
+
+test "an album whose songs still arrive plays on with them, also after a restart" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
+        save_found("a", "2", false)
+        let _ = call("d", r#"{"op":"play_list","list":{"kind":"album","id":1},"at":0}"#)
+        let _ = op("ended")
+        let s = load_state("d")?
+        assert s.queue.rest == .Some("2") && s.albums[0].rest == .Some("2")
+        // It doesn't start by itself. Whether someone waits for it, only the app knows.
+        arrived_at("2", "b c", "")
+        assert queue_now() == "[a] b c" && songs_of(load_state("d")?.albums[0].songs) == "a b c"
+    }
+}
+
+test "keeping a list keeps the songs that arrive later, until it is let go" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
+        save_found("a b", "2", true)
+        assert songs_of(load_state("d")?.kept) == "a b"
+        arrived_at("2", "c", "3")
+        assert songs_of(load_state("d")?.kept) == "a b c"
+        std.sys.Fs.make_dir_all("d/songs")?
+        std.sys.write_text("d/songs/xxxxxxxxxxx.m4a", "sound")?
+        let _ = call("d", r#"{"op":"keep_album","id":1,"on":false}"#)
+        arrived_at("3", "d", "4")
+        assert load_state("d")?.kept.is_empty()
+        // Saved before, and kept now.
+        save_found("a b", "2", true)
+        arrived_at("4", "e", "")
+        assert songs_of(load_state("d")?.kept) == "a b c d e"
+        assert !load_state("d")?.albums[0].keep_rest
+    }
+}
+
+test "a list kept while the Offline page plays joins it, page by page" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
+        playing_kept(["x"], 0)
+        save_found("a", "2", true)
+        arrived_at("2", "b", "")
+        assert queue_now() == "[x] a b"
+        let id = load_state("d")?.albums[2].id
+        let _ = call("d", "{\"op\":\"keep_album\",\"id\":$id,\"on\":false}")
+        assert queue_now() == "[x]"
+    }
+}
+
+test "mixed, every song plays once a round, also those that arrive later" (seed: u64) {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
+        let t = std.tape.fresh(seed)
+        play_found("a b c d e", "2", 0, ",\"mix\":${t.pick(2_000_000_000)}")
+        for _ in 0..t.pick(5) { let _ = op("next") }
+        let state = load_state("d")?
+        let before = [x.id.clone() for x in state.queue.songs]
+        let at = state.queue.at ?? 99
+        arrived_at("2", "f g h i j", "")
+        let now = load_state("d")?.queue
+        // What was heard stays as it is.
+        for i in 0..at + 1 { assert now.songs[i].id == before[i] }
+        assert now.at == .Some(at) && now.songs.len() == 10
+        for id in ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"] { assert now.songs.filter({ x => x.id == id }).len() == 1 }
+    }
+}
+
+test "mixing really mixes, and anything can be first" {
+    let firsts: Set<str> = Set.new()
+    let orders: Set<str> = Set.new()
+    for i in 0..60 {
+        let q = Queue {}
+        assert q.play([song(id) for id in ["a", "b", "c", "d", "e"]], 0, .None, .None, .Some(i * 7_919_113))
+        firsts.insert(q.songs[0].id.clone())
+        orders.insert(songs_of(q.songs))
+    }
+    assert firsts.len() == 5 && orders.len() > 25
+}
+
+test "artists in the library" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
+        std.sys.Fs.make_dir_all("d")?
+        let save = r#"{"op":"save_artist","artist":{"id":"UC1","title":"Nujabes"}}"#
+        for _ in 0..2 { let _ = call("d", save) }
+        assert load_state("d")?.artists.len() == 1
+        let _ = call("d", r#"{"op":"forget_artist","id":"UC1"}"#)
+        assert load_state("d")?.artists.is_empty()
+    }
+}
+
+test "an album saved from YouTube is found again on another device" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
+        std.sys.Fs.make_dir_all("e")?
+        save_found("0_M2JX-Olv8", "", false)
+        let file = std.json.decode<Reply>(call("d", r#"{"op":"export","albums":[1]}"#))?.ok
+        let _ = call("e", "{\"op\":\"import\",\"text\":${std.json.encode(file)}}")
+        assert load_state("e")?.albums == load_state("d")?.albums
+    }
+}
+
+@derive(std.Json)
+struct Reply { ok: str }
+
+test "a saved list and an album made by hand stay apart, whatever they are called" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
+        std.sys.Fs.make_dir_all("d")?
+        let _ = call("d", r#"{"op":"create_album","title":"Rain"}"#)
+        let _ = add_to(1, "m9SMT5ipbxk")
+        save_found("0_M2JX-Olv8 9RfVp-GhKfs", "", false)
+        assert songs_of(load_state("d")?.albums[0].songs) == "m9SMT5ipbxk" && load_state("d")?.albums.len() == 2
+        let file = std.json.decode<Reply>(call("d", r#"{"op":"export","albums":[2]}"#))?.ok
+        // Renamed and with a song less, saving it again leaves it as it is.
+        let _ = call("d", r#"{"op":"rename_album","id":2,"title":"Mine"}"#)
+        let _ = take_from(2, "0_M2JX-Olv8")
+        save_found("0_M2JX-Olv8 9RfVp-GhKfs", "", false)
+        let s = load_state("d")?
+        assert s.albums.len() == 2 && s.albums[1].title == "Mine" && songs_of(s.albums[1].songs) == "9RfVp-GhKfs"
+        // Its file gives the song back to it, and not to the other one of that name.
+        for _ in 0..2 { let _ = call("d", "{\"op\":\"import\",\"text\":${std.json.encode(file)}}") }
+        let s = load_state("d")?
+        assert s.albums.len() == 2 && s.albums[1].title == "Mine" && songs_of(s.albums[1].songs) == "9RfVp-GhKfs 0_M2JX-Olv8"
+        assert songs_of(s.albums[0].songs) == "m9SMT5ipbxk"
+    }
+}
+
+test "deleting an album stops what was still to come of it" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
+        play_found("a b", "2", 0)
+        save_found("a b", "2", false)
+        let _ = call("d", r#"{"op":"delete_album","id":1}"#)
+        arrived_at("2", "c", "3")
+        assert queue_now() == "[a]" && load_state("d")?.queue.rest == .None
+    }
+}
+
+test "a full library takes nothing more, but still lets things go" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
+        save_found("a", "2", false)
+        let s = load_state("d")?
+        s.searches = ["x".repeat(LIBRARY_MAX - 600)]
+        save_state("d", s)?
+        let big = std.text.join([one("song$i") for i in 0..20], ",")
+        assert call("d", "{\"op\":\"arrived\",\"at\":\"2\",\"songs\":[$big],\"next\":\"3\"}") == r#"{"err":"the library is full","refused":true}"#
+        assert load_state("d")?.albums[0].rest == .Some("2")
+        // So the app ends the list here.
+        arrived_at("2", "", "")
+        assert load_state("d")?.albums[0].rest == .None
+        assert !call("d", r#"{"op":"delete_album","id":1}"#).contains("err")
+    }
+}
+
+/// Fills the library up to `left` bytes below the most it may hold.
+fn fill(left: u64) needs { std.sys.Fs } fails { StoreError } {
+    let s = load_state("d")?
+    s.searches = [""]
+    s.searches = ["x".repeat(LIBRARY_MAX - s.library_size() - left)]
+    save_state("d", s)?
+}
+
+test "in a full library music plays, and only adding is refused" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
+        save_found("a b c d e f g h i j k l", "2", false)
+        let _ = call("d", r#"{"op":"play_list","list":{"kind":"album","id":1},"at":9}"#)
+        fill(0)?
+        for body in [
+            r#"{"op":"ended"}"#, r#"{"op":"next"}"#, r#"{"op":"prev","position_ms":0}"#, r#"{"op":"played"}"#, r#"{"op":"jump","at":11}"#,
+            r#"{"op":"play_list","list":{"kind":"album","id":1},"at":10,"mix":5}"#, "{\"op\":\"play_found\",$LIST,\"songs\":${some("a b")},\"next\":\"7\",\"at\":0}",
+            r#"{"op":"set_repeat","mode":"all"}"#, r#"{"op":"set_tune","tune":{"semitones":-3,"percent":125}}"#, r#"{"op":"rename_album","id":1,"title":"Rainy"}"#,
+            "{\"op\":\"enqueue\",\"song\":${one("z")}}", r#"{"op":"remove_song","album":1,"song":"a"}"#, r#"{"op":"let_go","ids":["b"]}"#,
+        ] { assert !call("d", body).contains("\"err\"") }
+        fill(0)?
+        let full = r#"{"err":"the library is full","refused":true}"#
+        for body in [
+            "{\"op\":\"add_song\",\"album\":1,\"song\":${one("y")}}", "{\"op\":\"keep\",\"songs\":${some("b")}}", r#"{"op":"keep_album","id":1,"on":true}"#,
+            r#"{"op":"create_album","title":"New"}"#, r#"{"op":"save_artist","artist":{"id":"UC1","title":"Nujabes"}}"#,
+            "{\"op\":\"arrived\",\"at\":\"2\",\"songs\":${some("m")},\"next\":null}", "{\"op\":\"save_found\",\"list\":{\"id\":\"VL2\",\"title\":\"x\"},\"songs\":${some("a")},\"next\":null}",
+        ] { assert call("d", body) == full }
+        // What is there already takes no room.
+        save_found("a b", "", false)
+        assert load_state("d")?.albums.len() == 1
+    }
+}
+
+test "a list that broke off gives its missing songs later, but none that were taken out" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
+        save_found("a b", "2", true)
+        arrived_at("2", "c d", "3")
+        let _ = take_from(1, "b")
+        let _ = call("d", r#"{"op":"play_list","list":{"kind":"album","id":1},"at":0}"#)
+        let _ = call("d", r#"{"op":"cut_off","at":"3"}"#)
+        let s = load_state("d")?
+        assert s.albums[0].cut && s.albums[0].rest == .None && s.queue.rest == .None
+        let _ = take_from(1, "c")
+        // From the start again, with a page that has been longer or shorter before.
+        save_found("a b c", "8", false)
+        assert !load_state("d")?.albums[0].cut && songs_of(load_state("d")?.albums[0].songs) == "a d"
+        arrived_at("8", "c d e", "9")
+        arrived_at("9", "b f", "")
+        let s = load_state("d")?
+        assert songs_of(s.albums[0].songs) == "a d e f" && queue_now() == "[a] d e f"
+        assert songs_of(s.kept).ends_with("e f") && !s.albums[0].cut && s.albums[0].gone.is_empty()
+        // The same for music that was started from the page of the list.
+        save_found("a b", "", false)
+        let _ = call("d", r#"{"op":"delete_album","id":1}"#)
+        save_found("a", "2", false)
+        play_found("a", "2", 0)
+        let _ = call("d", r#"{"op":"cut_off","at":"2"}"#)
+        save_found("a", "3", false)
+        arrived_at("3", "b", "")
+        assert queue_now() == "[a] b"
+        let s = load_state("d")?
+        // Whole now, so saving it again changes nothing.
+        save_found("a b c", "8", false)
+        assert load_state("d")? == s
+    }
+}

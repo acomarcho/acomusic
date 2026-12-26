@@ -6,8 +6,20 @@ namespace acomusic
 pub enum Request {
     Load
     Play { songs: Vec<Song>, at: u64 }
-    /// Plays an album or the Offline page from song `at`. The queue then follows that list.
-    PlayList { list: Source, at: u64 }
+    /// Plays an album or the Offline page from song `at`. The queue then follows that list. With `mix`, any number, the
+    /// songs come in a random order.
+    PlayList { list: Source, at: u64, mix: Option<u64> = .None }
+    /// The same for a list on YouTube. `next` asks for the songs that aren't in `songs` yet.
+    PlayFound { id: str, songs: Vec<Song>, next: Option<str>, at: u64, mix: Option<u64> = .None }
+    /// Puts a list on YouTube in the library as an album, and with `keep` on this device. One that is there already only
+    /// gets the songs that it was cut off from.
+    SaveFound { list: acomusic.yt.Link, songs: Vec<Song>, next: Option<str>, keep: bool = false }
+    /// What [[Rest]] answered for `at`: for the queue and every album that wait for it.
+    Arrived { at: str, songs: Vec<Song>, next: Option<str> }
+    /// What [[Rest]] would answer for `at` can't be had any more.
+    CutOff { at: str }
+    SaveArtist { artist: acomusic.yt.Link }
+    ForgetArtist { id: str }
     Next
     Prev { position_ms: u64 }
     Ended
@@ -30,7 +42,11 @@ pub enum Request {
     Export { albums: Vec<u64> }
     Import { text: str }
     History { query: str }
-    Search { query: str }
+    Search { query: str, kind: acomusic.yt.Kind = .Songs }
+    /// The page of a playlist, an album or an artist.
+    Open { id: str }
+    /// More songs of a list.
+    Rest { next: str }
     /// This search found something, so it is offered again. Or it no longer should be.
     Searched { query: str }
     ForgetSearch { query: str }
@@ -44,6 +60,8 @@ pub enum Request {
     /// Songs to have offline, and songs not to.
     Keep { songs: Vec<Song> }
     LetGo { ids: Vec<str> }
+    /// The same for all songs of an album, also those still to come.
+    KeepAlbum { id: u64, on: bool }
     /// One step of getting such a song. It is there when `have` reaches `bytes`.
     Save { song: Song }
     Lyrics { song: Song }
@@ -65,8 +83,8 @@ pub enum ApiError {
     Song { why: SongError }
 }
 
-/// Answers `{"ok":..}` or `{"err":".."}`. Never traps on bad input. `"refused":true` marks a song
-/// YouTube won't play anywhere, so trying again is no use.
+/// Answers `{"ok":..}` or `{"err":".."}`. Never traps on bad input. `"refused":true` says that trying
+/// again is no use, as for a song YouTube won't play anywhere.
 pub fn call(dir: str, body: str) -> str needs { std.sys.Fs, std.sys.Clock, http.Client } {
     try {
         let req = try { std.json.decode<Request>(body)? } catch { std.json.Bad { .. } => fail ApiError.BadRequest }
@@ -79,6 +97,7 @@ pub fn call(dir: str, body: str) -> str needs { std.sys.Fs, std.sys.Clock, http.
         ApiError.Store { why } => match why {
             .Io => "{\"err\":\"can't save on this device\"}"
             .Damaged => "{\"err\":\"a saved file was damaged, starting a new one\"}"
+            .Full => "{\"err\":\"the library is full\",\"refused\":true}"
         }
         ApiError.Song { why } => match why {
             .Disk { full } => if full { "{\"err\":\"no space left\",\"full\":true}" } else { "{\"err\":\"can't save on this device\"}" }
@@ -117,7 +136,9 @@ fn handle(dir: str, move req: Request) -> str needs { std.sys.Fs, std.sys.Clock,
             return "null"
         }
         .Export { albums } => return std.json.encode(export_albums(stored(try load_state(dir))?, albums)?)
-        .Search { query } => return std.json.encode(online(try acomusic.yt.search(query))?)
+        .Search { query, kind } => return std.json.encode(online(try acomusic.yt.search(query, kind))?)
+        .Open { id } => return std.json.encode(online(try acomusic.yt.open(id))?)
+        .Rest { next } => return std.json.encode(online(try acomusic.yt.rest(next))?)
         .More { next, have } => return std.json.encode(online(try acomusic.yt.more(next, have))?)
         .Fetch { id, soon } => return std.json.encode(got(try fetch(dir, id, soon))?)
         .Save { song } => return std.json.encode(got(try save_song(dir, song))?)
@@ -126,17 +147,23 @@ fn handle(dir: str, move req: Request) -> str needs { std.sys.Fs, std.sys.Clock,
     }
     match req {
         .AskAgain => { ask_again(dir); return "null" }
-        .Play { .. } | .PlayList { .. } | .Jump { .. } => ask_again(dir)
+        .Play { .. } | .PlayList { .. } | .PlayFound { .. } | .Jump { .. } => ask_again(dir)
         _ => {}
     }
-    let gone: Vec<str> = match req { .LetGo { ids } => ids.clone(), _ => [] }
     let s = stored(try load_state(dir))?
+    let kept = [x.id.clone() for x in s.kept]
+    let adds = match req {
+        .SaveFound { .. } | .Arrived { .. } | .SaveArtist { .. } | .Enqueue { .. } | .Keep { .. } | .KeepAlbum { .. } | .CreateAlbum { .. } | .AddSong { .. } | .Import { .. } => true
+        _ => false
+    }
     let start = match req {
         .Missing => s.queue.pass_over([x.id.clone() for x in s.queue.songs if exists(song_file(dir, x.id, "m4a"))])
         _ => apply(mut s, move req)?
     }
+    if adds { stored(try check_room(dir, s))? }
     // First, because on a full disk this is what makes room to save.
-    for id in gone { if !(s.queue.current() is .Some(now) && now.id == id) { drop_files(dir, id) } }
+    let now = ids_of(s.kept)
+    for id in kept { if !now.contains(id) && !(s.queue.current() is .Some(now) && now.id == id) { drop_files(dir, id) } }
     stored(try save_state(dir, s))?
     std.json.encode(view_of(dir, move s, start))
 }
@@ -170,15 +197,51 @@ fn stored<T>(move r: Result<T, StoreError>) -> T fails { ApiError } {
 /// Changes the state and says whether the current song should start from the top.
 fn apply(mut s: State, move req: Request) -> bool fails { ApiError } {
     match move req {
-        .Load | .Played | .Missing | .Export { .. } | .History { .. } | .Search { .. } | .More { .. } | .Fetch { .. } | .AskAgain | .Save { .. } | .Lyrics { .. } => false
+        .Load | .Played | .Missing | .Export { .. } | .History { .. } | .Search { .. } | .Open { .. } | .Rest { .. } | .More { .. } | .Fetch { .. } | .AskAgain | .Save { .. } | .Lyrics { .. } => false
         .Play { songs, at } => s.queue.play(move songs, at, .None)
-        .PlayList { list, at } => {
-            let songs = match list {
-                .Album { id } => s.albums[album_index(s, id)?].songs.clone()
-                .Offline => s.kept.clone()
+        .PlayList { list, at, mix } => {
+            let (songs, rest) = match list {
+                .Album { id } => { let i = album_index(s, id)?; (s.albums[i].songs.clone(), s.albums[i].rest.clone()) }
+                .Offline => (s.kept.clone(), Option<str>.None)
+                .YouTube { .. } => fail .BadRequest
             }
-            s.queue.play(move songs, at, .Some(list))
+            s.queue.play(move songs, at, .Some(move list), move rest, mix)
         }
+        .PlayFound { id, songs, next, at, mix } => s.queue.play(move songs, at, .Some(.YouTube { id: move id }), move next, mix)
+        .SaveFound { list, songs, next, keep } => {
+            let i = s.albums.find_index({ a => a.from == list.id }) ?? {
+                let id = s.next_id
+                s.next_id += 1
+                s.albums.push(Album { id, title: list.title.clone(), songs: songs.clone(), from: list.id.clone(), by: list.by.clone(), art: list.art.clone(), rest: next.clone() })
+                s.albums.len() - 1
+            }
+            // What plays is in the library now, so it follows what is done to it there.
+            let album = Source.Album { id: s.albums[i].id }
+            if s.queue.source == .Some(.YouTube { id: list.id.clone() }) { s.queue.source = .Some(album.clone()) }
+            if s.albums[i].cut {
+                s.albums[i].cut = false
+                s.grow(i, songs, next.clone())
+                if s.queue.source == .Some(album) { s.queue.arrive([x.clone() for x in s.albums[i].songs], move next) }
+            }
+            if keep { s.keep_album(i) }
+            false
+        }
+        .Arrived { at, songs, next } => { arrived(mut s, at, songs, next); false }
+        .CutOff { at } => {
+            if s.queue.rest == .Some(at.clone()) { s.queue.rest = .None }
+            for i in 0..s.albums.len() {
+                if s.albums[i].rest == .Some(at.clone()) {
+                    s.albums[i].rest = .None
+                    s.albums[i].cut = true
+                }
+            }
+            false
+        }
+        .SaveArtist { artist } => {
+            if !s.artists.any({ x => x.id == artist.id }) { s.artists.push(move artist) }
+            false
+        }
+        .ForgetArtist { id } => { s.artists.retain { x => x.id != id }; false }
         .Next => s.queue.next()
         .Prev { position_ms } => s.queue.prev(position_ms)
         .Ended => s.queue.ended()
@@ -186,16 +249,16 @@ fn apply(mut s: State, move req: Request) -> bool fails { ApiError } {
         .Enqueue { song } => s.queue.add(move song)
         .Dequeue { at } => { s.queue.drop(at); false }
         .Keep { songs } => {
-            for song in move songs {
-                if s.kept.any({ x => x.id == song.id }) { continue }
-                s.queue.join(.Offline, song)
-                s.kept.push(move song)
-            }
+            s.keep(songs)
             false
         }
-        .LetGo { ids } => {
-            s.kept.retain { x => !ids.contains(x.id) }
-            for id in ids { s.queue.leave(.Offline, id) }
+        .LetGo { ids } => { s.let_go(ids); false }
+        .KeepAlbum { id, on } => {
+            let i = album_index(s, id)?
+            if on { s.keep_album(i) } else {
+                s.albums[i].keep_rest = false
+                s.let_go([x.id.clone() for x in s.albums[i].songs])
+            }
             false
         }
         .Searched { query } => { s.searched(move query); false }
@@ -216,6 +279,7 @@ fn apply(mut s: State, move req: Request) -> bool fails { ApiError } {
         .DeleteAlbum { id } => {
             let i = album_index(s, id)?
             for song in s.albums[i].songs { s.queue.leave(.Album { id }, song.id) }
+            if s.queue.source == .Some(.Album { id }) { s.queue.rest = .None }
             s.albums.retain { a => a.id != id }
             false
         }
@@ -229,11 +293,61 @@ fn apply(mut s: State, move req: Request) -> bool fails { ApiError } {
         .RemoveSong { album, song } => {
             let i = album_index(s, album)?
             s.albums[i].songs.retain { x => x.id != song }
+            if (s.albums[i].rest.is_some() || s.albums[i].cut) && !s.albums[i].gone.contains(song) { s.albums[i].gone.push(song.clone()) }
             s.queue.leave(.Album { id: album }, song)
             false
         }
         .Import { text } => { import_albums(mut s, text)?; false }
     }
+}
+
+fn ids_of(songs: Vec<Song>) -> Set<str> {
+    let ids: Set<str> = Set.new()
+    for x in songs { ids.insert(x.id.clone()) }
+    ids
+}
+
+fn State.keep(mut s: State, songs: Vec<Song>) {
+    let there = ids_of(s.kept)
+    for song in songs {
+        if there.contains(song.id) { continue }
+        there.insert(song.id.clone())
+        s.queue.join(.Offline, song)
+        s.kept.push(song.clone())
+    }
+}
+
+fn State.let_go(mut s: State, ids: Vec<str>) {
+    s.kept.retain { x => !ids.contains(x.id) }
+    for id in ids { s.queue.leave(.Offline, id) }
+}
+
+fn State.keep_album(mut s: State, i: u64) {
+    s.albums[i].keep_rest = s.albums[i].rest.is_some() || s.albums[i].cut
+    s.keep(s.albums[i].songs.clone())
+}
+
+/// Gives an album more songs of its list, but none that were taken out. `rest` asks for the ones after them.
+fn State.grow(mut s: State, i: u64, songs: Vec<Song>, move rest: Option<str>) {
+    let new = [x.clone() for x in songs if !s.albums[i].gone.contains(x.id) && !s.albums[i].songs.any({ y => y.id == x.id })]
+    for song in new { s.albums[i].songs.push(song.clone()) }
+    if s.albums[i].keep_rest { s.keep(new) }
+    if rest.is_none() {
+        s.albums[i].keep_rest = false
+        s.albums[i].gone = []
+    }
+    s.albums[i].rest = move rest
+}
+
+/// More songs of a list on YouTube. Each that waits for them knows them by `at`, so an answer that comes twice, or for a
+/// list that is gone, changes nothing.
+fn arrived(mut s: State, at: str, songs: Vec<Song>, next: Option<str>) {
+    if s.queue.rest == .Some(at.clone()) {
+        let gone: Vec<str> = []
+        for a in s.albums { if s.queue.source == .Some(.Album { id: a.id }) { gone = a.gone.clone() } }
+        s.queue.arrive([x.clone() for x in songs if !gone.contains(x.id)], next.clone())
+    }
+    for i in 0..s.albums.len() { if s.albums[i].rest == .Some(at.clone()) { s.grow(i, songs, next.clone()) } }
 }
 
 fn album_index(s: State, id: u64) -> u64 fails { ApiError } {

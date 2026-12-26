@@ -8,6 +8,8 @@ pub struct State {
     pub queue: Queue = Queue {}
     pub albums: Vec<Album> = []
     pub next_id: u64 = 1
+    /// Artists to find again. Only a way to their page: they have no end, and change by themselves.
+    pub artists: Vec<acomusic.yt.Link> = []
     /// Songs to have offline, newest last. Whether one is there yet shows in its file.
     pub kept: Vec<Song> = []
     /// What was searched for, newest first.
@@ -35,6 +37,23 @@ pub enum StoreError {
     Io
     /// A saved file couldn't be read. It now ends in `.damaged`, and the next call starts a new one.
     Damaged
+    /// There is no room for what someone wants to add.
+    Full
+}
+
+/// The most that is in the library, and the most that waits in the queue. The app reads both in one piece of up to 16 MB.
+/// Only adding asks for this, so a full library still plays, whatever is written down about that.
+const LIBRARY_MAX: u64 = 6_000_000
+
+fn State.library_size(s: State) -> u64 { std.json.encode(s).len() - std.json.encode(s.queue).len() }
+
+/// How much of the room is taken, by the library or by the queue.
+fn State.size(s: State) -> u64 { std.num.max(s.library_size(), std.json.encode(s.queue).len()) }
+
+/// Refuses what was added to the saved library when it doesn't fit.
+pub fn check_room(dir: str, s: State) needs { std.sys.Fs } fails { StoreError } {
+    let size = s.size()
+    if size > LIBRARY_MAX && size > load_state(dir)?.size() { fail .Full }
 }
 
 fn load<T: std.Json>(path: str, move empty: T) -> T needs { std.sys.Fs } fails { StoreError } {
@@ -51,8 +70,9 @@ fn load<T: std.Json>(path: str, move empty: T) -> T needs { std.sys.Fs } fails {
     }
 }
 
-fn save<T: std.Json>(path: str, value: T) needs { std.sys.Fs } fails { StoreError } {
-    let text = std.json.encode(value)
+fn save<T: std.Json>(path: str, value: T) needs { std.sys.Fs } fails { StoreError } { write(path, std.json.encode(value))? }
+
+fn write(path: str, text: str) needs { std.sys.Fs } fails { StoreError } {
     try { std.sys.Fs.write_atomic(path, std.bytes.of_str(text))? } catch { std.sys.IoError { .. } => fail .Io }
 }
 
@@ -62,9 +82,10 @@ pub fn load_state(dir: str) -> State needs { std.sys.Fs } fails { StoreError } {
 
 pub fn save_state(dir: str, s: State) needs { std.sys.Fs } fails { StoreError } {
     let path = std.path.join(dir, "library.json")
-    try { save(path, s)? } catch {
+    let text = std.json.encode(s)
+    try { write(path, text)? } catch {
         // Likely a full disk, and cached songs can go.
-        StoreError.Io => { if tidy(dir, s, "", 0) > 0 { save(path, s)? } else { fail .Io } }
+        StoreError.Io => { if tidy(dir, s, "", 0) > 0 { write(path, text)? } else { fail .Io } }
         _ => ?
     }
 }

@@ -19,6 +19,7 @@ WORK = os.environ.get("ACOMUSIC_WORK", os.path.expanduser("~/.cache/acomusic-bui
 
 SONGS = json.load(open(f"{ROOT}/app/fixtures/songs.json"))
 MORE = json.load(open(f"{ROOT}/app/fixtures/more.json"))
+YOUTUBE = json.load(open(f"{ROOT}/app/fixtures/youtube.json"))
 ROW = 64
 # With a real clock, a busy computer draws too late for the next tap.
 REAL_CLOCKS = Semaphore(10)
@@ -43,7 +44,10 @@ class Run:
         self.albums = {a["title"]: [s["title"] for s in a["songs"]] for a in self.lib["albums"]}
         asked = f"{folder}/../searches/lyrics/asked"
         self.asked_lyrics = open(asked).read().split() if os.path.exists(asked) else []
-        self.asked = [json.load(open(f"{folder}/../searches/{n}")) for n in sorted(os.listdir(f"{folder}/../searches")) if n.endswith(".asked")]
+        names = sorted(n[:-6] for n in os.listdir(f"{folder}/../searches") if n.endswith(".asked"))
+        self.asked = [json.load(open(f"{folder}/../searches/{n}.asked")) for n in names if n.isdigit()]
+        # Pages, and more songs of a list, by what they were asked with.
+        self.opened = [n for n in names if not n.isdigit()]
         # Search rows in view as {key: top}, and how many rows the whole list has.
         found = {e["path"].split("/results/")[1]: e["rect"] for e in json.loads(words)["elements"] if "/results/rows" in e["path"]}
         box = next((e["rect"] for e in json.loads(words)["elements"] if e.get("key") == "results"), None)
@@ -63,19 +67,21 @@ class Run:
 
     def controls(self):
         """All that can be pressed, dragged or typed in, as {path: rect}."""
-        return {e["path"]: e["rect"] for e in self.all if e["focusable"] or e.get("role") in ("button", "checkbox", "slider", "textbox")}
+        return {e["path"]: e["rect"] for e in self.all if e["focusable"] or e.get("role") in ("button", "tab", "checkbox", "slider", "textbox")}
 
 
 def words(id):
     """Lyrics no other song has, with a line every 10 seconds from the 5th on."""
     return {"synced": True, "source": "a test", "lines": [{"ms": 5000 + 10_000 * i, "text": f"{id} line {i}"} for i in range(40)]}
 
-def run(scene, *steps, size="1080x760", searches=(), slow={}, down=(), here=(), live=False, again=False):
+def run(scene, *steps, size="1080x760", searches=(), pages={}, library=None, slow={}, down=(), here=(), live=False, again=False):
     """A step is a key to tap, ("double-tap", key), ("type", text), ("key", name), ("scroll", points) in
     the results, ("drag", key, points) from its middle to the right,
     ("flick", key, other) pressing on one and letting go on the other without a move between, ("focus", key), ("file", path) to answer the system's file window with (None cancels), ("wait", seconds), or a dict: an event as
     Rune's scripts have it.
-    `searches` answers each search or page in turn. The lyrics of a song are `words(id)`: after the milliseconds `slow` has for
+    `library` is what an earlier run left in library.json.
+    `searches` answers each search or page of one in turn, and `pages` what is asked for by name: "top" for the best matches,
+    a page by its id, more songs of a list by its `next`. The lyrics of a song are `words(id)`: after the milliseconds `slow` has for
     it, not at all for those in `down`, and from the phone, with the song itself, for those in `here`. With `live` the clock is a real one."""
     # With a real clock the app needs a moment to open, or two taps fall into its first frame.
     events, t = [], 1.2 if live else 0.4
@@ -112,9 +118,10 @@ def run(scene, *steps, size="1080x760", searches=(), slow={}, down=(), here=(), 
         for id in here:
             shutil.copy(f"{ROOT}/app/fixtures/stairs.m4a", f"{d}/data/dev.acomusic.app/songs/{id}.m4a")
             json.dump(words(id), open(f"{d}/data/dev.acomusic.app/songs/{id}.lyrics", "w"))
-        for i, reply in enumerate(searches, 1):
-            json.dump(reply, open(f"{d}/searches/{i}.json", "w"))
-        real = live or bool(searches) or any(s[0] == "file" for s in steps if not isinstance(s, dict))
+        for name, reply in [*enumerate(searches, 1), *pages.items()]:
+            json.dump(reply, open(f"{d}/searches/{name}.json", "w"))
+        if library: json.dump(library, open(f"{d}/data/dev.acomusic.app/library.json", "w"))
+        real = live or bool(searches or pages) or any(s[0] == "file" for s in steps if not isinstance(s, dict))
         with REAL_CLOCKS if real else nullcontext():
             began = time.time()
             p = subprocess.run(
@@ -127,7 +134,7 @@ def run(scene, *steps, size="1080x760", searches=(), slow={}, down=(), here=(), 
         # Once more, but only once: an app that freezes each time still fails.
         if real and not again and late > 5:
             print(f"    the app stood still, {late:.0f} s late. Once more: {scene} {steps}")
-            return run(scene, *steps, size=size, searches=searches, slow=slow, down=down, here=here, live=live, again=True)
+            return run(scene, *steps, size=size, searches=searches, pages=pages, library=library, slow=slow, down=down, here=here, live=live, again=True)
         return Run(f"{d}/data", open(f"{d}/tree.json").read())
 
 
@@ -443,7 +450,7 @@ def what_lies_on_top_still_works():
     assert top({"type": "scroll", "key": "queue-list", "dy": -100}) < top() - 50
 
 def found(songs, next=None, wait_ms=0):
-    return {"ok": {"songs": songs, "next": next}, "wait_ms": wait_ms}
+    return {"ok": {"songs": songs, "links": [], "next": next}, "wait_ms": wait_ms}
 
 DOWN = {"err": "can't reach YouTube"}
 # Types nothing new, just searches again for what the scene has in the field.
@@ -522,14 +529,14 @@ def recent_searches_clear_on_a_second_press():
         r = run("recent", ("double-tap", "clear-recent"), size=size)
         assert len(r.lib["searches"]) == 3 and "Clear all" in r.words, "a double tap only asks"
         r = run("recent", "clear-recent", ("wait", 1), "clear-recent", size=size, live=True)
-        assert r.lib["searches"] == [] and "Find a song" in r.words, r.lib["searches"]
+        assert r.lib["searches"] == [] and "Find music" in r.words, r.lib["searches"]
         r = run("recent", "clear-recent", ("wait", 5), "clear-recent", size=size, live=True)
         assert len(r.lib["searches"]) == 3, "the first press is forgotten after a while"
     r = run("recent", "forget-0", ("wait", 1), "forget-0")
     assert len(r.lib["searches"]) == 1 and "clear-recent" not in r.words, "one search has its own button"
 
 def every_blank_page_says_what_to_do():
-    says = {"empty": "Find a song", "search-none": "No songs found", "search-failed": "Can't reach YouTube", "first-library": "No albums yet",
+    says = {"empty": "Find music", "visit-failed": "Can't reach YouTube", "visit-empty": "No songs in it", "playlists-none": "No playlists found", "search-none": "No songs found", "search-failed": "Can't reach YouTube", "first-library": "No albums yet",
             "first-album": "No songs yet", "first-offline": "Nothing offline", "first-history": "Nothing played yet", "history-none": "No matches",
             "queue-one": "Press + on any song", "lyrics-none": "No lyrics for this song", "lyrics-failed": "Can't reach YouTube"}
     for scene, words in says.items():
@@ -545,13 +552,247 @@ def blank_pages_lead_on():
     assert r.asked[0]["query"] == "nujabes" and r.count == 20, r.asked
 
 def every_icon_button_has_a_tooltip():
-    for scene in "recent", "results", "library", "export", "album", "offline", "history", "now", "queue", "tune-on", "tune-type":
+    for scene in "recent", "results", "visit", "artist", "library", "export", "album", "offline", "history", "now", "queue", "tune-on", "tune-type":
         icons = [e for e in json.loads(run(scene).words)["elements"] if e.get("role") == "button" and e["rect"][2:] == [44, 44]]
         assert len(icons) > 3 and all(e.get("help") for e in icons), (scene, [e["path"] for e in icons if not e.get("help")])
 
 def together(*jobs):
     """Runs these side by side."""
     with ThreadPoolExecutor(8) as pool: list(pool.map(lambda job: job(), jobs))
+
+# What a search for each kind finds, and the pages behind some of it.
+KINDS = {k: {"ok": YOUTUBE[k] | {"next": None}} for k in ("top", "albums", "artists", "playlists", "videos")}
+ALBUM_LINK, OTHER_LINK = (l["id"] for l in YOUTUBE["albums"]["links"][:2])
+ARTIST = YOUTUBE["top"]["links"][0]["id"]
+LINES = YOUTUBE["list"]["songs"]
+
+def opened(songs, next=None, wait_ms=0, **more):
+    return {"ok": {"title": "", "by": "", "info": "", "art": "", "total": 0, "songs": songs, "next": next, "list": None, "shelves": []} | more, "wait_ms": wait_ms}
+
+# An album of nine songs that come three at a time, with one of them twice.
+PARTS = {"top": KINDS["top"], ALBUM_LINK: opened(LINES[:3], "p2", total=9), "p2": found(LINES[2:6], "p3"), "p3": found(LINES[6:9])}
+line = lambda i: f"{i}-{LINES[i]['id']}"
+NINE = [s["title"] for s in LINES[:9]]
+# Finds that album and opens it.
+OPEN = [*FIRST_SEARCH, ("wait", 1), "link-" + ALBUM_LINK, ("wait", 1)]
+visit = partial(run, "empty", *OPEN, searches=[found(SONGS)])
+
+def every_kind_has_a_tab_and_is_asked_for_once():
+    steps = [*FIRST_SEARCH, "tab-Albums", "tab-Artists", "tab-Playlists", "tab-Videos", ("wait", 1), "tab-All", "tab-Albums", ("wait", 1)]
+    r = run("empty", *steps, searches=[found(SONGS), KINDS["albums"], KINDS["artists"], KINDS["playlists"], KINDS["videos"]], pages=PARTS)
+    assert [a["kind"] for a in r.asked] == ["songs", "albums", "artists", "playlists", "videos"] and r.opened == ["top"], r.asked
+    assert r.box("link-" + ALBUM_LINK) and "Nujabes · 2015" in r.words
+    # A new search stays with the tab, and doesn't look for the others.
+    r = run("empty", *FIRST_SEARCH, "tab-Artists", "search", ("type", " two"), ("key", "Enter"), ("wait", 1), searches=[found(SONGS), KINDS["artists"], KINDS["artists"]], pages=PARTS)
+    assert [(a["kind"], a["query"]) for a in r.asked] == [("songs", "nujabes"), ("artists", "nujabes"), ("artists", "nujabes two")], r.asked
+    r = run("empty", *FIRST_SEARCH, "tab-Albums", ("wait", 1), ("scroll", 5000), ("wait", 1), searches=[found(SONGS), {"ok": YOUTUBE["albums"]}, DOWN], pages=PARTS)
+    assert r.asked[2]["next"] == "to-2" and "load-more" in r.words, r.asked
+
+def the_best_matches_stand_above_the_songs():
+    r = run("empty", *FIRST_SEARCH, ("wait", 1), searches=[found(SONGS)], pages=PARTS)
+    assert r.box("link-" + ARTIST)[1] < r.box("results")[1] + 200 and r.count == 20
+    # Without them, and while they are late, the songs are there all the same.
+    for top in DOWN, KINDS["top"] | {"wait_ms": 5000}, found([]):
+        r = run("empty", *FIRST_SEARCH, ("wait", 1), searches=[found(SONGS)], pages={"top": top})
+        assert r.count == 20 and not r.box("link-" + ARTIST)
+
+def a_list_plays_on_while_its_songs_arrive():
+    r = visit("play-visit", ("wait", 2.5), pages=PARTS)
+    assert r.queue == NINE and r.at == 0 and r.lib["queue"]["rest"] is None and not r.lib["albums"], r.queue
+    assert r.opened == sorted([ALBUM_LINK, "p2", "p3", "top"]), r.opened
+    r = visit(line(1), "bar-next", "bar-prev", "bar-next", ("wait", 2), pages=PARTS)
+    assert r.queue == NINE and r.at == 2, (r.at, r.queue)
+    # At the end of what is here the music waits, and goes on by itself.
+    late = PARTS | {"p2": found(LINES[2:6], "p3", 5000)}
+    r = visit(line(2), "bar-next", pages=late)
+    assert r.at == 2, r.at
+    r = visit(line(2), "bar-next", ("wait", 5), pages=late)
+    assert r.at == 3 and len(r.queue) >= 6, r.at
+    # Unless someone paused or went back into the song meanwhile, or closed the app.
+    for step in "bar-play", "bar-prev":
+        r = visit(line(2), "bar-next", step, ("wait", 5), pages=late)
+        assert r.at == (2 if step == "bar-play" else 1) and len(r.queue) >= 6, (step, r.at)
+    left = visit(line(2), "bar-next", pages=PARTS | {"p2": DOWN}).lib
+    r = run("empty", ("wait", 2.5), library=left, pages=PARTS)
+    assert r.at == 2 and r.queue == NINE, (r.at, r.queue)
+
+def shuffle_plays_every_song_once():
+    orders = [visit("shuffle-visit", ("wait", 2.5), pages=PARTS).queue for _ in range(2)]
+    assert all(sorted(q) == sorted(NINE) for q in orders) and any(q != NINE for q in orders), orders
+    q = run("album", "shuffle-album")
+    assert sorted(q.queue) == sorted(q.albums["Modal Soul"]) and q.lib["queue"]["source"] == {"kind": "album", "id": 1}
+    assert len(run("offline", "shuffle-offline").queue) == 5
+
+def something_else_ends_a_list():
+    late = PARTS | {"p2": found(LINES[3:6], "p3", 3000)}
+    # Back to the results, and a song from there.
+    r = visit("play-visit", "back", row(0, SONGS[0]["title"]), ("wait", 3), pages=late)
+    assert r.queue == [SONGS[0]["title"]] and r.lib["queue"]["rest"] is None, r.queue
+    # A song from the queue button goes behind what is here, and the rest of the list behind that.
+    r = visit("play-visit", "add-0", "pick-queue", ("wait", 3), pages=PARTS)
+    assert len(r.queue) == 10 and r.queue.count(NINE[0]) == 2, r.queue
+
+def a_list_is_saved_once_and_grows_by_itself():
+    r = visit("save", ("wait", 2.5), pages=PARTS)
+    assert r.albums == {"Luv(sic) Hexalogy": NINE} and not r.lib["kept"], r.albums
+    a = r.lib["albums"][0]
+    assert a["from"] == ALBUM_LINK and a["by"] == "Nujabes" and a["art"] and a["rest"] is None
+    r = visit(("double-tap", "save"), ("wait", 1), pages=PARTS)
+    assert not r.box("album-title") and len(r.lib["albums"]) == 1, "a double press adds it, and stays here"
+    # The button now leads to the album, and back leads here again.
+    r = visit("save", ("wait", 1), "save", pages=PARTS)
+    assert r.box("album-title") and len(r.lib["albums"]) == 1
+    r = visit("save", ("wait", 1), "save", "back", pages=PARTS)
+    assert r.box("save") and not r.box("album-title") and len(r.lib["albums"]) == 1
+    # Saved while it plays, so what is done to the album is done to the queue.
+    r = visit("play-visit", "save", ("wait", 2), "save", "remove-1", pages=PARTS)
+    assert r.queue == r.albums["Luv(sic) Hexalogy"] == NINE[:1] + NINE[2:], r.queue
+    # Deleting it stops what was still to come.
+    r = visit("save", "save", "delete", ("wait", 0.8), "delete", ("wait", 3), pages=PARTS | {"p2": found(LINES[3:6], "p3", 4500)})
+    assert not r.albums, r.albums
+    r = visit("play-visit", "save", "save", "delete", ("wait", 0.8), "delete", ("wait", 3), pages=PARTS | {"p2": found(LINES[3:6], "p3", 4500)})
+    assert not r.albums and r.queue == NINE[:1], r.queue
+
+def a_whole_list_is_kept_offline():
+    r = visit("keep-visit", ("wait", 2.5), pages=PARTS)
+    assert [s["title"] for s in r.lib["kept"]] == NINE == r.albums["Luv(sic) Hexalogy"]
+    assert "0 of 9" in r.words
+    assert "Added to your library" in visit("keep-visit", pages=PARTS).words
+    # Let go of half way.
+    r = visit("keep-visit", "keep-visit", ("wait", 2), pages=PARTS | {"p2": found(LINES[3:6], "p3", 2000)})
+    assert not r.lib["kept"] and len(r.albums["Luv(sic) Hexalogy"]) == 9, r.lib["kept"]
+    # From the album itself.
+    r = visit("save", ("wait", 1.5), "save", "keep-album", ("wait", 1), pages=PARTS)
+    assert len(r.lib["kept"]) == 9
+
+def back_leads_to_the_same_place():
+    down = [*FIRST_SEARCH, ("wait", 1), ("scroll", 400)]
+    pages = PARTS | {ARTIST: {"ok": YOUTUBE["artist"]}}
+    before = run("empty", *down, searches=[found(SONGS)], pages=pages)
+    # The tab leads to where one was, and a second press to the start.
+    again = run("empty", *down, "nav-library", "nav-search", ("wait", 1), searches=[found(SONGS)], pages=pages)
+    assert before.rows == again.rows, (before.rows, again.rows)
+    shelf = [e["id"] for e in YOUTUBE["artist"]["shelves"][0]["links"]][0]
+    deep = [*FIRST_SEARCH, ("wait", 1), "link-" + ARTIST, ("wait", 1), {"type": "scroll", "key": "visit", "dy": -500}]
+    place = lambda r: r.box("all-0")
+    pages[shelf] = opened(LINES[:3])
+    was = run("empty", *deep, searches=[found(SONGS)], pages=pages)
+    assert place(was)
+    now = run("empty", *deep, "link-" + shelf, ("wait", 1), ("key", "Escape"), ("wait", 1), searches=[found(SONGS)], pages=pages)
+    assert place(was) == place(now), (place(was), place(now))
+    r = run("empty", *deep, "nav-library", "nav-search", ("wait", 1), searches=[found(SONGS)], pages=pages)
+    assert place(r) == place(was)
+    r = run("empty", *deep, "nav-search", ("wait", 1), searches=[found(SONGS)], pages=pages)
+    assert r.count == 20 and not r.box("visit")
+
+def an_artist_has_songs_and_shelves_and_a_place_in_the_library():
+    pages = PARTS | {ARTIST: {"ok": YOUTUBE["artist"]}, YOUTUBE["artist"]["shelves"][0]["all"]: {"ok": YOUTUBE["releases"]}}
+    go = partial(run, "empty", *FIRST_SEARCH, ("wait", 1), "link-" + ARTIST, ("wait", 1), searches=[found(SONGS)], pages=pages)
+    all = [s["title"] for s in YOUTUBE["artist"]["songs"]]
+    r = go()
+    assert len([e for e in r.all if (e.get("key") or "").startswith("top-")]) == 5 and not r.box("keep-visit")
+    assert go("top-2").queue == all and go("top-2").at == 2
+    r = go("all-songs", ("wait", 0.5), "save")
+    assert list(r.albums) == ["Top songs"] and r.albums["Top songs"] == all, r.albums
+    r = go({"type": "scroll", "key": "visit", "dy": -500}, "all-0", ("wait", 1))
+    assert YOUTUBE["artist"]["shelves"][0]["all"] in r.opened and r.box("tiles")
+    assert [a["id"] for a in go("save").lib["artists"]] == [ARTIST] and go("save", "save").lib["artists"] == []
+    # From the library, and back there.
+    r = go("save", "nav-library", "link-" + ARTIST, ("wait", 1))
+    assert r.box("top-0")
+    assert go("save", "nav-library", "link-" + ARTIST, ("wait", 1), "back").box("link-" + ARTIST)
+
+def a_list_that_fails_can_be_asked_for_again():
+    r = visit(pages={"top": KINDS["top"], ALBUM_LINK: DOWN})
+    assert "Can't reach YouTube" in r.words and r.box("retry") and "Luv(sic) Hexalogy" in r.words
+    assert visit("play-visit", "save", "shuffle-visit", "keep-visit", pages={"top": KINDS["top"], ALBUM_LINK: DOWN}).lib["queue"]["songs"] == []
+    # The songs that are here play. The others stay wanted, for when the network is back.
+    r = visit("play-visit", "save", ("wait", 1), pages=PARTS | {"p2": DOWN})
+    assert r.queue == NINE[:3] and r.lib["queue"]["rest"] == r.lib["albums"][0]["rest"] == "p2" and "load-more" in r.words
+    # Nobody else waits for them any more, so a tap on the page asks itself.
+    own = {"queue": {"songs": [], "at": None, "repeat": "off"}, "next_id": 2, "albums": [{"id": 1, "title": "Own", "songs": SONGS[:2]}]}
+    r = visit("play-visit", ("wait", 1), "nav-library", "album-1", "play-album", "nav-search", ("wait", 0.5), "load-more", ("wait", 1.5), library=own, pages=PARTS | {"p2": DOWN})
+    assert r.queue == [s["title"] for s in SONGS[:2]] and r.box("load-more"), r.queue
+    # YouTube no longer knows the rest.
+    r = visit("save", ("wait", 1), pages=PARTS | {"p2": DOWN | {"refused": True}})
+    assert r.albums["Luv(sic) Hexalogy"] == NINE[:3] and r.lib["albums"][0]["rest"] is None and "couldn't be loaded" in r.words
+
+def a_saved_list_goes_on_after_a_restart():
+    left = visit("play-visit", "save", ("wait", 1), pages=PARTS | {"p2": DOWN}).lib
+    r = run("empty", ("wait", 2.5), library=left, pages=PARTS)
+    assert r.queue == NINE == r.albums["Luv(sic) Hexalogy"] and r.at == 0, r.queue
+    # And a library from before there were such lists.
+    old = {"queue": {"songs": SONGS[:2], "at": 1, "repeat": "off"}, "next_id": 2, "albums": [{"id": 1, "title": "Old", "songs": SONGS[:2]}], "kept": SONGS[:1]}
+    r = run("empty", "bar-prev", library=old)
+    assert r.at == 0 and r.albums["Old"] == [s["title"] for s in SONGS[:2]] and len(r.lib["kept"]) == 1 and r.lib["artists"] == []
+
+def a_list_that_is_stuck_does_not_hold_up_the_others():
+    album = lambda id, rest: {"id": id, "title": f"List {id}", "songs": LINES[:1], "from": f"VL{id}", "rest": rest}
+    left = {"queue": {"songs": SONGS[:2], "at": 0, "repeat": "off"}, "next_id": 5, "albums": [album(1, "bad"), album(2, "p2"), album(3, "worse"), album(4, "p4")]}
+    pages = {"bad": DOWN, "worse": DOWN, "p2": found(LINES[1:3], "p3"), "p3": found(LINES[3:5]), "p4": found(LINES[1:4])}
+    r = run("empty", ("wait", 7), library=left, pages=pages)
+    assert [len(a["songs"]) for a in r.lib["albums"]] == [1, 5, 1, 4], {t: len(x) for t, x in r.albums.items()}
+    assert [a["rest"] for a in r.lib["albums"]] == ["bad", None, "worse", None]
+    # Also when the stuck one is what plays.
+    r = run("empty", ("wait", 7), library=left | {"queue": left["queue"] | {"rest": "bad"}}, pages=pages)
+    assert [len(a["songs"]) for a in r.lib["albums"]] == [1, 5, 1, 4], {t: len(x) for t, x in r.albums.items()}
+
+def missing_songs_can_be_had_later():
+    left = visit("keep-visit", ("wait", 1), "nav-library", "album-1", ("wait", 1), "remove-1", pages=PARTS | {"p2": DOWN | {"refused": True}}).lib
+    a = left["albums"][0]
+    assert a["cut"] and a["rest"] is None and len(a["songs"]) == 2, a
+    whole = [NINE[0], *NINE[2:]]
+    # From its own page, once.
+    open_it = ["nav-library", "album-1", ("wait", 1)]
+    r = run("empty", *open_it, "fill", ("wait", 3), library=left, pages=PARTS)
+    assert list(r.albums.values()) == [whole] and not r.lib["albums"][0]["cut"] and not r.box("fill"), r.albums
+    assert len(r.lib["kept"]) == 9, "the others are for offline too"
+    # YouTube can't be reached now, so the button stays.
+    r = run("empty", *open_it, "fill", ("wait", 1), library=left, pages={ALBUM_LINK: DOWN})
+    assert r.box("fill") and "reach YouTube" in r.words
+    # From the page of the list.
+    r = run("empty", *OPEN, "save", ("wait", 3), searches=[found(SONGS)], library=left, pages=PARTS)
+    assert list(r.albums.values()) == [whole] and not r.box("album-title"), r.albums
+
+def lists_of_one_name_say_whose_they_are():
+    album = lambda id, by: {"id": id, "title": "Top songs", "songs": LINES[:1], "from": f"VL{id}", "by": by}
+    left = {"queue": {"songs": [], "at": None, "repeat": "off"}, "next_id": 3, "albums": [album(1, "Nujabes"), album(2, "Mac Miller")]}
+    for steps in ["nav-library"], ["nav-library", "export"], [*FIRST_SEARCH, "add-0"]:
+        r = run("empty", *steps, ("wait", 0.5), library=left, searches=[found(SONGS)])
+        assert "Mac Miller" in r.words and "Top songs, Nujabes" in [e.get("label") for e in r.all], steps
+
+def the_tab_in_view_says_so():
+    r = run("empty", *FIRST_SEARCH, "tab-Artists", ("wait", 1), searches=[found(SONGS), KINDS["artists"]], pages=PARTS)
+    tabs = {e["label"]: e.get("itemSelected", False) for e in r.all if (e.get("key") or "").startswith(("tab-", "nav-"))}
+    assert tabs == {k: k in ("Artists", "Search") for k in ("All", "Albums", "Artists", "Playlists", "Videos", "Search", "Library", "History")}, tabs
+
+def the_name_stays_in_sight():
+    for scene, key in ("visit", "visit"), ("artist", "visit"), ("album", "album"):
+        # An album of five songs only scrolls on a phone.
+        for size in ["1080x760", "360x560"][scene == "album":]:
+            go = lambda *dy: run(scene, *({"type": "scroll", "key": key, "dy": y} for y in dy), size=size)
+            top, down, up = go(), go(-300), go(-300, 300)
+            assert down.box("small-name") and not top.box("small-name") and not up.box("small-name"), (scene, size)
+            assert down.box("back") == top.box("back"), (scene, size)
+
+def an_album_has_numbers_instead_of_its_cover():
+    r = run("visit-playing")
+    # The one with someone else says so. The others say what the top of the page says.
+    rows = lambda r: [[e["text"] for e in r.all if e.get("text") and f"/{i}-{LINES[i]['id']}" in e["path"]] for i in range(5)]
+    seen = rows(r)
+    assert seen[0][0] == "1" and "Nujabes" not in seen[0] and "Nujabes & Cise Starr" in seen[3] and "3" not in seen[2], seen
+    assert "Nujabes" in rows(run("visit"))[0], "a playlist names the artists"
+
+def a_double_press_opens_a_page_and_nothing_on_it():
+    twice = lambda r, key: [{"type": "tap", "x": r.box(key)[0] + 20, "y": r.box(key)[1] + 20, "gap": gap} for gap in (0.1, 1)]
+    steps = [*FIRST_SEARCH, ("wait", 1)]
+    go = lambda *more: run("empty", *steps, *more, searches=[found(SONGS)], pages=PARTS)
+    r = go(*twice(go(), "link-" + ALBUM_LINK))
+    assert r.box("play-visit") and not r.queue and not r.albums, r.queue
+    # The button that opens the album is where that one has another.
+    steps += ["link-" + ALBUM_LINK, ("wait", 1), "save", ("wait", 2.5)]
+    r = go(*twice(go(), "save"))
+    assert r.box("album-title") and not r.lib["kept"] and len(r.albums) == 1
 
 def id(title): return next(s["id"] for s in SONGS if s["title"] == title)
 
@@ -637,7 +878,12 @@ def the_place_in_the_song_starts_over():
 # The long ones first, so none is left running alone at the end.
 CASES = [a_wrong_file_or_none_changes_nothing, the_place_in_the_song_starts_over, nothing_behind_the_sheet_can_be_reached,
          nothing_behind_the_player_can_be_reached, late_lyrics_never_land_on_the_next_song, importing_again_doubles_nothing,
-         songs_skipped_past_are_never_asked_for_lyrics, lyrics_that_failed_are_asked_for_again, nothing_behind_a_message_can_be_reached,
+         every_kind_has_a_tab_and_is_asked_for_once, the_best_matches_stand_above_the_songs, a_list_plays_on_while_its_songs_arrive, shuffle_plays_every_song_once,
+         something_else_ends_a_list, a_list_is_saved_once_and_grows_by_itself, a_whole_list_is_kept_offline, back_leads_to_the_same_place,
+         an_artist_has_songs_and_shelves_and_a_place_in_the_library, a_list_that_fails_can_be_asked_for_again, a_list_that_is_stuck_does_not_hold_up_the_others, missing_songs_can_be_had_later,
+         lists_of_one_name_say_whose_they_are, the_tab_in_view_says_so, a_saved_list_goes_on_after_a_restart,
+         a_double_press_opens_a_page_and_nothing_on_it, the_name_stays_in_sight,
+         an_album_has_numbers_instead_of_its_cover, songs_skipped_past_are_never_asked_for_lyrics, lyrics_that_failed_are_asked_for_again, nothing_behind_a_message_can_be_reached,
          lyrics_follow_every_way_to_change_the_song_in_the_player, lyrics_follow_a_song_picked_on_any_page, scrolling_loads_more_before_the_end,
          rows_keep_their_place_when_more_arrive, the_list_ends, a_failed_page_waits_for_a_tap, nothing_new_can_be_asked_again,
          a_new_search_never_mixes_with_a_late_page, clearing_the_field_starts_over, recent_searches, recent_searches_clear_on_a_second_press, every_blank_page_says_what_to_do, blank_pages_lead_on,

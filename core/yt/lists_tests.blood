@@ -1,0 +1,129 @@
+/// Playlists, albums and artists, read from real replies.
+namespace acomusic.yt
+
+fn answers(path: str, reply: str) needs { http.ClientStubCtrl } {
+    http.ClientStubCtrl.on_post("/youtubei/v1/$path", 200, reply)
+}
+
+fn body_of(at: u64) -> str needs { http.ClientStubCtrl } {
+    match http.ClientStubCtrl.requests()[at].body.clone() {
+        .Json { data } => data
+        _ => ""
+    }
+}
+
+test "the best matches are artists, albums and playlists, without songs, videos and profiles" {
+    provide { http.Client.Stub(.empty()) } {
+        answers("search", TOP_REPLY)
+        let found = search("nujabes", .Top)?
+        assert found.songs.is_empty() && found.next == .None
+        assert [l.title.clone() for l in found.links] == ["Nujabes", "Luv(sic) Hexalogy", "SAMURAI CHAMPLOO"]
+        let (artist, album, playlist) = (found.links[0].clone(), found.links[1].clone(), found.links[2].clone())
+        assert artist.id == "UCxQQET-tQsC4cwzLow9ZsuQ" && artist.by == "" && artist.info == "44M monthly audience"
+        assert artist.art.ends_with("=w544-h544-p-l90-rj")
+        // Not the album's own page, which leads to other songs.
+        assert album.id == "VLOLAK5uy_nZwWMmqcuewpXD_JPbo_he5qOY4gn4na8" && album.by == "Nujabes" && album.info == "2015"
+        assert playlist.id.starts_with("VLRDCLAK5uy_") && playlist.by == "YouTube Music" && playlist.info == ""
+    }
+}
+
+test "a search for one kind has pages, and leaves out what we have" {
+    provide { http.Client.Stub(.empty()) } {
+        answers("search", ALBUMS)
+        let found = search("nujabes", .Albums)?
+        assert [l.title.clone() for l in found.links] == ["Luv(sic) Hexalogy", "Modal Soul"] && found.next == .Some("to-2%3D%3D")
+        assert body_of(0).contains(filter(.Albums))
+    }
+    provide { http.Client.Stub(.empty()) } {
+        answers("search", ALBUMS.replace("musicShelfRenderer", "musicShelfContinuation"))
+        let found = more("to-2", ["VLOLAK5uy_nZwWMmqcuewpXD_JPbo_he5qOY4gn4na8"])?
+        assert [l.title.clone() for l in found.links] == ["Modal Soul"] && http.ClientStubCtrl.request_count() == 1
+    }
+}
+
+test "playlists by YouTube Music come first, once" {
+    provide { http.Client.Stub(.empty()) } {
+        answers("search", ALBUMS)
+        assert search("nujabes", .Playlists)?.links.len() == 2
+        assert body_of(0).contains(filter(.Playlists)) && body_of(1).contains(FEATURED)
+    }
+}
+
+test "a playlist has its songs once, without those that can't be played, and asks for the next ones" {
+    provide { http.Client.Stub(.empty()) } {
+        answers("browse", LIST_REPLY)
+        let page = open("VLOLAK5uy_x")?
+        assert page.title == "Top songs" && page.by == "Nujabes" && page.total == 112
+        assert [s.title.clone() for s in page.songs] == ["aruarian dance", "Feather (feat. Cise Starr & Akin Yai)"]
+        assert page.songs[1].artist == "Nujabes" && page.songs[1].album == "Modal Soul" && page.songs[1].secs == 176
+        assert page.next == .Some("to-2") && body_of(0).contains("\"browseId\":\"VLOLAK5uy_x\"")
+    }
+    provide { http.Client.Stub(.empty()) } {
+        answers("browse", LIST_REST)
+        let page = rest("to-2")?
+        assert [s.title.clone() for s in page.songs] == ["Steadfast", "Spiritual State"] && page.next == .None
+        assert page.songs[1].artist == "Nujabes & The Champloo" && page.songs[1].secs == 418
+        assert body_of(0).contains("\"continuation\":\"to-2\"")
+    }
+}
+
+/// YouTube answers for an artist, but not for the playlist of their songs.
+layer OnlyArtists: http.Client needs { http.Client, http.ClientStubCtrl } {
+    fn open(req: http.ClientRequest) -> http.OpenedResponse fails { http.ClientError } {
+        if http.ClientStubCtrl.request_count() > 0 { http.Client.open(http.ClientRequest.get("https://a.test/no"))? } else { http.Client.open(req)? }
+    }
+    ..
+}
+
+test "an artist has songs, albums and singles, but no videos" {
+    provide { http.Client.Stub(.empty()), OnlyArtists } {
+        answers("browse", ARTIST_REPLY)
+        http.ClientStubCtrl.on_get("/no", 404, "")
+        let page = open("UCx")?
+        assert page.title == "Mac Miller" && page.info == "38.5M monthly audience" && page.art.ends_with("-p-l90-rj")
+        // The names from the page itself have to do.
+        assert page.songs.len() == 2 && page.songs[0].album == "The Divine Feminine" && page.next == .None
+        assert page.list is .Some(l) && l.starts_with("VLOLAK")
+        assert [s.title.clone() for s in page.shelves] == ["Albums", "Singles & EPs"]
+        let first = page.shelves[0].links[0].clone()
+        assert first.title == "The Divine Feminine Live" && first.by == "Mac Miller" && first.info == "2026"
+        assert page.shelves[0].all == .Some("MPADUC52ZqHVQz5OoGhvbWiRal6g?of-albums%3D")
+    }
+}
+
+test "an artist whose songs can't be asked for now isn't a page with a few of them" {
+    provide { http.Client.Stub(.empty()), OnlyArtists } {
+        answers("browse", ARTIST_REPLY)
+        http.ClientStubCtrl.on_get("/no", 503, "")
+        assert (try open("UCx")).err() is .Some(.Network { .. })
+    }
+}
+
+test "all releases of an artist" {
+    provide { http.Client.Stub(.empty()) } {
+        answers("browse", RELEASES_REPLY)
+        let page = open("MPADUCx?of-albums%3D")?
+        assert page.shelves[0].links.len() == 2 && page.shelves[0].links[1].by == "Mac Miller"
+        assert body_of(0).contains("\"browseId\":\"MPADUCx\",\"params\":\"of-albums%3D\"")
+    }
+}
+
+test "a page that is private or gone is told from a network that is down" {
+    let gone: [u16; 3] = [404, 400, 200]
+    for status in gone {
+        provide { http.Client.Stub(.empty()) } {
+            http.ClientStubCtrl.on_post("/youtubei/v1/browse", status, "{}")
+            for id in ["VLPLx", "UCx", "MPADUCx?y"] { assert (try open(id)).err() is .Some(.Refused { .. }) }
+            assert (try rest("2")).err() is .Some(.Refused { .. })
+        }
+    }
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_post("/youtubei/v1/browse", 503, "")
+        assert (try open("VLPLx")).err() == .Some(.Network { why: "status 503" })
+    }
+}
+
+test "pictures of videos keep their link, the others get their size" {
+    assert sized("https://i.ytimg.com/vi/x/hq.jpg?sqp=-oa=w") == "https://i.ytimg.com/vi/x/hq.jpg?sqp=-oa=w"
+    for end in ["=w60-h60-l90-rj", "=s192", "=w2880-h1200-p-l90-rj"] { assert sized("https://yt3.googleusercontent.com/a-_b$end") == "https://yt3.googleusercontent.com/a-_b=w544-h544-l90-rj" }
+}

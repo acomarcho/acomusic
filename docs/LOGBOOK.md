@@ -760,3 +760,78 @@ Anyone can make all downloads, without the computers they were first made on.
 - The `rune` command builds with the default Rust, whatever that is. On GitHub it was another version, without the Android parts. The build scripts now set the version for everything they start.
 - Rune refuses a signing key without its name. We sign the APK ourselves at the end, so only that step gets the key.
 - A fresh computer needs `blood pkg fetch` before the core builds. Here it had been done long ago.
+
+# Playlists, albums and artists of YouTube (2026-12-26)
+
+## Goal
+Search only found songs. Now it also finds albums, artists, playlists and videos. Each opens a page to play, shuffle, save and keep offline.
+
+## What YouTube sends
+One real reply of each kind was recorded, and everything is built and tested on those (`app/fixtures/youtube.json`, `core/yt/lists_replies_tests.blood`).
+- A search without a filter gives the best matches of all kinds, but songs come without their length and there is no second page.
+- The page of an album lists its music videos: other files, with other ids than the same songs in a search. Its audio playlist (`OLAK5uy_...`) has the right ones.
+- A playlist comes in pages of 100, each with a token for the next. Songs that can't be played any more are left out by YouTube.
+- An artist has five top songs, a list with all of them, and shelves of albums and singles.
+
+## Decisions
+1. **What a search shows.** Compared: one mixed list (no lengths, no second page, so no endless list as before), a filter button that opens a menu (hides the feature), tabs. Tabs won: All, Albums, Artists, Playlists, Videos. "All" is a row of best matches above the same endless songs. Podcasts and profiles are left out.
+2. **How a saved list lives in the library.** Compared: a link that is fetched each time (nothing to see without a network, can't be edited), a link that is kept in step with YouTube (what wins when someone edited their copy?), one of our own albums. The last won: everything an album can do works, also export. It is a copy of that moment. `from` holds the list's id, so saving again finds the copy, however it is called by then.
+3. **How a long list plays.** Compared: get all pages before the music begins (up to many seconds), only play what is in view (a surprise after 100 songs), start at once and let the rest come. In the last one the queue, an album and an open page each remember the token of what is missing. One loader asks for it, and everyone who waits for that token takes the songs. The token is saved, so it goes on after a restart. If a page can't be had, what is here plays on, and the app tries again after 1, 3, 10 and then every 60 s. If YouTube says the page is gone, the list ends there and a message says so.
+4. **Artists** are bookmarks in the library, round, and not albums: an artist has no end and changes without us. Their top songs and every release can be saved.
+5. **Keeping a list offline also puts it in the library**, because without a network only the library opens. A message says so.
+6. **Shuffle** starts a list in a random order. Songs that come later are mixed in among those still to be heard.
+7. A list where all songs have the same cover shows numbers instead, and names the artist only where it isn't the one on top.
+8. A song that is twice in a list is there once. Rows, joining and leaving all go by the song's id.
+
+## Lessons
+- The add sheet is centred, so its rows move with the number of albums. `scripts/mac/offline.txt` had pressed "Add to queue" instead of "Offline".
+- Two buttons called "Play" or "Search" on one page confuse a screen reader, and our Android tests. The page says "Play all", the box "Search music".
+- Whether music should go on once more songs come is what someone wants right now, so the app holds it and not the saved library. In the library it made music start by itself after a pause or a restart.
+- A test's recorded answers can come before the press they were meant to come after. Give late ones 5 s.
+
+## Results
+| Check | Result |
+|---|---|
+| Blood core | 119 of 119, 13 of them about playing, saving and keeping lists, 9 about YouTube's replies |
+| Rust tests | 59 of 59 |
+| Button tests, headless | 61 of 61 |
+| Android emulator, all normal cases | each of the 15 passes, but not in one run: 14 passed together, and the last one, which looked for a button's old label, passed by itself after its fix |
+| Android emulator, real YouTube | playlist of 77 songs shuffled, an artist's 112 top songs from two pages, an album of 26 kept and played without a network after a restart |
+| Mac, real YouTube (`mac-drive.sh found`) | a playlist shuffled, that album kept and played without a network |
+| Mac, `mac-drive.sh` album, offline, transfer, covered, change, keep | pass |
+| Windows laptop, the `found` script | pass, 26 songs kept in 78 s. Not run again after the last two small fixes (pause from outside, double press on the plus) |
+| Playback check | Mac 3 of 3, Android 2 of 2 |
+| 5,000 songs in a list | saving 23 to 32 ms, next 14 to 23 ms |
+
+Not tried: a real phone, a list of thousands of songs on the real YouTube.
+
+# Playlists, albums and artists: the first review (2026-12-26)
+
+## What was wrong
+- The limit of 6 MB was on every change, and the queue counted. With 100 bytes left, playing an album was refused, and at the limit an album stopped at song 11, because its place took one more digit.
+- One list whose page kept failing without YouTube saying "gone" held up all other lists for good. A test with four lists, two of them stuck, showed it: nobody got a song.
+- A list that YouTube broke off stayed incomplete, and adding it again did nothing. An answer without the part we read even counted as the end of the list.
+- Three artists' top songs were three tiles called "Top songs".
+
+## Decisions
+- **Only adding asks for room.** The library and the queue may each be 6 MB. Both can be full at once, such as the Offline page playing from a full library, so the app now reads 16 MB instead of 8.
+- **Lists take turns.** Each one that failed has a time for its next try, and healthy ones go on meanwhile. The playing list goes first, unless it just failed. While nothing works, there is one request per pause in all, as before, not one per list.
+- **An album knows that songs are missing.** It says "Incomplete" and has a button that asks for the list from the start. Songs that someone took out meanwhile are remembered, so they don't come back.
+- **The maker under the title** in the library, the add sheet and the export page. A longer title such as "Nujabes, Top songs" would be cut off on a phone.
+- **Waiting counts as on.** While the music waits for the rest of its list, the lock screen and the Mac's media panel were told "paused". A play/pause key then asked for play, so nobody could stop the wait from outside, and the button in the app said "Play" and started the finished song again. Now it is told as on with a clock that stands still, one press stops the wait, and giving up is told too. The Mac was also told "paused" while a song loads, which is fixed the same way. Windows is told nothing, there keys arrive as presses.
+- Known and left: after getting missing songs, one that was taken out of the queue only, not out of the album, is in the queue again.
+- The tabs, also those of the app itself, tell a screen reader which one is open.
+- Private people's names don't belong in recorded replies. A profile's handle, id and picture were in one, and three lesser known artists were in the other.
+
+## Results
+| Check | Result |
+|---|---|
+| Blood core | 121 of 121 |
+| Rust tests | 60 of 60 |
+| Button tests, headless | 65 of 65 |
+| Android emulator | all 15 normal cases before the last fix (waiting counts as on). After it: four about the lock screen, calls and pausing, blank pages, the real YouTube case, playback check 2 of 2 |
+| Mac | `playback_mac.py` 3 of 3. `mac-drive.sh` found, album, offline, keys pass, and before the last fix transfer, covered, change, keep |
+| Windows laptop, the `found` script | pass, 26 songs kept in 58 s and played without a network |
+| Saving 5,000 songs in one go | 22 to 45 ms |
+
+The wait itself was only tried with a made-up system, not on a real lock screen or headset.

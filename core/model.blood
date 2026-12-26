@@ -31,6 +31,18 @@ pub struct Album {
     pub id: u64
     pub title: str
     pub songs: Vec<Song> = []
+    /// The id of the YouTube list it was saved from, who made that, and its picture. Empty for an album made here.
+    pub from: str = ""
+    pub by: str = ""
+    pub art: str = ""
+    /// Asks YouTube for the songs of that list that aren't here yet.
+    pub rest: Option<str> = .None
+    /// Those are for offline too.
+    pub keep_rest: bool = false
+    /// Some of its songs couldn't be had. Saving the list again gets them.
+    pub cut: bool = false
+    /// Songs taken out while others were still to come, so that they don't come back with those.
+    pub gone: Vec<str> = []
 }
 
 @derive(std.Json, Eq, Show)

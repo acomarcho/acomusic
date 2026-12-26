@@ -1,0 +1,280 @@
+/// What a search finds besides songs, and the pages behind it: playlists, albums and artists.
+///
+/// An album is opened through its audio playlist. YouTube's own page for an album lists the music videos, which are other
+/// files with other ids than the songs a search finds.
+namespace acomusic.yt
+
+/// Something to open. The id says what: `UC` is an artist, `VLOLAK` an album, `MPAD` all releases of an artist, and any
+/// other `VL` a playlist. `by` is who made it, and `info` the year of an album or how many listen to an artist.
+@derive(std.Json, Eq, Show)
+pub struct Link { pub id: str, pub title: str, pub by: str = "", pub info: str = "", pub art: str = "" }
+
+/// Some links under a title. `all` opens the rest of them.
+@derive(std.Json, Eq, Show)
+pub struct Shelf { pub title: str, pub links: Vec<Link>, pub all: Option<str> = .None }
+
+/// A page. A playlist or an album has songs, and `next` asks [[rest]] for the ones after them. `total` counts those too,
+/// when YouTube says how many there are. An artist also has shelves, and `list` is the playlist that its songs are from.
+@derive(std.Json, Eq, Show)
+pub struct Opened {
+    pub title: str = ""
+    pub by: str = ""
+    pub info: str = ""
+    pub art: str = ""
+    pub total: u64 = 0
+    pub songs: Vec<acomusic.Song> = []
+    pub next: Option<str> = .None
+    pub list: Option<str> = .None
+    pub shelves: Vec<Shelf> = []
+}
+
+/// What to search for. `Top` is the best few of any kind but songs.
+@derive(std.Json, Copy, Eq, Show)
+@std.Json(rename_all: "snake_case")
+pub enum Kind { Songs, Top, Albums, Artists, Playlists, Videos }
+
+/// YouTube's code for the filter of a search.
+fn filter(kind: Kind) -> str {
+    match kind {
+        .Songs => "EgWKAQIIAWoKEAkQBRAKEAMQBA=="
+        .Top => ""
+        .Albums => "EgWKAQIYAWoKEAoQAxAEEAkQBQ=="
+        .Artists => "EgWKAQIgAWoKEAoQAxAEEAkQBQ=="
+        .Playlists => "EgeKAQQoAEABagoQChADEAQQCRAF"
+        .Videos => "EgWKAQIQAWoKEAoQAxAEEAkQBQ=="
+    }
+}
+
+/// The filter for the few playlists YouTube Music makes itself. They are better than most, but it has none for many searches.
+const FEATURED: str = "EgeKAQQoADgBagwQAxAJEAQQDhAKEAU="
+
+const PLAYS: str = "musicItemThumbnailOverlayRenderer.content.musicPlayButtonRenderer.playNavigationEndpoint.watchPlaylistEndpoint.playlistId"
+const ART: str = "musicThumbnailRenderer.thumbnail.thumbnails.url"
+const RUNS: str = "runs(text,navigationEndpoint.browseEndpoint.browseId)"
+/// A row of a search: a song, or a link.
+const ROW: str = "musicResponsiveListItemRenderer(playlistItemData.videoId,navigationEndpoint.browseEndpoint.browseId,thumbnail.$ART,flexColumns.musicResponsiveListItemFlexColumnRenderer.text.$RUNS,overlay.$PLAYS)"
+/// A song of a playlist. The length has a column of its own.
+const LINE: str = "musicResponsiveListItemRenderer(musicItemRendererDisplayPolicy,playlistItemData.videoId,thumbnail.$ART,flexColumns.musicResponsiveListItemFlexColumnRenderer.text.$RUNS,fixedColumns.musicResponsiveListItemFixedColumnRenderer.text.runs.text)"
+const NEXT_PAGE: str = "continuationItemRenderer.continuationEndpoint.continuationCommand.token"
+const TILE: str = "musicTwoRowItemRenderer(title.$RUNS,subtitle.runs.text,thumbnailRenderer.$ART,thumbnailOverlay.$PLAYS)"
+const FOUND: str = "contents.tabbedSearchResultsRenderer.tabs.tabRenderer.content.sectionListRenderer.contents"
+const TOP: str = "$FOUND(musicCardShelfRenderer(thumbnail.$ART,title.$RUNS,subtitle.runs.text,buttons.buttonRenderer.command.watchPlaylistEndpoint.playlistId,contents.$ROW),itemSectionRenderer.contents.$ROW)"
+const LIST: str = "contents.twoColumnBrowseResultsRenderer(tabs.tabRenderer.content.sectionListRenderer.contents.musicResponsiveHeaderRenderer(title.runs.text,subtitle.runs.text,secondSubtitle.runs.text,facepile.avatarStackViewModel.text.content,thumbnail.$ART),secondaryContents.sectionListRenderer.contents.musicPlaylistShelfRenderer.contents($LINE,$NEXT_PAGE))"
+const REST: str = "onResponseReceivedActions.appendContinuationItemsAction.continuationItems($LINE,$NEXT_PAGE)"
+const SECTIONS: str = "contents.singleColumnBrowseResultsRenderer.tabs.tabRenderer.content.sectionListRenderer.contents"
+const ARTIST: str = "header(musicImmersiveHeaderRenderer(title.runs.text,monthlyListenerCount.runs.text,thumbnail.$ART),musicVisualHeaderRenderer(title.runs.text,foregroundThumbnail.$ART)),$SECTIONS(musicShelfRenderer(title.$RUNS,contents.$LINE),musicCarouselShelfRenderer(header.musicCarouselShelfBasicHeaderRenderer.title.runs(text,navigationEndpoint.browseEndpoint(browseId,params)),contents.$TILE))"
+const RELEASES: str = "header.musicHeaderRenderer.title.runs.text,$SECTIONS.gridRenderer.items.$TILE"
+
+/// The best matches of any kind but songs, in YouTube's order.
+fn top(query: str) -> Page needs { http.Client } fails { Error } {
+    let reply = post("$MUSIC/search", TOP, WEB, "\"query\":${std.json.encode(query)}")?
+    let found = Page { songs: [] }
+    let .Some(parts) = sections(reply) else { return found }
+    for i in 0..parts.len() {
+        let .Some(part) = parts.at_view(i) else { break }
+        if part.get_view("musicCardShelfRenderer") is .Some(card) && card_link(card) is .Some(l) { found.links.push(move l) }
+        let .Some(rows) = find(part, "contents") else { continue }
+        for j in 0..rows.len() {
+            let .Some(row) = rows.at_view(j) else { break }
+            let .Some(l) = link_from(row) else { continue }
+            if !found.links.any({ x => x.id == l.id }) { found.links.push(move l) }
+        }
+    }
+    found
+}
+
+fn sections(reply: std.json.Value) -> Option<view std.json.Value> {
+    find(find(reply, "sectionListRenderer")?, "contents")
+}
+
+/// The one big match on top of a search.
+fn card_link(card: std.json.Value) -> Option<Link> {
+    let title = card.get_view("title")?
+    let l = Link { id: link_id(title, card.get_view("buttons"))?, title: text(title, "text")?, art: text(card.get_view("thumbnail")?, "url") ?? "" }
+    if card.get_view("subtitle") is .Some(s) { describe(mut l, find(s, "runs")?) }
+    finished(move l)
+}
+
+/// A row that leads somewhere. `.None` for songs and for what we don't open, such as podcasts.
+fn link_from(row: std.json.Value) -> Option<Link> {
+    let row = find(row, "musicResponsiveListItemRenderer")?
+    let columns = row.get_view("flexColumns")?
+    let title = text(find(columns.at_view(0)?, "runs")?, "text")?
+    let l = Link { id: link_id(row.get_view("navigationEndpoint")?, row.get_view("overlay"))?, title, art: text(row, "url") ?? "" }
+    if columns.at_view(1) is .Some(c) && find(c, "runs") is .Some(runs) { describe(mut l, runs) }
+    finished(move l)
+}
+
+/// A square of a shelf or a grid.
+fn tile_link(tile: std.json.Value) -> Option<Link> {
+    let tile = tile.get_view("musicTwoRowItemRenderer")?
+    let title = tile.get_view("title")?
+    let l = Link { id: link_id(title, tile.get_view("thumbnailOverlay"))?, title: text(title, "text")?, art: text(tile, "url") ?? "" }
+    if tile.get_view("subtitle") is .Some(s) && find(s, "runs") is .Some(runs) { describe(mut l, runs) }
+    finished(move l)
+}
+
+/// `at` holds the page something leads to, and `plays` what its play button plays: for an album, its audio playlist.
+fn link_id(at: std.json.Value, plays: Option<view std.json.Value>) -> Option<str> {
+    let page = text(at, "browseId")?
+    if page.starts_with("UC") || page.starts_with("VL") { return .Some(page) }
+    if !page.starts_with("MPREb") { return .None }
+    let list = text(plays?, "playlistId")?
+    if list.starts_with("OLAK") { .Some("VL$list") } else { .None }
+}
+
+/// Reads "Album • Nujabes • 2005", with or without its first word.
+fn describe(mut l: Link, runs: std.json.Value) {
+    let words = ""
+    for i in 0..runs.len() {
+        let .Some(run) = runs.at_view(i) else { break }
+        words.push(text(run, "text") ?? "")
+    }
+    for part in words.split(" • ") {
+        let part = part.trim()
+        if ["Album", "Single", "EP", "Playlist", "Artist", ""].any({ x => x == part }) || part.ends_with(" views") || part.ends_with(" songs") { continue }
+        if part.ends_with(" audience") || part.ends_with(" subscribers") || (part.len() == 4 && (std.num.parse_u64(part) ?? 0) > 0) { l.info = part.clone() }
+        else if l.by.is_empty() { l.by = part.clone() }
+    }
+}
+
+fn finished(move l: Link) -> Option<Link> {
+    l.art = sized(l.art)
+    if l.id.starts_with("UC") {
+        // Someone who makes playlists, not music.
+        if l.by == "Profile" { return .None }
+        l.art = square(l.art)
+    }
+    .Some(l)
+}
+
+/// Artists have photos of any shape, so the server cuts them.
+fn square(art: str) -> str { art.replace("=w544-h544-l90", "=w544-h544-p-l90") }
+
+/// Opens a [[Link]].
+pub fn open(id: str) -> Opened needs { http.Client } fails { Error } {
+    there(try { if id.starts_with("UC") { artist(id)? } else if id.starts_with("MPAD") { releases(id)? } else { list(id)? } })?
+}
+
+/// Asking again for a page that is gone is no use.
+fn there<T>(move r: Result<T, Error>) -> T fails { Error } {
+    match move r {
+        .Ok(v) => v
+        .Err(.Network { why }) => if why == "status 400" || why == "status 404" { fail .Refused { why: "This can't be opened" } } else { fail .Network { why: why.clone() } }
+        .Err(e) => fail e
+    }
+}
+
+fn browse(id: str, fields: str) -> std.json.Value needs { http.Client } fails { Error } {
+    // All releases of an artist need two values, which [[artist]] puts in one id.
+    let parts = id.split("?")
+    let params = if parts.len() > 1 { ",\"params\":${std.json.encode(parts[1])}" } else { "" }
+    post("$MUSIC/browse", fields, WEB, "\"browseId\":${std.json.encode(parts[0])}$params")?
+}
+
+fn list(id: str) -> Opened needs { http.Client } fails { Error } {
+    let reply = browse(id, LIST)?
+    let page = Opened {}
+    if find(reply, "musicResponsiveHeaderRenderer") is .Some(head) {
+        if head.get_view("title") is .Some(t) { page.title = text(t, "text") ?? "" }
+        page.by = text(head, "content") ?? ""
+        page.art = sized(text(head, "url") ?? "")
+        if head.get_view("secondSubtitle") is .Some(s) && find(s, "runs") is .Some(runs) { page.total = count(runs) }
+    }
+    let rows = find(find(reply, "musicPlaylistShelfRenderer") ?? fail .Refused { why: "This can't be opened" }, "contents") ?? fail .Refused { why: "There are no songs in it" }
+    let found = lines(rows)
+    page.songs = found.songs.clone()
+    page.next = found.next.clone()
+    page
+}
+
+/// "1.6M views • 1,051 tracks • 4 hours" has 1051.
+fn count(runs: std.json.Value) -> u64 {
+    for i in 0..runs.len() {
+        let .Some(run) = runs.at_view(i) else { break }
+        let words = (text(run, "text") ?? "").split(" ")
+        if words.len() == 2 && ["song", "songs", "track", "tracks"].any({ x => x == words[1] }) {
+            return std.num.parse_u64(words[0].replace(",", "")) ?? 0
+        }
+    }
+    0
+}
+
+/// The songs of a playlist, once each, and what asks for the ones after them. Those that can't be played are left out.
+fn lines(rows: std.json.Value) -> Page {
+    let found = Page { songs: [] }
+    for i in 0..rows.len() {
+        let .Some(row) = rows.at_view(i) else { break }
+        if row.get_view("continuationItemRenderer") is .Some(c) { found.next = text(c, "token") }
+        if text(row, "musicItemRendererDisplayPolicy") == .Some("MUSIC_ITEM_RENDERER_DISPLAY_POLICY_GREY_OUT") { continue }
+        let .Some(s) = song_from(row) else { continue }
+        if !found.songs.any({ x => x.id == s.id }) { found.songs.push(move s) }
+    }
+    found
+}
+
+/// The songs of a playlist from `next` on.
+pub fn rest(next: str) -> Page needs { http.Client } fails { Error } {
+    let reply = there(try post("$MUSIC/browse", REST, WEB, "\"continuation\":${std.json.encode(next)}"))?
+    // Without them the list would look whole.
+    lines(find(reply, "continuationItems") ?? fail .Refused { why: "This can't be opened" })
+}
+
+/// Its page only has the names of five songs. The playlist behind them has their lengths too, and the other songs.
+fn artist(id: str) -> Opened needs { http.Client } fails { Error } {
+    let reply = browse(id, ARTIST)?
+    let head = reply.get_view("header") ?? fail .Refused { why: "This can't be opened" }
+    let page = Opened { title: text(head, "text") ?? "", art: square(sized(text(head, "url") ?? "")) }
+    if find(head, "monthlyListenerCount") is .Some(n) { page.info = text(n, "text") ?? "" }
+    let .Some(parts) = sections(reply) else { return page }
+    for i in 0..parts.len() {
+        let .Some(part) = parts.at_view(i) else { break }
+        let .Some(rows) = find(part, "contents") else { continue }
+        if part.get_view("musicShelfRenderer") is .Some(songs) {
+            if page.songs.is_empty() {
+                page.songs = lines(rows).songs
+                page.list = text(songs.get_view("title") ?? continue, "browseId")
+            }
+        } else if part.get_view("musicCarouselShelfRenderer") is .Some(shelf) {
+            let head = shelf.get_view("header") ?? continue
+            let links = tiles(rows, page.title)
+            // Only what the artist made. Their videos, and playlists they are in, are a search away.
+            if links.is_empty() || links.any({ l => !l.id.starts_with("VLOLAK") }) { continue }
+            let shelf = Shelf { title: text(head, "text") ?? "", links }
+            if text(head, "browseId") is .Some(all) && text(head, "params") is .Some(params) { shelf.all = .Some("$all?$params") }
+            page.shelves.push(move shelf)
+        }
+    }
+    if page.list.clone() is .Some(songs) {
+        match try there(try list(songs)) {
+            .Ok(whole) => {
+                page.songs = whole.songs.clone()
+                page.next = whole.next.clone()
+                page.total = whole.total
+            }
+            // Or "play" would mean these five, without a word.
+            .Err(.Network { why }) => fail .Network { why }
+            .Err(_) => {}
+        }
+    }
+    page
+}
+
+fn tiles(items: std.json.Value, by: str) -> Vec<Link> {
+    let links: Vec<Link> = []
+    for i in 0..items.len() {
+        let .Some(tile) = items.at_view(i) else { break }
+        let .Some(l) = tile_link(tile) else { continue }
+        // On the page of an artist YouTube doesn't repeat the name.
+        if l.by.is_empty() { l.by = by.clone() }
+        links.push(move l)
+    }
+    links
+}
+
+fn releases(id: str) -> Opened needs { http.Client } fails { Error } {
+    let reply = browse(id, RELEASES)?
+    let title = match reply.get_view("header") { .Some(h) => text(h, "text") ?? "", .None => "" }
+    let grid = find(reply, "items") ?? fail .Refused { why: "This can't be opened" }
+    Opened { shelves: [Shelf { title: "", links: tiles(grid, title) }] }
+}

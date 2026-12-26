@@ -18,11 +18,21 @@ Request: `{"op":"search", ...}`. Reply: `{"ok":...}` or `{"err":"short message"}
 
 Song: `{"id","title","artist","album","secs","art"}` (`art` = https thumbnail URL).
 
-`search {query}` and `more {next, have: [ids]}` both answer `{"songs": [..], "next": token or null}`. `more` leaves out the songs in `have`. No songs but still a `next` means the last few pages had nothing new.
+`search {query, kind}` and `more {next, have: [ids]}` both answer `{"songs": [..], "links": [Link, ..], "next": token or null}`. `kind` is `songs` (also when left out), `videos`, `albums`, `artists`, `playlists`, or `top`: the best few of any kind but songs, without a `next`. `more` leaves out the songs in `have`. No songs but still a `next` means the last few pages had nothing new.
+
+Link: `{"id","title","by","info","art"}`, a playlist, an album or an artist. The id tells which: `UC` an artist, `VLOLAK` an album, `MPAD` all releases of an artist, any other `VL` a playlist. `info` is the year of an album, or how many listen to an artist.
+
+`open {id}` answers the page of a Link: `{"title","by","info","art","total","songs","next","list","shelves"}`. `total` counts songs that come later too, and is 0 when YouTube doesn't say. `rest {next}` answers more songs, like `more`. An artist also has `shelves` (`{"title","links","all"}`, where `all` is the id that opens the whole shelf) and `list`, the id of the playlist its songs are from. A page YouTube says isn't there is `refused`.
 
 Changes (`load`, `play`, `next`, `keep`, ...) answer `{"state","start","saved"}`. `start` tells the player to begin the current song from the top. `state.kept` lists the songs to have offline, `saved` the ids of those that are there. `keep {songs}` and `let_go {ids}` change that list, and `let_go` deletes the files.
 
 `play {songs, at}` plays loose songs. `play_list {list, at}` plays an album (`{"kind":"album","id":3}`) or the Offline page (`{"kind":"offline"}`), and the queue remembers which (`queue.source`). From then on every change to that list changes the queue too: `add_song`, `remove_song` and `delete_album` for an album, `keep` and `let_go` for the Offline page. A song taken out while it plays stays current with `queue.leaving` true, and goes at the next move.
+
+`play_found {id, songs, next, at}` plays a list of YouTube. `queue.source` is then `{"kind":"you_tube","id"}`. With `mix`, any number, here and in `play_list`, the songs come in a random order.
+
+A list of YouTube comes in pages of 100. `next` asks for the page after the songs that are here, and whoever wants the whole list keeps it: `queue.rest`, and `rest` of an album. The app asks `rest` with it and hands the answer over as `arrived {at, songs, next}`, where `at` is what it asked with. Everyone who waits for that page takes the songs. When YouTube says that the page is gone, `cut_off {at}` ends the list, and an album of it gets `cut`. When the music runs out before they come, the app remembers that and sends `next` once they are here.
+
+`save_found {list: Link, songs, next, keep}` puts a list in the library as an album with `from`, the id of the list, `by` and `art`. Once it is there, only `keep` still does something, unless it has `cut`: then this gets the missing songs, from the start of the list. Songs that were taken out while some were missing are in `gone` and don't come back. `keep_album {id, on}` keeps an album offline or lets go of it, with the songs still to come (`keep_rest`). `save_artist {artist: Link}` and `forget_artist {id}` change `state.artists`.
 
 `set_tune {tune: {semitones, percent}}` changes the pitch and speed of the music, `state.tune`. It keeps semitones from -7 to 7 and percent from 50 to 200, and stays until the next change, also after a restart.
 
@@ -34,7 +44,9 @@ Changes (`load`, `play`, `next`, `keep`, ...) answer `{"state","start","saved"}`
 { "format": "acomusic-albums", "version": 1, "albums": [{ "title": "Late night", "songs": [Song, ...] }] }
 ```
 
-Import goes by title. An album whose songs are all in one of that name here is left alone, so importing twice changes nothing. Another adds its songs at the end of an album of that name, unless that one already stands for a different album of the file; then it becomes a new album. A file with another `format` or `version`, or with a song id that isn't a YouTube id, is refused as a whole, as is one with more than 5,000 songs or that would make the library larger than 6 MB (the app reads it in one piece of up to 8). `version` goes up only when an older app would read the new file wrong.
+An album that was saved from YouTube also has `from`, `by` and `art` there, and `rest`, `cut` and `gone` when songs of it were missing.
+
+Import goes by title, and for albums saved from YouTube by `from`, whatever they are called now. An album whose songs are all in one of that name here is left alone, so importing twice changes nothing. Another adds its songs at the end of an album of that name, unless that one already stands for a different album of the file; then it becomes a new album. A file with another `format` or `version`, or with a song id that isn't a YouTube id, is refused as a whole, as is one with more than 5,000 songs. What would make the library larger than 6 MB, or the queue, is refused with "the library is full" (the app reads both in one piece of up to 16). Only adding is: a full library still plays, and lets go of things. `version` goes up only when an older app would read the new file wrong.
 
 `searched {query}` puts a search on top of `state.searches`, which keeps the last 6, `forget_search {query}` takes one out, and `forget_searches` all of them. The app calls the first only for a search that found something.
 
@@ -50,8 +62,10 @@ YouTube part, namespace `acomusic.yt` in `core/yt/`:
 
 | Function | Returns |
 |---|---|
-| `acomusic.yt.search(query)` | `Page { songs, next }` |
-| `acomusic.yt.more(next, have)` | `Page { songs, next }`, only songs not in `have` |
+| `acomusic.yt.search(query, kind)` | `Page { songs, links, next }` |
+| `acomusic.yt.more(next, have)` | `Page { songs, links, next }`, only what isn't in `have` |
+| `acomusic.yt.open(id)` | `Opened { title, by, info, art, total, songs, next, list, shelves }` |
+| `acomusic.yt.rest(next)` | `Page { songs, next }` |
 | `acomusic.yt.stream(id, mut visitor)` | `Stream { url, bytes, version }`, and `visitor` holds a working id afterwards |
 | `acomusic.yt.lyrics(song)` | `Lyrics { synced, source, lines: [{ ms, text }] }` |
 

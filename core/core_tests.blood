@@ -52,7 +52,7 @@ test "the queue always points at a real song" (seed: u64) {
     let t = std.tape.fresh(seed)
     let q = queue(1 + t.pick(4), 0, .Off)
     let list = Source.Offline
-    q.source = .Some(list)
+    q.source = .Some(list.clone())
     for _ in 0..50 {
         let was = q.current()
         match t.pick(10) {

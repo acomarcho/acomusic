@@ -94,3 +94,27 @@ fn the_system_is_told_once_about_each_change() {
     assert_eq!(told(&mut s), [(song, false, 4.0)]);
     assert_eq!(told(&mut s), []);
 }
+
+#[test]
+fn waiting_for_the_rest_of_a_list_counts_as_on() {
+    let (mut s, _one, seen) = on(Habits::default());
+    let songs = s.library.queue.clone();
+    let told = |s: &mut App| {
+        s.follow_sound();
+        std::mem::take(&mut seen.lock().unwrap().told).pop().map(|x| x.1)
+    };
+    let keys: [fn(&mut App); 2] = [App::toggle, App::pause];
+    for key in keys {
+        s.change(Change::PlayFound { id: "VLx".into(), songs: songs[..1].to_vec(), next: Some("2".into()), at: 0, mix: false });
+        arrives(&mut s);
+        told(&mut s);
+        s.change(Change::Ended);
+        assert!(s.waiting && !s.playback.is_on());
+        assert_eq!(told(&mut s), Some(true));
+        assert_eq!(view::play_icon(&s).0, "Pause");
+        // The song that is over doesn't start again.
+        key(&mut s);
+        assert!(!s.waiting && !s.playback.is_on());
+        assert_eq!(told(&mut s), Some(false));
+    }
+}

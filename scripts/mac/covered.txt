@@ -13,18 +13,18 @@ open
 wait 1
 heard
 # Rows and buttons of the page, where the player is empty.
-click 800 180
+click 800 224
 wait 0.8
-double-click 700 330
+double-click 700 374
 wait 0.8
-right-click 800 270
+right-click 800 314
 wait 0.8
 click 38 200
 wait 0.8
 wheel 800 300 -400
 wait 0.8
 # Long enough for a tooltip, on a hidden "Add to album".
-move 916 340
+move 916 384
 wait 1.5
 shot 2-cover.png
 side tune
@@ -62,14 +62,14 @@ wait 0.8
 heard
 shot 8-page-again.png
 # Now the sheet over the page. The first click closes it, and the second must not play the song under it.
-click 916 148
+click 916 192
 wait 0.8
 shot 9-sheet-on-page.png
-double-click 700 140
+double-click 700 184
 wait 1
 shot 10-double-click.png
 # And after that everything answers again.
-click 700 330
+click 700 374
 wait 1
 shot 11-another-song.png
 quit
