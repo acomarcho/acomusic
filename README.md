@@ -41,13 +41,12 @@ All pictures are the real app, on a Mac, a Windows laptop and the Android emulat
 
 ## Size
 
-What someone downloads, and what it is made of.
-
-| | Download | Rust + Rune | Blood |
-|---|---|---|---|
-| Mac | 9.54 MB (`.app` unpacked: 15.29 MB) | one binary, 15.26 MB | inside it |
-| Windows | 20.76 MB (one `.exe`, nothing to install) | the `.exe` | inside it |
-| Android APK | 9.13 MB | 14.11 MB unpacked | 1.48 MB unpacked |
+| | Download | On your device |
+|---|---|---|
+| Mac | 7.6 MB `.dmg` | 15.3 MB |
+| Windows | 8.2 MB installer, or 20.8 MB as one portable `.exe` | 20.8 MB |
+| Android | 9.1 MB `.apk` | 15.6 MB |
+| Linux | 11.9 MB `.tar.gz` | 24.2 MB |
 
 Most of it is Rune's own runtime. The Blood half, with its own HTTPS client, is about 1.4 MB.
 

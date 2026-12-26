@@ -32,7 +32,7 @@ scripts/release.sh                         # everything this computer can make, 
 
 - A Mac makes only the Mac app. From Linux, `MAC=host scripts/release.sh` also builds on a Mac that `ssh host` reaches, and brings the result back. Run `scripts/setup.sh mac` on it once.
 - Tools and SDKs go to `~/.cache/acomusic-build`. Another place: `ACOMUSIC_WORK`. An SDK you already have: `ANDROID_HOME` for Android, `SDK` for Microsoft's libraries (made by [xwin](https://github.com/Jake-Shadle/xwin)).
-- Your key for Android: `RUNE_ANDROID_KEYSTORE` (the file) and `RUNE_ANDROID_STORE_PASS`. Without them the APK gets a debug key.
+- Your key for Android: `ANDROID_KEYSTORE` (the file, with one key in it) and `ANDROID_KEYSTORE_PASSWORD`. Without them the APK gets a debug key.
 - A Linux build runs on systems with the same or a newer glibc, so build it on an old one.
 - To add a system: write `scripts/build-NAME.sh` that puts `acomusic-VERSION-NAME...` in `dist/`, add what it needs to `scripts/setup.sh`, and add a line to `matrix` in the workflow.
 

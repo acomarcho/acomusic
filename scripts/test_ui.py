@@ -15,7 +15,7 @@ from threading import Semaphore
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 APP = os.environ.get("CARGO_TARGET_DIR", f"{ROOT}/app/target") + "/debug/acomusic"
-WORK = os.path.expanduser("~/bloodtube-work/ui-tests")
+WORK = os.environ.get("ACOMUSIC_WORK", os.path.expanduser("~/.cache/acomusic-build")) + "/ui-tests"
 
 SONGS = json.load(open(f"{ROOT}/app/fixtures/songs.json"))
 MORE = json.load(open(f"{ROOT}/app/fixtures/more.json"))

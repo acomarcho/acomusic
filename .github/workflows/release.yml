@@ -52,8 +52,8 @@ jobs:
         run: |
           if [ -n "$KEY" ]; then
             base64 -d <<< "$KEY" > "$RUNNER_TEMP/key"
-            echo "RUNE_ANDROID_KEYSTORE=$RUNNER_TEMP/key" >> "$GITHUB_ENV"
-            echo "RUNE_ANDROID_STORE_PASS=$PASS" >> "$GITHUB_ENV"
+            echo "ANDROID_KEYSTORE=$RUNNER_TEMP/key" >> "$GITHUB_ENV"
+            echo "ANDROID_KEYSTORE_PASSWORD=$PASS" >> "$GITHUB_ENV"
           elif [ "$GITHUB_REF_TYPE" = tag ]; then
             echo "::error::Set the secrets ANDROID_KEYSTORE and ANDROID_KEYSTORE_PASSWORD. With a new key each time nobody could update."; exit 1
           fi
