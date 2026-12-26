@@ -96,4 +96,4 @@ Please don't run live searches in a loop. YouTube blocks the whole network addre
 
 What was tried, what worked and what didn't: [docs/LOGBOOK.md](docs/LOGBOOK.md).
 
-Icons are from [Lucide](https://lucide.dev) (ISC). Not affiliated with YouTube or Google.
+MIT, see [LICENSE](LICENSE). Icons are from [Lucide](https://lucide.dev) (ISC). Not affiliated with YouTube or Google.
