@@ -100,6 +100,8 @@ pub struct App {
     pub words: Words,
     /// This play is in the history already.
     noted: bool,
+    /// The app just started or the queue ended, so the next press of play is a new play for the history.
+    stopped: bool,
     pub playback: Playback,
     pub saver: Saver,
     /// Where a finger is holding the position line, in seconds.
@@ -158,6 +160,7 @@ impl App {
             side: Side::Cover,
             words: Words::new(Arc::new(move || look.wake())),
             noted: true,
+            stopped: true,
             playback: Playback::default(),
             saver: Saver::default(),
             drag: None,
@@ -189,6 +192,7 @@ impl App {
     fn try_change(&mut self, change: Change) -> Result<(), core::Trouble> {
         // No frames run while the app is hidden, so a song may be skipped before it was noted.
         self.note_play();
+        self.stopped |= matches!(change, Change::Ended);
         let (library, start) = core::apply(&change)?;
         // Nothing else can play. Going on would wake the saver before its time, on every try.
         if !start && matches!(change, Change::Missing) { return Ok(()) }
@@ -341,6 +345,7 @@ impl App {
     /// Plays the current song from the top.
     fn start(&mut self) {
         self.noted = false;
+        self.stopped = false;
         // A finger may still hold the line of the song before.
         self.drag = None;
         self.play_from(0.0);
@@ -478,7 +483,8 @@ impl App {
 
     /// Puts the current song in the history once enough of it was heard.
     fn note_play(&mut self) {
-        if self.noted || self.playback.time() < NOTED * self.playback.speed() { return }
+        // Before the sound is here, the position is only where someone put the line.
+        if self.noted || !self.playback.has_sound() || self.playback.time() < NOTED * self.playback.speed() { return }
         self.noted = true;
         if let Err(trouble) = core::played() { return self.say(trouble.why) }
         if self.page == Page::History { self.find_history() }
@@ -491,6 +497,7 @@ impl App {
     /// Play or pause. After a restart nothing is loaded yet, so the first press loads the song. A song
     /// that broke off picks up where it was.
     pub fn toggle(&mut self) {
+        if std::mem::take(&mut self.stopped) { self.noted = false }
         if self.playback.has_failed() || self.playback.is_empty() { self.play_from(self.playback.time()) }
         else { self.playback.toggle(&self.handle) }
     }
@@ -696,6 +703,9 @@ pub fn start() {
 }
 
 rune::android_main!(start);
+
+#[cfg(all(test, feature = "dev"))]
+mod history_tests;
 
 #[cfg(all(test, feature = "dev"))]
 mod tests {

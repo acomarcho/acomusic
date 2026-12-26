@@ -367,6 +367,8 @@ impl Playback {
         self.deck.is_none() && !self.loading && !self.over
     }
 
+    pub fn has_sound(&self) -> bool { self.deck.is_some() }
+
     pub fn is_playing(&self) -> bool {
         self.deck.as_ref().is_some_and(|d| d.is_playing())
     }
@@ -410,14 +412,18 @@ impl Playback {
     /// True once each time a song reaches its end. Its player goes, because Rune's Android player keeps
     /// a processor core busy after the end (rune#11948) and can report the same end again after a jump (rune#11947).
     pub fn ended(&mut self) -> bool {
-        if !matches!(self.state(), Some(PlayerState::Ended)) { return false }
+        let ended = matches!(self.state(), Some(PlayerState::Ended));
+        if ended { self.finish() }
+        ended
+    }
+
+    pub fn finish(&mut self) {
         self.secs = self.duration();
         self.from = self.secs;
         self.on = false;
         self.over = true;
         self.next = None;
         self.deck = None;
-        true
     }
 
     /// Playing, or will be once it has loaded.
