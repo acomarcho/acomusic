@@ -24,6 +24,12 @@ unsafe extern "system" {
     fn PostMessageW(window: Hwnd, message: u32, w: usize, l: isize) -> i32;
     fn GetDC(window: Hwnd) -> Hwnd;
     fn ReleaseDC(window: Hwnd, dc: Hwnd) -> i32;
+    fn EnumChildWindows(window: Hwnd, each: extern "system" fn(Hwnd, isize) -> i32, with: isize) -> i32;
+    fn GetClassNameW(window: Hwnd, name: *mut u16, room: i32) -> i32;
+    fn GetDlgItem(window: Hwnd, id: i32) -> Hwnd;
+    fn IsWindowVisible(window: Hwnd) -> i32;
+    fn SendMessageW(window: Hwnd, message: u32, w: usize, l: isize) -> isize;
+    fn keybd_event(key: u8, scan: u8, flags: u32, extra: usize);
     fn PrintWindow(window: Hwnd, dc: Hwnd, flags: u32) -> i32;
 }
 #[link(name = "gdi32")]
@@ -106,10 +112,54 @@ pub fn wheel(number: u32, x: f64, y: f64, by: i32) {
 
 pub fn heard(_: u32) -> Vec<String> { vec!["not on Windows yet".into()] }
 pub fn drag(_: u32, _: (f64, f64), _: (f64, f64), _: usize) -> String { "not on Windows yet".into() }
-pub fn choose(_: &str) {}
+
+/// Types `path` into the system's file window and presses its main button.
+pub fn choose(path: &str) {
+    extern "system" fn look(window: Hwnd, with: isize) -> i32 {
+        // SAFETY: `find` below, which waits for this, and documented getters.
+        unsafe {
+            let (class, found) = &mut *(with as *mut (&str, Hwnd));
+            let (mut process, mut name) = (0, [0u16; 64]);
+            GetWindowThreadProcessId(window, &mut process);
+            let n = GetClassNameW(window, name.as_mut_ptr(), 64) as usize;
+            if process == std::process::id() && IsWindowVisible(window) != 0 && String::from_utf16_lossy(&name[..n]) == *class { *found = window }
+            found.is_null() as i32
+        }
+    }
+    let find = |within: Hwnd, class: &str| -> Hwnd {
+        let mut job: (&str, Hwnd) = (class, std::ptr::null_mut());
+        // SAFETY: `look` only runs during the call.
+        unsafe { if within.is_null() { EnumWindows(look, &raw mut job as isize) } else { EnumChildWindows(within, look, &raw mut job as isize) } };
+        job.1
+    };
+    let path: Vec<u16> = path.encode_utf16().collect();
+    // The app may wait for the file window, so this can't be its thread.
+    std::thread::spawn(move || for _ in 0..50 {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        let window = find(std::ptr::null_mut(), "#32770");
+        if window.is_null() { continue }
+        let name = find(window, "Edit");
+        if name.is_null() { continue }
+        // The window doesn't notice a text that is set, only one that is typed.
+        // SAFETY: plain numbers. 0xb1 selects what is there, 0x102 is a letter, 0xf5 presses a button, and number 1 is the main one.
+        unsafe {
+            SendMessageW(name, 0xb1, 0, -1);
+            for letter in &path { SendMessageW(name, 0x102, *letter as usize, 0); }
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            PostMessageW(GetDlgItem(window, 1), 0xf5, 0, 0);
+        }
+        return;
+    });
+}
 pub fn menu() -> Vec<String> { vec![] }
 pub fn cmd(_: &str) -> bool { false }
-pub fn media_key(_: u32) {}
+
+/// Presses a media key, counted as macOS does: 0 to 2 are play, pause and both, 4 next, 5 back.
+pub fn media_key(command: u32) {
+    let key = match command { 4 => 0xb0, 5 => 0xb1, _ => 0xb3 };
+    // SAFETY: plain numbers. 1 is a key of the extended kind, 2 is letting go.
+    unsafe { keybd_event(key, 0, 1, 0); keybd_event(key, 0, 3, 0) };
+}
 pub fn button(number: u32, which: usize) {
     // SAFETY: as in `mouse`. The same as the window's own buttons.
     unsafe { PostMessageW(this(number), 0x112, [0xf060, 0xf020, 0xf030][which], 0) };
