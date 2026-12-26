@@ -3,7 +3,7 @@
 
 Buttons are found by the names a screen reader gets. Playback is checked in Android's own media session
 and audio mixer. The songs are real, put in library.json beforehand, so YouTube's search is left alone.
-The one case that does search, find_a_song_and_keep_it, only runs when named.
+The cases that do search, find_a_song_and_keep_it and a_playlist_and_an_album_of_youtube, only run when named.
 
   scripts/android-emu.sh; ACOMUSIC_OPEN=1 scripts/build-android.sh --install; scripts/test_android.py [case ...]
 
@@ -578,7 +578,7 @@ def blank_pages():
         until(words, lambda: find(words), 25)
         both(f"blank-{name}")
     fresh(stocked=False)
-    see("search", "Find a song")
+    see("search", "Find music")
     tap("Library")
     see("library", "No albums yet")
     tap("New album")
@@ -591,7 +591,7 @@ def blank_pages():
     tap_still("Find songs")
     try:
         online(False)
-        tap("Search songs")
+        tap("Search music")
         sh("input text nujabes")
         key("ENTER")
         see("search-failed", "Can't reach YouTube")
@@ -767,7 +767,7 @@ def find_a_song_and_keep_it():
     """
     sh(f"pm clear {APP}")
     launch()
-    tap("Search songs")
+    tap("Search music")
     sh("input text nujabes%sfeather")
     key("ENTER")
     until("results", lambda: find("Add to album"), 20)
@@ -796,6 +796,80 @@ def find_a_song_and_keep_it():
     tap(songs[1])
     tap("Play album")
     until("sound", lambda: playing(title), 20)
+
+def a_playlist_and_an_album_of_youtube():
+    """Finds both for real, shuffles the playlist to its end of pages, and keeps the album offline and plays it there.
+
+    A handful of requests. Google blocks an address that asks too often, so not in a loop.
+    """
+    forget_songs()
+    fresh(stocked=False)
+    tap("Search music")
+    sh("input text nujabes")
+    key("ENTER")
+    see("Add to album")
+    time.sleep(2)
+    both("found")
+    tiles = lambda kind: [(n, b) for n, b in nodes() if n.split("\n")[0].endswith(f", {kind}")]
+    tap("Playlists")
+    # Mixes of songs are long, so this one has more pages.
+    name, box = until("playlists", lambda: tiles("Playlist"), 20)[0]
+    tap(box)
+    until("the playlist", lambda: find("Add to album"), 20)
+    time.sleep(1)
+    both("playlist")
+    tap("Shuffle")
+    until("sound", playing, 30)
+    first = len(library()["queue"]["songs"])
+    until("all of the playlist", lambda: not library()["queue"].get("rest"), 60)
+    print(f"    {name!r}: {first} songs, then {len(library()['queue']['songs'])}")
+    key("MEDIA_PAUSE")
+    back()
+    until("the same results", lambda: tiles("Playlist")[:1] == [(name, box)])
+
+    tap("Artists")
+    until("artists", lambda: tiles("Artist"), 20)
+    tap(tiles("Artist")[0][1])
+    until("the artist", lambda: find("Show all"), 20)
+    time.sleep(1.5)
+    both("artist")
+    tap("Add to library")
+    until("the artist in the library", lambda: library().get("artists"))
+    # All of the top songs are more than one page.
+    tap("Show all", "Shuffle")
+    until("sound", playing, 30)
+    first = len(library()["queue"]["songs"])
+    until("all of the top songs", lambda: not library()["queue"].get("rest"), 60)
+    print(f"    top songs: {first}, then {len(library()['queue']['songs'])}")
+    key("MEDIA_PAUSE")
+    back()
+    until("the artist again", lambda: find("Show all"))
+    back()
+    until("the artists again", lambda: tiles("Artist"))
+
+    tap("Albums")
+    name, box = until("albums", lambda: tiles("Album"), 20)[0]
+    tap(box)
+    until("the album", lambda: find("Remove from album") or find("Add to album"), 20)
+    time.sleep(1)
+    both("album-found")
+    tap("Keep offline")
+    songs = until("the album in the library", lambda: library()["albums"])[0]["songs"]
+    print(f"    {name!r}: {len(songs)} songs")
+    until("a few songs to be here", lambda: folder().count(".m4a") > 2, 60)
+    both("album-keeping")
+    until("the album offline", lambda: folder().count(".m4a") >= len(songs), 120)
+    try:
+        online(False)
+        sh(f"am force-stop {APP}")
+        launch()
+        tap("Library", library()["albums"][0]["title"], "Play album")
+        until("sound without a network", lambda: playing(songs[0]["title"]), 20)
+        both("album-offline")
+        key("MEDIA_NEXT")
+        until("the next song", lambda: playing(songs[1]["title"]), 20)
+    finally: online(True)
+    key("MEDIA_PAUSE")
 
 def pictures():
     """README pictures with a song really playing. No search."""
@@ -836,7 +910,7 @@ def pictures():
     time.sleep(1.5)
     both("tune")
 
-ASKED = [find_a_song_and_keep_it, pictures, blank_pages, rests_after_a_long_outage, rests_when_the_next_song_never_comes]
+ASKED = [find_a_song_and_keep_it, a_playlist_and_an_album_of_youtube, pictures, blank_pages, rests_after_a_long_outage, rests_when_the_next_song_never_comes]
 # The long ones first, so neither emulator is left with one at the end. Android's call banner stays for a moment, so that case is last.
 CASES = [keep_songs_while_the_offline_page_plays, network_lost_mid_song, albums_move_to_a_fresh_install, saving_survives_being_let_go_a_kill_a_lost_network_and_home,
          repeat_one_at_another_pitch_and_speed, an_album_changes_while_it_plays, lyrics_pitch_and_speed_go_along, plays_from_the_library_turned_and_from_the_lock_screen,

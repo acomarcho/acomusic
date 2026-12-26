@@ -220,7 +220,7 @@ fn top(s: &App, f: &Frame, v: &Visit, open: Option<&Opened>) -> El {
 
 fn buttons(s: &App, f: &Frame, v: &Visit, open: Option<&Opened>) -> El {
     let ready = open.is_some_and(|x| !x.songs.is_empty());
-    let play = primary(f.t, "play-visit", "Play", &icons::PLAY).on_press(|s: &mut App| s.play_visit(0, false));
+    let play = primary(f.t, "play-visit", "Play all", &icons::PLAY).on_press(|s: &mut App| s.play_visit(0, false));
     let shuffle = button(f.t, "shuffle-visit", "Shuffle", &icons::SHUFFLE, false).on_press(|s: &mut App| s.play_visit(0, true));
     let row = row().key("actions").w_full().h(HIT).gap(S).center_y().child(play).child(shuffle);
     let row = if v.link.leads() == Leads::Artist {

@@ -4,7 +4,9 @@ A small YouTube Music player for Mac, Windows, Linux and Android. No account, no
 
 **[Download it](https://github.com/acomarcho/acomusic/releases/latest)**
 
-Search songs without an end to the list, keep them in albums, play an album through, repeat all, one or nothing, follow synced lyrics, and look back through everything you played.
+Search songs, albums, artists, playlists and videos. Open one, play or shuffle all of it, however long it is, and put it in your library as an album of your own.
+
+Keep songs in albums, play an album through, repeat all, one or nothing, follow synced lyrics, and look back through everything you played.
 
 Turn a song up to 7 semitones higher or lower, or play it at half to double speed, each without the other. Voices keep their character. Drag for the usual values, tap a value for an exact one.
 

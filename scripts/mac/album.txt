@@ -4,32 +4,32 @@ click 38 130
 wait 0.8
 click 485 140
 wait 0.8
-click 916 78
+click 440 251
 until playing 0
 click 366 720
 results SONGS
 click 38 78
 wait 1
-click 916 148
+click 916 192
 wait 0.8
 click 540 444
 wait 0.8
 shot 1-added.png
 click 100 600
 wait 0.8
-click 916 468
+click 916 512
 wait 0.8
 click 540 444
 wait 0.8
 click 100 600
 wait 0.8
-click 916 532
+click 916 576
 wait 0.8
 click 540 444
 wait 0.8
 click 100 600
 wait 0.8
-click 916 404
+click 916 448
 wait 0.8
 click 540 444
 wait 0.8
@@ -57,17 +57,17 @@ seek-end 3
 until playing 1
 wait 1
 # Out go the song after this one, then this one, which plays on. Then the whole album.
-click 916 276
+click 916 476
 wait 1
-click 916 212
+click 916 412
 wait 1.5
 shot 3-taken-out.png
 seek-end 3
 wait 5
 until playing 1
-click 812 78
+click 916 251
 wait 1
-click 812 78
+click 916 251
 wait 1.5
 shot 4-deleted.png
 seek-end 3

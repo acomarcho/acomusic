@@ -16,15 +16,15 @@ shot 4-exported.png
 albums
 click 285 200
 wait 0.8
-click 812 78
+click 916 251
 wait 0.8
-click 812 78
+click 916 251
 wait 0.8
 click 285 200
 wait 0.8
-click 812 78
+click 916 251
 wait 0.8
-click 812 78
+click 916 251
 wait 0.8
 albums
 shot 5-gone.png

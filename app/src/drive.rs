@@ -20,7 +20,7 @@ pub static CUT: AtomicBool = AtomicBool::new(false);
 
 /// What the script's thread needs to know about the app.
 #[derive(Default, Clone)]
-struct Seen { at: Option<usize>, playing: bool, loading: bool, over: bool, pos: f64, lyrics: bool, found: bool, saved: bool }
+struct Seen { at: Option<usize>, playing: bool, loading: bool, over: bool, pos: f64, lyrics: bool, found: bool, opened: bool, saved: bool }
 
 fn arg(name: &str) -> Option<String> {
     let args = rune::extra_args();
@@ -89,7 +89,8 @@ fn look(s: &App) -> Seen {
     Seen {
         at: s.library.at, playing: p.is_playing() && !p.is_loading(), loading: p.is_loading(),
         pos: p.time(), lyrics: matches!(s.lyrics(), Some(Ok(_))),
-        found: matches!(&s.results(Kind::Songs).found, Load::Ready(r) if !r.songs.is_empty()),
+        found: matches!(&s.results(s.tab).found, Load::Ready(r) if !r.songs.is_empty() || !r.links.is_empty()),
+        opened: s.opened().is_some_and(|x| !x.songs.is_empty()),
         over: p.at_end(), saved: !s.library.saved.is_empty() && s.library.saved.len() == s.library.kept.len(),
     }
 }
@@ -121,16 +122,17 @@ fn watch(handle: AppHandle<App>, seen: Arc<Mutex<Seen>>, note: impl Fn(&str) + C
 }
 
 /// `playing N`: song N plays and its position moves. `still`: nothing plays. `lyrics`, `found`: they
-/// arrived. `saved`: every song to keep is there. `over`: the queue played to its end.
+/// arrived. `opened`: so did the songs of the page in view. `saved`: every song to keep is there. `over`: the queue played to its end.
 fn until(seen: &Mutex<Seen>, what: &str) -> Option<String> {
     let began = Instant::now();
-    let limit = began + Duration::from_secs(match what { "over" => 120, "saved" => 60, _ => 25 });
+    let limit = began + Duration::from_secs(match what { "over" | "saved" => 120, _ => 25 });
     while Instant::now() < limit {
         let s = seen.lock().unwrap().clone();
         let done = match what.split_once(' ') {
             Some(("playing", n)) => s.playing && s.pos > 0.2 && s.at == Some(n.parse().expect("a number")),
             _ if what == "still" => !s.playing && !s.loading,
             _ if what == "found" => s.found,
+            _ if what == "opened" => s.opened,
             _ if what == "saved" => s.saved,
             _ if what == "over" => s.over && !s.loading && s.pos > 1.0,
             _ if what == "lyrics" => s.lyrics,
@@ -203,6 +205,14 @@ fn act(s: &mut App, tx: &mut Tx, app: &AppHandle<App>, window: Option<u32>, cmd:
             s.go(Page::Search);
             s.query = rune::TextEdit::new(rest);
             s.search();
+        }
+        // Another kind of results, by its name on screen, and the result at this place. Both ask YouTube too.
+        "tab" => s.show_tab(crate::found::TABS.iter().find(|(_, label)| *label == rest).expect("a tab").0),
+        "open-result" => {
+            let Load::Ready(found) = &s.results(s.tab).found else { return note("WRONG: no results") };
+            let link = found.links[n()].clone();
+            note(&format!("opens {:?} by {:?}", link.title, link.by));
+            s.open_link(link);
         }
         "play-result" | "queue-result" | "add-result" => {
             let Load::Ready(core::Found { songs: found, .. }) = &s.results(Kind::Songs).found else { return note("no results") };

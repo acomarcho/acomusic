@@ -186,8 +186,8 @@ impl App {
         let Some(visit) = self.visits.last_mut() else { return };
         if matches!(visit.more, Load::Busy) { return }
         visit.more = Load::Busy;
-        // It comes for the queue or an album already.
-        if self.loading.as_ref() == Some(&next) { return }
+        // It comes for the queue or an album already. After a failure that takes its time, and someone asks for it now.
+        if self.loading.as_ref() == Some(&next) && self.tries == 0 { return }
         let handle = self.handle.clone();
         std::thread::spawn(move || {
             let page = core::rest(&next);

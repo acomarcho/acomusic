@@ -273,7 +273,7 @@ fn find_songs(f: &Frame) -> El {
 }
 
 fn search(s: &App, f: &Frame) -> El {
-    let head = field(f.t, "search", "Search", &icons::SEARCH, &s.query, |s| &mut s.query, |s, tx| {
+    let head = field(f.t, "search", "Search music", &icons::SEARCH, &s.query, |s| &mut s.query, |s, tx| {
         // Puts the phone's keyboard away, which would cover half the results.
         tx.blur();
         s.search();
@@ -488,7 +488,7 @@ fn album(s: &App, f: &Frame, id: u64) -> El {
     if !filled { return page(f, Some(head.child(title.grow(1.0)).child(delete)), blank(f.t, &icons::DISC, "No songs yet", ADD_HERE, Some(find_songs(f)))) }
     let on = (a.rest.is_none() || a.keep_rest) && a.songs.iter().all(|x| s.is_kept(&x.id));
     let buttons = row().key("actions").w_full().h(HIT).gap(S).center_y()
-        .child(primary(f.t, "play-album", "Play", &icons::PLAY).on_press(move |s: &mut App| s.change(Change::PlayList(Source::Album(id), 0))))
+        .child(primary(f.t, "play-album", "Play album", &icons::PLAY).on_press(move |s: &mut App| s.change(Change::PlayList(Source::Album(id), 0))))
         .child(button(f.t, "shuffle-album", "Shuffle", &icons::SHUFFLE, false).on_press(move |s: &mut App| s.change(Change::Shuffle(Source::Album(id)))))
         .child(keep_toggle(s, f, "keep-album", &a.songs, on).on_press(move |s: &mut App| s.keep_album(id, !on)))
         .children(if on { found::progress(s, f, &a.songs, a.songs.len()) } else { None })

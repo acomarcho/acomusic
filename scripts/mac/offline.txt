@@ -4,7 +4,7 @@ click 38 130
 wait 0.8
 click 485 140
 wait 0.8
-click 864 78
+click 544 251
 until saved
 click 38 130
 wait 0.8
@@ -18,16 +18,16 @@ results SONGS
 # Two more, "sea of cloud" and "silver morning".
 click 38 78
 wait 1
-click 916 468
+click 916 512
 wait 0.8
-click 540 284
+click 540 332
 wait 0.8
 shot 1-kept.png
 click 100 600
 wait 0.8
-click 916 532
+click 916 576
 wait 0.8
-click 540 284
+click 540 332
 wait 0.8
 click 100 600
 wait 0.8
@@ -52,9 +52,9 @@ until playing 3
 network off
 click 38 78
 wait 1
-click 916 596
+click 916 640
 wait 0.8
-click 540 284
+click 540 332
 wait 0.8
 click 100 600
 wait 0.8
