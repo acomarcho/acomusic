@@ -849,6 +849,7 @@ Closing the window on a Mac or on Windows doesn't stop the music. A small icon s
 - A Mac tells the place of the icon on one screen only, though it shows one on each. If the pointer is in the bar of another screen, the panel opens there. If the system says nothing useful, it opens in the corner where the icons are, never outside the screen.
 - Windows 11 puts new icons behind the "^". Nobody looks there for music that plays on. So the first time the window closes with music on, the panel opens by itself where the icon is, once per computer. It needs no words and no system message, and a Mac needs no such help because of its Dock.
 - Rune's media keys on Windows only work while the window has the focus. `platform/windows_panel.rs` uses Windows' own media controls, as `platform/mac/panel.rs` does on a Mac. That also gives title and artist in Windows' panel. A global hotkey would take the keys from every other player.
+- Waiting for the rest of a list counts as on here too, also after a song that YouTube refused. Before, the buttons said "Try again" then, and Windows was told that nothing is loaded. Its key asks for play in that case, which can't end the wait.
 - A second start on Windows shows the window of the first (`rune::single_instance`). A Mac does that by itself.
 - Messages start with a capital everywhere now, unless they start with a song's title. Before, only some did.
 
@@ -874,9 +875,12 @@ All on the real Mac and the real Windows laptop, unless it says something else. 
 | Panel loses the focus | closes, with real focus on both |
 | A panel that never got the focus (Windows) | closes by itself after 8 s |
 | Media keys without the window, and after a song that failed (Windows) | pass |
-| Playing without the window | 2 to 3 % of a core on the Mac, 9 % on Windows, the same as with it. Paused on Windows 0 % |
+| `mac-drive.sh unfinished`, and the same on Windows: the panel shows the wait for more songs as on, and one press of a media key or of its button ends it | pass |
+| Playing without the window | 2 to 3 % of a core on the Mac, 5 to 10 % on Windows, about the same as with it. Paused on Windows 0 % |
 | `playback_mac.py` | 3 of 3, 94 s |
-| Rust tests, `test_ui.py`, on Linux | 66 of 66, 62 of 62, together with the playlists |
+| Blood core, Rust tests, `test_ui.py`, on Linux | 121 of 121, 68 of 68, 66 of 66, together with the playlists |
 | Download sizes | the same to 0.1 MB, on all four systems |
+
+After the last change to the playlists, the panel, the hidden window, quitting, the second start, the media keys and the tests ran again. The real focus, `playback_mac.py` and the download sizes are from before it.
 
 Not tried: a real mouse on the icon, a light taskbar, a taskbar at another edge and several screens (both only as tests of the numbers), Explorer starting anew (only its message), a real log-out.
