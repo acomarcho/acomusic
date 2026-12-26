@@ -1,0 +1,9 @@
+namespace acomusic.yt
+
+/// YouTube has the song's sound but no lyrics, and LRCLIB answers with `reply`.
+fn only_sound(status: u16, reply: str) needs { http.ClientStubCtrl } {
+    http.ClientStubCtrl.on_post("/youtubei/v1/visitor_id", 200, VISITOR)
+    http.ClientStubCtrl.on_post("/youtubei/v1/player", 200, PLAYER)
+    http.ClientStubCtrl.on_get("/videoplayback", 206, "x")
+    only_lrclib(status, reply)
+}
