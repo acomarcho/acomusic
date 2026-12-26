@@ -19,8 +19,6 @@ pub struct Queue {
     pub leaving: bool = false
     /// Asks YouTube for the songs of the list that aren't here yet.
     pub rest: Option<str> = .None
-    /// The music ran out before those came, and goes on with them.
-    pub waiting: bool = false
     /// The songs are in a random order, and this makes the next random number.
     pub mix: Option<u64> = .None
 }
@@ -65,21 +63,16 @@ fn Queue.put(mut q: Queue, song: Song) {
     } else { q.songs.push(song.clone()) }
 }
 
-/// More songs of the list came, and `rest` asks for the ones after them. True when the music waited for them.
-pub fn Queue.arrive(mut q: Queue, songs: Vec<Song>, move rest: Option<str>) -> bool {
+/// More songs of the list came, and `rest` asks for the ones after them.
+pub fn Queue.arrive(mut q: Queue, songs: Vec<Song>, move rest: Option<str>) {
     for song in songs { q.put(song) }
     q.rest = move rest
-    let .Some(now) = q.at else { return false }
-    let go_on = q.waiting && now + 1 < q.songs.len()
-    if go_on { q.move_to(now + 1) } else if q.rest.is_none() { q.waiting = false }
-    go_on
 }
 
 /// Makes another song the current one. Every move goes through here, so one that is leaving goes.
 fn Queue.move_to(mut q: Queue, to: u64) {
     let before = q.at
     q.at = .Some(to)
-    q.waiting = false
     if q.leaving && before is .Some(i) && i != to {
         q.leaving = false
         q.drop(i)
@@ -98,7 +91,6 @@ pub fn Queue.next(mut q: Queue) -> bool {
         q.move_to(0)
         return true
     }
-    q.waiting = q.rest.is_some()
     false
 }
 
@@ -110,7 +102,6 @@ pub fn Queue.ended(mut q: Queue) -> bool {
 
 pub fn Queue.prev(mut q: Queue, position_ms: u64) -> bool {
     let .Some(i) = q.at else { return false }
-    q.waiting = false
     if position_ms > RESTART_AFTER_MS { return true }
     if i > 0 {
         q.move_to(i - 1)

@@ -244,10 +244,17 @@ fn artist(id: str) -> Opened needs { http.Client } fails { Error } {
             page.shelves.push(move shelf)
         }
     }
-    if page.list.clone() is .Some(songs) && (try list(songs)).ok() is .Some(whole) {
-        page.songs = whole.songs.clone()
-        page.next = whole.next.clone()
-        page.total = whole.total
+    if page.list.clone() is .Some(songs) {
+        match try there(try list(songs)) {
+            .Ok(whole) => {
+                page.songs = whole.songs.clone()
+                page.next = whole.next.clone()
+                page.total = whole.total
+            }
+            // Or "play" would mean these five, without a word.
+            .Err(.Network { why }) => fail .Network { why }
+            .Err(_) => {}
+        }
     }
     page
 }

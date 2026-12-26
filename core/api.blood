@@ -80,8 +80,8 @@ pub enum ApiError {
     Song { why: SongError }
 }
 
-/// Answers `{"ok":..}` or `{"err":".."}`. Never traps on bad input. `"refused":true` marks a song
-/// YouTube won't play anywhere, so trying again is no use.
+/// Answers `{"ok":..}` or `{"err":".."}`. Never traps on bad input. `"refused":true` says that trying
+/// again is no use, as for a song YouTube won't play anywhere.
 pub fn call(dir: str, body: str) -> str needs { std.sys.Fs, std.sys.Clock, http.Client } {
     try {
         let req = try { std.json.decode<Request>(body)? } catch { std.json.Bad { .. } => fail ApiError.BadRequest }
@@ -94,6 +94,7 @@ pub fn call(dir: str, body: str) -> str needs { std.sys.Fs, std.sys.Clock, http.
         ApiError.Store { why } => match why {
             .Io => "{\"err\":\"can't save on this device\"}"
             .Damaged => "{\"err\":\"a saved file was damaged, starting a new one\"}"
+            .Full => "{\"err\":\"the library is full\",\"refused\":true}"
         }
         ApiError.Song { why } => match why {
             .Disk { full } => if full { "{\"err\":\"no space left\",\"full\":true}" } else { "{\"err\":\"can't save on this device\"}" }
@@ -211,7 +212,7 @@ fn apply(mut s: State, move req: Request) -> bool fails { ApiError } {
             if keep { s.keep_album(i) }
             false
         }
-        .Arrived { at, songs, next } => arrived(mut s, at, songs, next)
+        .Arrived { at, songs, next } => { arrived(mut s, at, songs, next); false }
         .SaveArtist { artist } => {
             if !s.artists.any({ x => x.id == artist.id }) { s.artists.push(move artist) }
             false
@@ -254,6 +255,7 @@ fn apply(mut s: State, move req: Request) -> bool fails { ApiError } {
         .DeleteAlbum { id } => {
             let i = album_index(s, id)?
             for song in s.albums[i].songs { s.queue.leave(.Album { id }, song.id) }
+            if s.queue.source == .Some(.Album { id }) { s.queue.rest = .None }
             s.albums.retain { a => a.id != id }
             false
         }
@@ -302,8 +304,8 @@ fn State.keep_album(mut s: State, i: u64) {
 
 /// More songs of a list on YouTube. Each that waits for them knows them by `at`, so an answer that comes twice, or for a
 /// list that is gone, changes nothing.
-fn arrived(mut s: State, at: str, songs: Vec<Song>, next: Option<str>) -> bool {
-    let start = s.queue.rest == .Some(at.clone()) && s.queue.arrive(songs, next.clone())
+fn arrived(mut s: State, at: str, songs: Vec<Song>, next: Option<str>) {
+    if s.queue.rest == .Some(at.clone()) { s.queue.arrive(songs, next.clone()) }
     let keep = false
     for i in 0..s.albums.len() {
         if s.albums[i].rest != .Some(at.clone()) { continue }
@@ -315,12 +317,6 @@ fn arrived(mut s: State, at: str, songs: Vec<Song>, next: Option<str>) -> bool {
         if next.is_none() { s.albums[i].keep_rest = false }
     }
     if keep { s.keep(songs) }
-    // The app reads the library in one piece. A list that would fill it ends here.
-    if next.is_some() && std.json.encode(s).len() > LIBRARY_MAX {
-        if s.queue.rest == next { s.queue.rest = .None }
-        for i in 0..s.albums.len() { if s.albums[i].rest == next { s.albums[i].rest = .None } }
-    }
-    start
 }
 
 fn album_index(s: State, id: u64) -> u64 fails { ApiError } {

@@ -178,7 +178,7 @@ test "a file too big to live with is refused" {
         let songs = std.text.join(["{\"id\":\"abcd$i\",\"title\":\"\"}" for i in ids], ",")
         assert import_to("d", file_of(songs))? == no
         let long = "x".repeat(6_000_000)
-        assert import_to("d", file_of("{\"id\":\"YUyvAefa55o\",\"title\":\"$long\"}"))? == no
+        assert import_to("d", file_of("{\"id\":\"YUyvAefa55o\",\"title\":\"$long\"}"))? == r#"{"err":"the library is full","refused":true}"#
         assert load_state("d")?.albums.is_empty()
     }
 }

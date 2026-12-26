@@ -603,11 +603,18 @@ def a_list_plays_on_while_its_songs_arrive():
     r = visit(line(1), "bar-next", "bar-prev", "bar-next", ("wait", 2), pages=PARTS)
     assert r.queue == NINE and r.at == 2, (r.at, r.queue)
     # At the end of what is here the music waits, and goes on by itself.
-    late = PARTS | {"p2": found(LINES[2:6], "p3", 3000)}
+    late = PARTS | {"p2": found(LINES[2:6], "p3", 5000)}
     r = visit(line(2), "bar-next", pages=late)
-    assert r.at == 2 and r.lib["queue"]["waiting"], r.at
-    r = visit(line(2), "bar-next", ("wait", 3), pages=late)
-    assert r.at == 3 and not r.lib["queue"]["waiting"] and len(r.queue) >= 6, r.at
+    assert r.at == 2, r.at
+    r = visit(line(2), "bar-next", ("wait", 5), pages=late)
+    assert r.at == 3 and len(r.queue) >= 6, r.at
+    # Unless someone paused or went back into the song meanwhile, or closed the app.
+    for step in "bar-play", "bar-prev":
+        r = visit(line(2), "bar-next", step, ("wait", 5), pages=late)
+        assert r.at == (2 if step == "bar-play" else 1) and len(r.queue) >= 6, (step, r.at)
+    left = visit(line(2), "bar-next", pages=PARTS | {"p2": DOWN}).lib
+    r = run("empty", ("wait", 2.5), library=left, pages=PARTS)
+    assert r.at == 2 and r.queue == NINE, (r.at, r.queue)
 
 def shuffle_plays_every_song_once():
     orders = [visit("shuffle-visit", ("wait", 2.5), pages=PARTS).queue for _ in range(2)]
@@ -641,6 +648,8 @@ def a_list_is_saved_once_and_grows_by_itself():
     # Deleting it stops what was still to come.
     r = visit("save", "save", "delete", ("wait", 0.8), "delete", ("wait", 3), pages=PARTS | {"p2": found(LINES[3:6], "p3", 4500)})
     assert not r.albums, r.albums
+    r = visit("play-visit", "save", "save", "delete", ("wait", 0.8), "delete", ("wait", 3), pages=PARTS | {"p2": found(LINES[3:6], "p3", 4500)})
+    assert not r.albums and r.queue == NINE[:1], r.queue
 
 def a_whole_list_is_kept_offline():
     r = visit("keep-visit", ("wait", 2.5), pages=PARTS)
@@ -687,9 +696,9 @@ def an_artist_has_songs_and_shelves_and_a_place_in_the_library():
     assert YOUTUBE["artist"]["shelves"][0]["all"] in r.opened and r.box("tiles")
     assert [a["id"] for a in go("save").lib["artists"]] == [ARTIST] and go("save", "save").lib["artists"] == []
     # From the library, and back there.
-    r = go("save", "nav-library", "artist-" + ARTIST, ("wait", 1))
+    r = go("save", "nav-library", "link-" + ARTIST, ("wait", 1))
     assert r.box("top-0")
-    assert go("save", "nav-library", "artist-" + ARTIST, ("wait", 1), "back").box("artist-" + ARTIST)
+    assert go("save", "nav-library", "link-" + ARTIST, ("wait", 1), "back").box("link-" + ARTIST)
 
 def a_list_that_fails_can_be_asked_for_again():
     r = visit(pages={"top": KINDS["top"], ALBUM_LINK: DOWN})

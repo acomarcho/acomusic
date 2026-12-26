@@ -413,7 +413,7 @@ fn library(s: &App, f: &Frame) -> El {
     let artist = |s: &App, i: usize| i.checked_sub(s.library.albums.len()).and_then(|i| s.library.artists.get(i)).cloned();
     page(&f, Some(head), grid(&f, count, move |s, i| match i.checked_sub(first) {
         None => "offline".into(),
-        Some(i) => s.library.albums.get(i).map(album_key).or_else(|| artist(s, i).map(|x| format!("artist-{}", x.id))).unwrap_or_else(|| "album-new".into()),
+        Some(i) => s.library.albums.get(i).map(album_key).or_else(|| artist(s, i).map(|x| format!("link-{}", x.id))).unwrap_or_else(|| "album-new".into()),
     }, move |s, i| {
         let Some(i) = i.checked_sub(first) else { return offline() };
         if let Some(a) = s.library.albums.get(i) {
@@ -421,9 +421,7 @@ fn library(s: &App, f: &Frame) -> El {
             return tile(s, &f, a, el()).on_press(move |s: &mut App| s.go(Page::Album(id)));
         }
         let Some(link) = artist(s, i) else { return new() };
-        col().key(format!("artist-{}", link.id)).role("button").label(link.title.clone()).focusable(true).w(size).gap(S)
-            .child(found::portrait(s, &f, &link, size).press_scale(0.98)).child(names(f.t, &link.title, "").grow(0.0))
-            .on_press(move |s: &mut App| s.open_link(link.clone()))
+        found::link_tile(s, &f, &link, size)
     }))
 }
 
@@ -555,7 +553,7 @@ fn transport(s: &App, f: &Frame, prefix: &str) -> El {
             .on_press(move |s: &mut App| s.change(Change::Repeat(r_next))))
         .child(button(f.t, &k("prev"), "Previous", &icons::PREV, true).on_press(|s: &mut App| s.previous()))
         // Dimmed until there is sound, so a slow start doesn't look like silence.
-        .child(primary(f.t, &k("play"), label, i).opacity(if s.playback.is_loading() || s.library.waiting { 0.5 } else { 1.0 }).on_press(|s: &mut App| s.toggle()))
+        .child(primary(f.t, &k("play"), label, i).opacity(if s.playback.is_loading() || s.waiting { 0.5 } else { 1.0 }).on_press(|s: &mut App| s.toggle()))
         .child(button(f.t, &k("next"), "Next", &icons::NEXT, true).on_press(|s: &mut App| s.change(Change::Next)))
         .child(toggle(f.t, &k("lyrics"), "Lyrics", &icons::LYRICS, s.shows_lyrics()).on_press(|s: &mut App| {
             if s.open { s.show(Side::Lyrics) } else { (s.open, s.side) = (true, Side::Lyrics) }

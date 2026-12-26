@@ -78,7 +78,7 @@ layer OnlyArtists: http.Client needs { http.Client, http.ClientStubCtrl } {
 test "an artist has songs, albums and singles, but no videos" {
     provide { http.Client.Stub(.empty()), OnlyArtists } {
         answers("browse", ARTIST_REPLY)
-        http.ClientStubCtrl.on_get("/no", 503, "")
+        http.ClientStubCtrl.on_get("/no", 404, "")
         let page = open("UCx")?
         assert page.title == "Mac Miller" && page.info == "38.5M monthly audience" && page.art.ends_with("-p-l90-rj")
         // The names from the page itself have to do.
@@ -88,6 +88,14 @@ test "an artist has songs, albums and singles, but no videos" {
         let first = page.shelves[0].links[0].clone()
         assert first.title == "The Divine Feminine Live" && first.by == "Mac Miller" && first.info == "2026"
         assert page.shelves[0].all == .Some("MPADUC52ZqHVQz5OoGhvbWiRal6g?of-albums%3D")
+    }
+}
+
+test "an artist whose songs can't be asked for now isn't a page with a few of them" {
+    provide { http.Client.Stub(.empty()), OnlyArtists } {
+        answers("browse", ARTIST_REPLY)
+        http.ClientStubCtrl.on_get("/no", 503, "")
+        assert (try open("UCx")).err() is .Some(.Network { .. })
     }
 }
 

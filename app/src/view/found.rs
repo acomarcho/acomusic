@@ -10,7 +10,7 @@ const WORDS: f32 = HIT + M;
 /// What the second line under a picture says: among a mix which kind it is, or who made it, or on that one's own page
 /// only when.
 #[derive(Clone, Copy, PartialEq)]
-enum Under { Kind, Maker, Year }
+enum Under { Kind, Maker, Year, Nothing }
 
 /// The kinds of results to choose from. Only once there is a search they are about.
 pub(super) fn tabs(s: &App, f: &Frame) -> El {
@@ -77,6 +77,9 @@ fn link_grid(f: &Frame, count: usize, under: Under, link: impl Fn(&App, usize) -
         move |s: &App, i| link(s, i).map_or_else(el, |x| tile(s, &f, x, size, under))).virtual_overscan(1.0, 0.5)
 }
 
+/// One in the library, among the albums.
+pub(super) fn link_tile(s: &App, f: &Frame, link: &Link, size: f32) -> El { tile(s, f, link, size, Under::Nothing) }
+
 /// A playlist, an album or an artist.
 fn tile(s: &App, f: &Frame, link: &Link, size: f32, under: Under) -> El {
     let kind = match link.leads() { Leads::Artist => "Artist", Leads::Album => "Album", _ => "Playlist" };
@@ -84,6 +87,7 @@ fn tile(s: &App, f: &Frame, link: &Link, size: f32, under: Under) -> El {
         Under::Kind => line(&[kind, &link.by]),
         Under::Maker => line(&[&link.by, &link.info]),
         Under::Year => link.info.clone(),
+        Under::Nothing => String::new(),
     };
     let opens = link.clone();
     col().key(format!("link-{}", link.id)).role("button").label(format!("{}, {kind}", link.title)).focusable(true).w(size).gap(S)
@@ -213,8 +217,9 @@ fn top(s: &App, f: &Frame, v: &Visit, open: Option<&Opened>) -> El {
         Some(open) if v.link.leads() != Leads::Artist => facts(f, &info, open.total.max(open.songs.len()), open.next.is_none().then_some(&open.songs)),
         _ => facts(f, &info, 0, None),
     };
-    let link = Link { art: either(&v.link.art, |x| &x.art), ..v.link.clone() };
-    let art = portrait(s, f, if v.link.art.is_empty() { &link } else { &v.link }, hero_size(f));
+    // The page may have another picture, but the one from before is there already.
+    let art = if v.link.art.is_empty() { open.map_or("", |x| &x.art) } else { &v.link.art };
+    let art = portrait(s, f, &Link { art: art.to_owned(), ..v.link.clone() }, hero_size(f));
     hero(f, art, title, &either(&v.link.by, |x| &x.by), facts, buttons(s, f, v, open))
 }
 

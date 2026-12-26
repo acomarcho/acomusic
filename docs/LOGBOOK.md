@@ -760,3 +760,29 @@ Anyone can make all downloads, without the computers they were first made on.
 - The `rune` command builds with the default Rust, whatever that is. On GitHub it was another version, without the Android parts. The build scripts now set the version for everything they start.
 - Rune refuses a signing key without its name. We sign the APK ourselves at the end, so only that step gets the key.
 - A fresh computer needs `blood pkg fetch` before the core builds. Here it had been done long ago.
+
+# Playlists, albums and artists of YouTube (2026-12-26)
+
+## Goal
+Search only found songs. Now it also finds albums, artists, playlists and videos. Each opens a page to play, shuffle, save and keep offline.
+
+## What YouTube sends
+One real reply of each kind was recorded, and everything is built and tested on those (`app/fixtures/youtube.json`, `core/yt/lists_replies_tests.blood`).
+- A search without a filter gives the best matches of all kinds, but songs come without their length and there is no second page.
+- The page of an album lists its music videos: other files, with other ids than the same songs in a search. Its audio playlist (`OLAK5uy_...`) has the right ones.
+- A playlist comes in pages of 100, each with a token for the next. Songs that can't be played any more are left out by YouTube.
+- An artist has five top songs, a list with all of them, and shelves of albums and singles.
+
+## Decisions
+1. **What a search shows.** Compared: one mixed list (no lengths, no second page, so no endless list as before), a filter button that opens a menu (hides the feature), tabs. Tabs won: All, Albums, Artists, Playlists, Videos. "All" is a row of best matches above the same endless songs. Podcasts and profiles are left out.
+2. **How a saved list lives in the library.** Compared: a link that is fetched each time (nothing to see without a network, can't be edited), a link that is kept in step with YouTube (what wins when someone edited their copy?), one of our own albums. The last won: everything an album can do works, also export. It is a copy of that moment. `from` holds the list's id, so saving again finds the copy, however it is called by then.
+3. **How a long list plays.** Compared: get all pages before the music begins (up to many seconds), only play what is in view (a surprise after 100 songs), start at once and let the rest come. In the last one the queue, an album and an open page each remember the token of what is missing. One loader asks for it, and everyone who waits for that token takes the songs. The token is saved, so it goes on after a restart. If a page can't be had, what is here plays on, and the app tries again after 1, 3, 10 and then every 60 s. If YouTube says the page is gone, the list ends there and a message says so.
+4. **Artists** are bookmarks in the library, round, and not albums: an artist has no end and changes without us. Their top songs and every release can be saved.
+5. **Keeping a list offline also puts it in the library**, because without a network only the library opens. A message says so.
+6. **Shuffle** starts a list in a random order. Songs that come later are mixed in among those still to be heard.
+7. A list where all songs have the same cover shows numbers instead, and names the artist only where it isn't the one on top.
+8. A song that is twice in a list is there once. Rows, joining and leaving all go by the song's id.
+
+## Lessons
+- The add sheet is centred, so its rows move with the number of albums. `scripts/mac/offline.txt` had pressed "Add to queue" instead of "Offline".
+- Two buttons called "Play" or "Search" on one page confuse a screen reader, and our Android tests. The page says "Play all", the box "Search music".

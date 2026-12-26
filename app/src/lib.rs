@@ -100,6 +100,8 @@ pub struct App {
     /// The page of a list that is on its way for the library, and how many tries in a row brought nothing.
     loading: Option<String>,
     tries: usize,
+    /// The music ran out before the rest of its list came, and goes on with that.
+    pub waiting: bool,
     pub history_query: TextEdit,
     pub history: Vec<Play>,
     pub album_title: TextEdit,
@@ -168,6 +170,7 @@ impl App {
             past: false,
             landed: false,
             loading: None,
+            waiting: false,
             tries: 0,
             history_query: TextEdit::new(""),
             history: vec![],
@@ -223,10 +226,13 @@ impl App {
         self.playback.set_tune(acomusic_stretch::Tune { pitch: (semitones as f64 / 12.0).exp2(), speed: percent as f64 / 100.0 }, &self.handle);
         self.save_songs();
         self.follow_lists();
+        self.waiting = !start && (self.waiting || matches!(change, Change::Next | Change::Ended));
         if start { self.start() }
         else if self.playback.is_empty() { self.playback.secs = self.song().map_or(0.0, |x| x.secs as f64) }
         // Another song may come next now.
         if self.playback.is_whole() { self.ready_next() }
+        if self.waiting && self.library.at.is_some_and(|at| at + 1 < self.library.queue.len()) { return self.try_change(Change::Next) }
+        self.waiting &= self.library.rest.is_some();
         Ok(())
     }
 
@@ -245,6 +251,7 @@ impl App {
             let on = self.playback.on;
             self.change(Change::Next);
             self.playback.on = on;
+            self.waiting &= on;
         }
         if !trouble.refused && waits { self.change(Change::Missing) }
     }
@@ -263,6 +270,7 @@ impl App {
         self.turned = true;
         self.past = false;
         self.detour = false;
+        self.landed = matches!(page, Page::Album(_));
         self.open = false;
         self.sure = false;
         self.clearing = None;
@@ -441,7 +449,10 @@ impl App {
         });
     }
 
-    pub fn seek(&mut self, secs: f64) { self.playback.seek(secs, &self.handle) }
+    pub fn seek(&mut self, secs: f64) {
+        self.waiting = false;
+        self.playback.seek(secs, &self.handle)
+    }
 
     /// Puts the current song in the history once enough of it was heard.
     fn note_play(&mut self) {
@@ -459,6 +470,7 @@ impl App {
     /// Play or pause. After a restart nothing is loaded yet, so the first press loads the song. A song
     /// that broke off picks up where it was.
     pub fn toggle(&mut self) {
+        self.waiting = false;
         if std::mem::take(&mut self.stopped) { self.noted = false }
         if self.playback.has_failed() || self.playback.is_empty() { self.play_from(self.playback.time()) }
         else { self.playback.toggle(&self.handle) }

@@ -37,7 +37,12 @@ pub enum StoreError {
     Io
     /// A saved file couldn't be read. It now ends in `.damaged`, and the next call starts a new one.
     Damaged
+    /// The change would make the library larger than [[LIBRARY_MAX]].
+    Full
 }
+
+/// The app reads the library in one piece of up to 8 MB.
+const LIBRARY_MAX: u64 = 6_000_000
 
 fn load<T: std.Json>(path: str, move empty: T) -> T needs { std.sys.Fs } fails { StoreError } {
     try {
@@ -53,8 +58,9 @@ fn load<T: std.Json>(path: str, move empty: T) -> T needs { std.sys.Fs } fails {
     }
 }
 
-fn save<T: std.Json>(path: str, value: T) needs { std.sys.Fs } fails { StoreError } {
-    let text = std.json.encode(value)
+fn save<T: std.Json>(path: str, value: T) needs { std.sys.Fs } fails { StoreError } { write(path, std.json.encode(value))? }
+
+fn write(path: str, text: str) needs { std.sys.Fs } fails { StoreError } {
     try { std.sys.Fs.write_atomic(path, std.bytes.of_str(text))? } catch { std.sys.IoError { .. } => fail .Io }
 }
 
@@ -62,11 +68,15 @@ pub fn load_state(dir: str) -> State needs { std.sys.Fs } fails { StoreError } {
     load(std.path.join(dir, "library.json"), State {})?
 }
 
+fn size_of(path: str) -> u64 needs { std.sys.Fs } { (std.sys.Fs.stat(path) ?? return 0).len }
+
 pub fn save_state(dir: str, s: State) needs { std.sys.Fs } fails { StoreError } {
     let path = std.path.join(dir, "library.json")
-    try { save(path, s)? } catch {
+    let text = std.json.encode(s)
+    if text.len() > LIBRARY_MAX && text.len() > size_of(path) { fail .Full }
+    try { write(path, text)? } catch {
         // Likely a full disk, and cached songs can go.
-        StoreError.Io => { if tidy(dir, s, "", 0) > 0 { save(path, s)? } else { fail .Io } }
+        StoreError.Io => { if tidy(dir, s, "", 0) > 0 { write(path, text)? } else { fail .Io } }
         _ => ?
     }
 }

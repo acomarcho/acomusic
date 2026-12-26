@@ -186,39 +186,46 @@ impl App {
         let Some(visit) = self.visits.last_mut() else { return };
         if matches!(visit.more, Load::Busy) { return }
         visit.more = Load::Busy;
-        // It comes for the queue or an album already. After a failure that takes its time, and someone asks for it now.
+        // It comes for the queue or an album already, but after a failure that takes its time.
         if self.loading.as_ref() == Some(&next) && self.tries == 0 { return }
         let handle = self.handle.clone();
         std::thread::spawn(move || {
             let page = core::rest(&next);
-            handle.update(move |s, _| s.rest_came(&next, page));
+            handle.update(move |s, _| { s.rest_came(&next, page); });
         });
     }
 
     /// Goes on with the lists in the library whose songs aren't all here yet, one page after the other.
     pub fn follow_lists(&mut self) {
-        if self.loading.is_some() { return }
         let library = &self.library;
         let Some(next) = library.rest.clone().or_else(|| library.albums.iter().find_map(|a| a.rest.clone())) else { return };
+        if self.loading.is_some() {
+            // Another list needn't sit out the wait of one that failed.
+            if self.tries == 0 || self.loading.as_ref() == Some(&next) { return }
+            self.tries = 0;
+        }
         self.loading = Some(next.clone());
         let (tries, handle) = (self.tries, self.handle.clone());
         std::thread::spawn(move || {
             let page = core::rest(&next);
-            let failed = page.as_ref().is_err_and(|t| !t.refused);
+            let (tell, told) = std::sync::mpsc::channel();
+            let at = next.clone();
             handle.update(move |s, _| {
-                s.tries = if failed { tries + 1 } else { 0 };
-                s.rest_came(&next, page);
+                let taken = s.rest_came(&at, page);
+                if s.loading.as_ref() == Some(&at) { s.tries = if taken { 0 } else { tries + 1 } }
+                tell.send(taken).ok();
             });
-            std::thread::sleep(if failed { player::wait(tries) } else { PAUSE });
-            handle.update(|s, _| {
+            std::thread::sleep(if told.recv().unwrap_or(true) { PAUSE } else { player::wait(tries) });
+            handle.update(move |s, _| if s.loading.as_ref() == Some(&next) {
                 s.loading = None;
                 s.follow_lists();
             });
         });
     }
 
-    /// The songs of a list after `at` came, or why not. For the queue, for albums and for open pages.
-    fn rest_came(&mut self, at: &str, page: Result<Found, Trouble>) {
+    /// The songs of a list after `at` came, or why not. For the queue, for albums and for open pages. False when it is
+    /// worth another try.
+    fn rest_came(&mut self, at: &str, page: Result<Found, Trouble>) -> bool {
         for visit in &mut self.visits {
             let Load::Ready(open) = &mut visit.page else { continue };
             if open.next.as_deref() != Some(at) { continue }
@@ -234,14 +241,17 @@ impl App {
             };
         }
         let at = at.to_owned();
-        if self.library.rest.as_ref() != Some(&at) && self.library.albums.iter().all(|a| a.rest.as_ref() != Some(&at)) { return }
-        match page {
-            Ok(page) => self.change(Change::Arrived { at, songs: page.songs, next: page.next }),
+        if self.library.rest.as_ref() != Some(&at) && self.library.albums.iter().all(|a| a.rest.as_ref() != Some(&at)) { return true }
+        let done = page.and_then(|page| self.try_change(Change::Arrived { at: at.clone(), songs: page.songs, next: page.next }));
+        match done {
+            Ok(()) => true,
+            // YouTube doesn't have it any more, or the library is full. The list ends here.
             Err(trouble) if trouble.refused => {
                 self.change(Change::Arrived { at, songs: vec![], next: None });
                 self.say("the rest of a list couldn't be loaded".into());
+                true
             }
-            Err(_) => {}
+            Err(_) => false,
         }
     }
 
@@ -283,7 +293,7 @@ impl App {
     pub fn open_saved(&mut self) {
         let Some(id) = self.saved_as().map(|a| a.id) else { return };
         self.go(Page::Album(id));
-        (self.detour, self.landed) = (true, true);
+        self.detour = true;
     }
 
     /// A tab of the app. It opens where it was left, and a second press leads to its first page.

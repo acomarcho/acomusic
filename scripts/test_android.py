@@ -706,7 +706,7 @@ def saving_survives_being_let_go_a_kill_a_lost_network_and_home():
     forget_songs()
     tap("Library", "Champloo", "Keep offline")
     until("a song on its way", lambda: ".part" in folder(), 20)
-    tap("Remove from this device")
+    tap("Stop and remove from this device")
     time.sleep(3)
     # A piece that is on its way still comes, and goes then.
     until("nothing left of it", lambda: not library()["kept"] and not re.search(r"\.(part|m4a|lyrics)", folder()), 15)

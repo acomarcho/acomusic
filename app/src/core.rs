@@ -130,9 +130,8 @@ pub struct Library {
     pub queue: Vec<Song>,
     pub at: Option<usize>,
     pub repeat: Repeat,
-    /// Asks for the songs of the playing list that aren't here yet, and whether the music ran out before they came.
+    /// Asks for the songs of the playing list that aren't here yet.
     pub rest: Option<String>,
-    pub waiting: bool,
     pub albums: Vec<Album>,
     pub artists: Vec<Link>,
     /// What was searched for, newest first.
@@ -461,7 +460,6 @@ pub fn apply(change: &Change) -> Result<(Library, bool), Trouble> {
                 _ => Repeat::Off,
             },
             rest: maybe(queue, "rest"),
-            waiting: yes(queue, "waiting"),
             artists: list(state.get("artists")?, Link::read),
             albums: list(state.get("albums")?, |a| Some(Album {
                 id: a.get("id")?.as_u64()?,
