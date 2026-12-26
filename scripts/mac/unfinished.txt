@@ -1,0 +1,26 @@
+# The music waits for the rest of its list. The panel shows it as on, and one press of the pause key ends the wait.
+album 0
+keep
+until saved
+network off
+unfinished
+until playing 0
+close
+seek-end 2
+until waiting
+icon left
+wait 1
+aim panel
+shot waits.png
+key pause
+wait 0.7
+shot stopped.png
+wait 1.5
+# From the panel's own button.
+seek-end 2
+toggle
+until playing 0
+until waiting
+click 160 134
+wait 1.5
+quit

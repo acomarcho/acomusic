@@ -20,7 +20,7 @@ pub static CUT: AtomicBool = AtomicBool::new(false);
 
 /// What the script's thread needs to know about the app.
 #[derive(Default, Clone)]
-struct Seen { at: Option<usize>, playing: bool, loading: bool, over: bool, pos: f64, lyrics: bool, found: bool, opened: bool, saved: bool }
+struct Seen { at: Option<usize>, playing: bool, loading: bool, waiting: bool, over: bool, pos: f64, lyrics: bool, found: bool, opened: bool, saved: bool }
 
 fn arg(name: &str) -> Option<String> {
     let args = rune::extra_args();
@@ -89,7 +89,7 @@ pub fn attach(app: rune::App<App>, handle: AppHandle<App>) -> rune::App<App> {
 fn look(s: &App) -> Seen {
     let p = &s.playback;
     Seen {
-        at: s.library.at, playing: p.is_playing() && !p.is_loading(), loading: p.is_loading(),
+        at: s.library.at, playing: p.is_playing() && !p.is_loading(), loading: p.is_loading(), waiting: s.waiting,
         pos: p.time(), lyrics: matches!(s.lyrics(), Some(Ok(_))),
         found: matches!(&s.results(s.tab).found, Load::Ready(r) if !r.songs.is_empty() || !r.links.is_empty()),
         opened: s.opened().is_some_and(|x| !x.songs.is_empty()),
@@ -108,7 +108,7 @@ fn watch(handle: AppHandle<App>, seen: Arc<Mutex<Seen>>, note: impl Fn(&str) + C
         handle.update_if(move |s, _| {
             let (p, now) = (&s.playback, look(s));
             if i % 5 == 0 {
-                let state = if p.has_failed() { "failed" } else if now.loading { "loading" } else if now.playing { "playing" } else { "still" };
+                let state = if s.waiting { "waiting" } else if p.has_failed() { "failed" } else if now.loading { "loading" } else if now.playing { "playing" } else { "still" };
                 let line = match (s.lyrics(), s.line()) {
                     (Some(Ok(l)), Some(n)) => format!("  line {n} due {:.1}s", l.lines[n].0 as f64 / 1000.0),
                     _ => String::new(),
@@ -123,7 +123,7 @@ fn watch(handle: AppHandle<App>, seen: Arc<Mutex<Seen>>, note: impl Fn(&str) + C
     });
 }
 
-/// `playing N`: song N plays and its position moves. `still`: nothing plays. `lyrics`, `found`: they
+/// `playing N`: song N plays and its position moves. `still`: nothing plays. `waiting`: for more of a list. `lyrics`, `found`: they
 /// arrived. `opened`: so did the songs of the page in view. `saved`: every song to keep is there. `over`: the queue played to its end.
 fn until(seen: &Mutex<Seen>, what: &str) -> Option<String> {
     let began = Instant::now();
@@ -132,6 +132,7 @@ fn until(seen: &Mutex<Seen>, what: &str) -> Option<String> {
         let s = seen.lock().unwrap().clone();
         let done = match what.split_once(' ') {
             Some(("playing", n)) => s.playing && s.pos > 0.2 && s.at == Some(n.parse().expect("a number")),
+            _ if what == "waiting" => s.waiting,
             _ if what == "still" => !s.playing && !s.loading,
             _ if what == "found" => s.found,
             _ if what == "opened" => s.opened,
@@ -203,6 +204,11 @@ fn act(s: &mut App, tx: &mut Tx, app: &AppHandle<App>, window: Option<u32>, cmd:
         }
         // The same calls the buttons make.
         "album" => s.change(Change::PlayList(Source::Album(s.library.albums[0].id), n())),
+        // The song alone, as the first of a made-up list. After `network off` the rest never comes.
+        "unfinished" => {
+            let songs = s.library.queue[..1].to_vec();
+            s.change(Change::PlayFound { id: "VLx".into(), songs, next: Some("x".into()), at: 0, mix: false });
+        }
         "toggle" => s.toggle(),
         // The queue from the prepared library.
         "play" => s.change(Change::Jump(0)),
