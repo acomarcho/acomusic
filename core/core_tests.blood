@@ -43,6 +43,8 @@ test "recent searches come back newest first, once each" {
         let _ = call("d", r#"{"op":"searched","query":"e"}"#)
         let _ = call("d", r#"{"op":"forget_search","query":"c"}"#)
         assert load_state("d")?.searches == ["e", "d", "b", "a", "Nujabes"]
+        let _ = call("d", r#"{"op":"forget_searches"}"#)
+        assert load_state("d")?.searches == []
     }
 }
 

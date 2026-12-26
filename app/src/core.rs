@@ -266,6 +266,7 @@ pub enum Change {
     /// This search found something. Or it should no longer be offered.
     Searched(String),
     ForgetSearch(String),
+    ForgetSearches,
 }
 
 impl Change {
@@ -297,6 +298,7 @@ impl Change {
             Change::RemoveSong(id, song) => json!({ "op": "remove_song", "album": *id, "song": song.as_str() }),
             Change::Searched(query) => json!({ "op": "searched", "query": query.as_str() }),
             Change::ForgetSearch(query) => json!({ "op": "forget_search", "query": query.as_str() }),
+            Change::ForgetSearches => json!({ "op": "forget_searches" }),
             Change::Keep(songs) => json!({ "op": "keep", "songs": all(songs) }),
             Change::LetGo(ids) => json!({ "op": "let_go", "ids": ids }),
             Change::Import(text) => json!({ "op": "import", "text": text.as_str() }),

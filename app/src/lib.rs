@@ -118,6 +118,8 @@ pub struct App {
     pub closing: Option<f64>,
     /// The first press on an album's delete button, waiting for the second.
     pub sure: bool,
+    /// When the first press on the button that clears the recent searches was. It waits a moment for the second.
+    pub clearing: Option<Instant>,
     /// Songs in a row that YouTube refused, so a queue of them can't loop forever.
     pub refused: usize,
     covers: ImageCache,
@@ -171,6 +173,7 @@ impl App {
             layers: 0,
             closing: None,
             sure: false,
+            clearing: None,
             refused: 0,
             held: RefCell::default(),
             drawn: RefCell::default(),
@@ -244,6 +247,7 @@ impl App {
         self.page = page;
         self.open = false;
         self.sure = false;
+        self.clearing = None;
         self.picked.clear();
         match page {
             Page::History => self.find_history(),
@@ -623,6 +627,15 @@ fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
             Some(left) => tx.wake_after(left),
             None => {
                 s.notice = None;
+                news = true;
+            }
+        }
+    }
+    if let Some(since) = s.clearing {
+        match NOTICE.checked_sub(since.elapsed()) {
+            Some(left) => tx.wake_after(left),
+            None => {
+                s.clearing = None;
                 news = true;
             }
         }

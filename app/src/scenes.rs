@@ -105,6 +105,10 @@ const DOWN: &str = "can't reach YouTube";
 pub const ALL: &[(&str, fn(&mut App))] = &[
     ("empty", |_| {}),
     ("recent", |s| for query in ["florin", "samurai champloo", "nujabes feather"] { s.change(Change::Searched(query.into())) }),
+    ("recent-clear", |s| {
+        for query in ["florin", "samurai champloo", "nujabes feather"] { s.change(Change::Searched(query.into())) }
+        s.clearing = Some(std::time::Instant::now());
+    }),
     ("busy", |s| s.results = Load::Busy),
     ("results", results),
     ("playing", playing),
