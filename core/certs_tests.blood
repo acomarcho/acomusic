@@ -1,0 +1,64 @@
+namespace acomusic.certs
+
+fn mac() -> std.sys.RootSource { .Der { certs: [[1, 2, 3], [4]], ca_only: true, denied: [[5, 6]] } }
+
+test "the app gives back the whole list, with what is blocked" {
+    assert unpack(pack(mac()).view_of()) == .Some(mac())
+    let plain: std.sys.RootSource = .Der { certs: [[1]] }
+    assert unpack(pack(plain).view_of()) == .Some(plain)
+}
+
+test "a list that isn't whole is no list" {
+    let good = pack(mac())
+    for n in 0..good.len() { assert unpack(good.view_of()[0..n]) is .None }
+    good.push(0)
+    assert unpack(good.view_of()) is .None
+    assert unpack([9, 1, 0, 0, 0, 0]) is .None
+    // Says it holds four billion.
+    assert unpack([1, 1, 255, 255, 255, 255]) is .None
+    // Trusting nobody would turn every server down.
+    assert unpack(pack(.Der { certs: [] }).view_of()) is .None
+}
+
+test "only the kind that is slow to read is held" {
+    assert pack(.Pem { bytes: std.bytes.Bytes.from_vec([1, 2, 3]) }).is_empty()
+}
+
+/// Refuses the certificate of one server and can't reach another.
+layer Picky: http.Client needs { http.Client } {
+    fn open(req: http.ClientRequest) -> http.OpenedResponse fails { http.ClientError } {
+        if req.url.contains("bad.test") {
+            fail .Request { method: .Get, url: req.url.clone(), kind: .Tls { kind: .UnknownCa, detail: "" } }
+        }
+        if req.url.contains("gone.test") { fail .Request { method: .Get, url: req.url.clone(), kind: .Connect { detail: "" } } }
+        if req.url.contains("cut.test") { fail .Request { method: .Get, url: req.url.clone(), kind: .Tls { kind: .Closed, detail: "" } } }
+        http.Client.open(req)?
+    }
+    ..
+}
+
+test "a refused certificate is noticed, also when the caller goes on without that answer" {
+    provide { http.Client.Stub(.empty()), Picky, Watch } {
+        http.ClientStubCtrl.on_get("/a", 200, "fine")
+        assert (try acomusic.yt.send(http.ClientRequest.get("https://good.test/a"), "")).is_ok()
+        assert (try acomusic.yt.send(http.ClientRequest.get("https://gone.test/a"), "")).is_err()
+        assert (try acomusic.yt.send(http.ClientRequest.get("https://cut.test/a"), "")).is_err()
+        assert !Refused.any()
+        assert (try acomusic.yt.send(http.ClientRequest.get("https://bad.test/a"), "")).is_err()
+        assert (try acomusic.yt.send(http.ClientRequest.get("https://good.test/a"), "")).is_ok()
+        assert Refused.any()
+    }
+}
+
+test "what needs no network answers the same with any list" {
+    let ask = "{\"op\":\"nothing\"}"
+    let want = "{\"err\":\"bad request\"}"
+    let lists: Vec<Vec<u8>> = [[], [9, 9], pack(mac())]
+    for list in lists {
+        let out = std.bytes.Bytes.zeroed(64)
+        let n = acomusic.acomusic_call([], std.bytes.of_str(ask), list.view_of(), mut out.slice_mut(0, 64))
+        assert n == want.len().to_i64()
+        assert out.to_str_range(0, want.len())? == want
+        assert acomusic.acomusic_fetch(std.bytes.of_str("no link"), list.view_of(), mut out.slice_mut(0, 64)) == 0
+    }
+}

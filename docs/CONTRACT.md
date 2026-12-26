@@ -1,15 +1,18 @@
 # Blood core <-> Rust app contract
 
-The core is a C library with two functions (`core/`). Strings are UTF-8 JSON.
+The core is a C library with three functions (`core/`). Strings are UTF-8 JSON.
 
 ```c
-int64_t acomusic_call(const uint8_t *dir, size_t, const uint8_t *req, size_t, uint8_t *out, size_t cap);
-int64_t acomusic_fetch(const uint8_t *url, size_t, uint8_t *out, size_t cap);   // cover art bytes
-// > 0: bytes written.  < 0: `out` is too small, needs -n.  0: failed or trapped.
+int64_t acomusic_call(const uint8_t *dir, size_t, const uint8_t *req, size_t, const uint8_t *certs, size_t, uint8_t *out, size_t cap);
+int64_t acomusic_fetch(const uint8_t *url, size_t, const uint8_t *certs, size_t, uint8_t *out, size_t cap);   // cover art bytes
+int64_t acomusic_certs(uint8_t *out, size_t cap);   // Mac only: the certificates the system trusts and blocks
+// > 0: bytes written.  < 0: `out` is too small, needs -n.  0: failed or trapped.  INT64_MIN: see `certs`.
 ```
 
+`certs` is what `acomusic_certs` gave, or nothing. macOS takes 0.2 s to say which certificates it trusts, one request at a time, so the Mac app asks once, keeps the answer in memory and hands it back with each request that uses the network. The app never looks inside. With nothing, or something it can't read, the core asks the system itself, as it always does on Android and Linux. `INT64_MIN` means that a server's certificate was refused with this list: ask again without it. The app reads the list again after that, and in the background when a request finds it more than an hour old. Until then a certificate that the user blocks while the app is open is still accepted.
+
 `dir` is the folder for saved files. The library holds no state between calls, so any thread may call it.
-Never retry a change after a negative return: it has already been applied. Pass a big buffer instead.
+Never retry a change after a negative return (a change never ends in `INT64_MIN`): it has already been applied. Pass a big buffer instead.
 
 Request: `{"op":"search", ...}`. Reply: `{"ok":...}` or `{"err":"short message"}`.
 

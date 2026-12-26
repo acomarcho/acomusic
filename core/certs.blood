@@ -1,0 +1,87 @@
+/// The certificates a Mac trusts. Asking macOS for them takes 0.2 s, so the app asks once and hands them
+/// back with each request. Here they are only read: the core still keeps nothing between calls.
+namespace acomusic.certs
+
+const FORMAT: u8 = 1
+
+/// `src` as bytes for [[unpack]]. Nothing for the kind other systems use, which is quick to read.
+fn pack(src: std.sys.RootSource) -> Vec<u8> {
+    let .Der { certs, ca_only, denied } = src else { return [] }
+    let out = std.bytes.Bytes.new()
+    out.push_byte(FORMAT)
+    out.push_byte(if ca_only { 1 } else { 0 })
+    // Without those the user has blocked, a blocked one would be trusted again.
+    push_all(mut out, certs)
+    push_all(mut out, denied)
+    out.into_vec()
+}
+
+/// Nothing when `bytes` aren't a whole list, and then the system is asked as if there were none.
+fn unpack(bytes: [u8]) -> Option<std.sys.RootSource> {
+    let r = std.bytes.Reader.new(bytes)
+    if r.u8()? != FORMAT { return .None }
+    let ca_only = r.bool()?
+    let certs = take_all(mut r)?
+    let denied = take_all(mut r)?
+    if certs.is_empty() || !r.is_empty() { return .None }
+    .Some(.Der { certs: move certs, ca_only, denied: move denied })
+}
+
+priv fn push_all(mut out: std.bytes.Bytes, all: Vec<Vec<u8>>) {
+    out.push_u32_le(all.len().to_u32())
+    for one in all {
+        out.push_u32_le(one.len().to_u32())
+        out.push_bytes(one.view_of())
+    }
+}
+
+priv fn take_all(mut r: std.bytes.Reader) -> Option<Vec<Vec<u8>>> {
+    let out: Vec<Vec<u8>> = []
+    for _ in 0..r.u32_le()? {
+        let n = r.u32_le()?.to_u64()
+        let one: Vec<u8> = []
+        one.push_bytes(r.take(n)?)
+        out.push(move one)
+    }
+    .Some(move out)
+}
+
+/// `list` in place of the system's certificates.
+layer Held(list: std.sys.RootSource): std.sys.TlsRoots {
+    fn system_roots() -> std.sys.RootSource { list.clone() }
+}
+
+/// A connection that broke while it was being secured says nothing about the certificate.
+priv fn about_certificate(kind: http.TlsErrorKind) -> bool {
+    match kind {
+        .BadCert | .UnknownCa | .HostnameMismatch | .Expired => true
+        .Disabled | .Handshake | .Protocol | .Closed => false
+    }
+}
+
+service Refused {
+    /// Whether a server's certificate was turned down since the start of this call.
+    fn any() -> bool;
+}
+
+/// Passes everything on and remembers whether a certificate was refused.
+layer Watch: http.Client, Refused needs { http.Client } {
+    let seen: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
+    fn any() -> bool { seen.load(.Relaxed) }
+    fn open(req: http.ClientRequest) -> http.OpenedResponse fails { http.ClientError } {
+        match move (try http.Client.open(req)) {
+            .Ok(r) => r
+            .Err(e) => {
+                if e is .Request { kind: .Tls { kind, .. }, .. } && about_certificate(kind) { seen.store(true, .Relaxed) }
+                fail e
+            }
+        }
+    }
+    fn read_body(mut handle: http.BodyHandle, max_bytes: u64) -> http.ClientBodyChunk fails { http.ClientError } {
+        http.Client.read_body(mut handle, max_bytes)?
+    }
+    fn close_body(move handle: http.BodyHandle) fails { http.ClientError } { http.Client.close_body(move handle)? }
+    fn execute_all(reqs: [http.ClientRequest], max_in_flight: u64) -> Vec<Result<http.ClientResponse, http.ClientError>> {
+        http.Client.execute_all(reqs, max_in_flight)
+    }
+}
