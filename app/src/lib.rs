@@ -5,6 +5,7 @@ mod apple;
 #[cfg(any(target_os = "macos", test))]
 mod certs;
 mod core;
+mod covers;
 #[cfg(feature = "drive")]
 mod drive;
 mod icons;
@@ -134,12 +135,12 @@ impl App {
         #[cfg(target_os = "macos")]
         core::CERTS.refresh();
         let dirs = rune::dirs::AppDirs::new("dev.acomusic.app");
-        core::set_data_dir(dirs.map(|d| d.data().to_path_buf()).unwrap_or_else(|| ".".into()));
+        core::set_data_dir(dirs.as_ref().map(|d| d.data().to_path_buf()).unwrap_or_else(|| ".".into()));
         let (wake, look) = (handle.clone(), handle.clone());
         #[cfg(target_os = "android")]
         phone::attach(handle.clone());
         let mut app = App {
-            covers: ImageCache::new(Arc::new(move || wake.update_if(|_, _| true))),
+            covers: covers::open(dirs.as_ref().map(|d| d.cache()), move || wake.update_if(|_, _| true)),
             handle,
             library: Library::default(),
             page: Page::default(),
@@ -530,7 +531,7 @@ impl App {
         l.lines.partition_point(|(ms, _)| *ms <= now).checked_sub(1)
     }
 
-    /// Cover art at `size` points, or `None` until it arrives. Kept while the app runs.
+    /// Cover art at `size` points, or `None` until it arrives.
     pub fn art(&self, song: &Song, size: f32, scale: f32) -> Option<rune::Pixels> {
         if song.art.is_empty() { return None }
         // Google resizes covers on request, so a list row doesn't download the big one.
@@ -550,14 +551,8 @@ impl App {
         }
         let (image, _) = held.entry(key).or_insert_with(|| {
             let url = song.art.replace("=w544-h544", &format!("=w{px}-h{px}"));
-            let id = rune::image::cache_key(&url);
             let file = self.library.saved.contains(&song.id).then(|| core::cover_file(&song.id));
-            let image = self.covers.fetch_keyed_scaled(id, px as f32, 1.0, move |max| {
-                match file.and_then(|f| std::fs::read(f).ok()) {
-                    Some(bytes) => Ok(bytes.into()),
-                    None => core::fetch(&url, max.min(4 << 20)).map(Into::into).map_err(rune::ImageError),
-                }
-            });
+            let image = covers::load(&self.covers, url, px, file, core::fetch);
             (image, Instant::now())
         });
         image.size().is_some().then(|| image.pixels().clone())
