@@ -795,12 +795,12 @@ One real reply of each kind was recorded, and everything is built and tested on 
 | Blood core | 119 of 119, 13 of them about playing, saving and keeping lists, 9 about YouTube's replies |
 | Rust tests | 59 of 59 |
 | Button tests, headless | 61 of 61 |
-| Android emulator, all normal cases | 15 of 15. Two only failed on a button's new label, and pass since the test knows it |
+| Android emulator, all normal cases | each of the 15 passes, but not in one run: 14 passed together, and the last one, which looked for a button's old label, passed by itself after its fix |
 | Android emulator, real YouTube | playlist of 77 songs shuffled, an artist's 112 top songs from two pages, an album of 26 kept and played without a network after a restart |
 | Mac, real YouTube (`mac-drive.sh found`) | a playlist shuffled, that album kept and played without a network |
 | Mac, `mac-drive.sh` album, offline, transfer, covered, change, keep | pass |
-| Windows laptop, the `found` script | pass, 26 songs kept in 78 s |
+| Windows laptop, the `found` script | pass, 26 songs kept in 78 s. Not run again after the last two small fixes (pause from outside, double press on the plus) |
 | Playback check | Mac 3 of 3, Android 2 of 2 |
-| A change with 5,000 songs in a list | 15 to 30 ms |
+| 5,000 songs in a list | saving 23 to 32 ms, next 14 to 23 ms |
 
 Not tried: a real phone, a list of thousands of songs on the real YouTube.
