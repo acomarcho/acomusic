@@ -32,9 +32,11 @@ pub fn root(s: &App, cx: &mut Cx<App>) -> El {
     s.drop_covers();
     let (width, height) = cx.window_size();
     let [top, right, bottom, left] = cx.safe_area();
-    // The window's buttons sit on the page on a Mac, except in full screen.
-    let moves = cx.titlebar_inset() > 0.0;
-    let bar = if moves { S * 4.0 } else { 0.0 };
+    // The window's buttons sit on the page, on the left on a Mac and on the right on Windows, except in full screen.
+    let right_buttons = cx.chrome_insets().trailing > 0.0;
+    let moves = cx.titlebar_inset() > 0.0 || right_buttons;
+    // Those on the right are as tall as the title bar, and stand where a page has its own.
+    let bar = if right_buttons { TITLEBAR } else if moves { S * 4.0 } else { 0.0 };
     let f = Frame {
         t: theme(cx),
         wide: width >= WIDE,
@@ -847,6 +849,26 @@ mod tests {
                             assert!(before.get(&path).is_none_or(|was| *was == now), "{size:?}, {key}: {path} was {:?}, is {now:?}", before[&path]);
                         }
                     }
+                }
+            }
+        }
+    }
+
+    /// Windows puts its three buttons over the top right corner of the page.
+    #[test]
+    fn nothing_is_under_the_buttons_of_windows() {
+        let mut buttons = rune::ChromeInsets::default();
+        (buttons.trailing, buttons.height) = (138.0, TITLEBAR);
+        for size in [(1080.0, 760.0), (800.0, 600.0), (360.0, 560.0)] {
+            for (name, scene) in crate::scenes::ALL {
+                let (mut app, _one) = crate::tests::app(size);
+                scene(&mut app);
+                let mut rt = Runtime::new(app, root, size, Env::new(true, 1.0));
+                rt.set_chrome_insets(buttons);
+                for _ in 0..60 { rt.frame(1.0 / 60.0); }
+                for e in rt.elements().iter().filter(|e| matches!(&*e.role, "button" | "textbox" | "slider")) {
+                    let [x, y, w, _] = e.rect;
+                    assert!(x + w <= size.0 - buttons.trailing || y >= buttons.height, "{name} at {size:?}: {} at {:?}", e.path, e.rect);
                 }
             }
         }
