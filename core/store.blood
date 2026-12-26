@@ -8,6 +8,8 @@ pub struct State {
     pub queue: Queue = Queue {}
     pub albums: Vec<Album> = []
     pub next_id: u64 = 1
+    /// Artists to find again. Only a way to their page: they have no end, and change by themselves.
+    pub artists: Vec<acomusic.yt.Link> = []
     /// Songs to have offline, newest last. Whether one is there yet shows in its file.
     pub kept: Vec<Song> = []
     /// What was searched for, newest first.

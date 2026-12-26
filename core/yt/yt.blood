@@ -29,8 +29,8 @@ const BOT_TRIES: u64 = 2
 /// Pages without a new song before [[more]] stops, so one scroll can't turn into a flood of requests.
 const STALE_PAGES: u64 = 3
 
-/// The parts of a list of songs we use.
-const SHELF: str = "contents.musicResponsiveListItemRenderer(playlistItemData.videoId,thumbnail.musicThumbnailRenderer.thumbnail.thumbnails.url,flexColumns.musicResponsiveListItemFlexColumnRenderer.text.runs(text,navigationEndpoint.browseEndpoint.browseId)),continuations.nextContinuationData.continuation"
+/// The parts of a page of a search we use.
+const SHELF: str = "contents.$ROW,continuations.nextContinuationData.continuation"
 
 const MUSIC: str = "https://music.youtube.com/youtubei/v1"
 const AGENT: str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15"
@@ -44,18 +44,27 @@ pub fn visitor() -> str needs { http.Client } fails { Error } {
     text(reply, "visitorData") ?? fail .Changed { what: "visitor id" }
 }
 
-/// Some songs of a search. `next` asks [[more]] for the ones after them and is `.None` on the last page.
+/// Some of what a search found. `next` asks [[more]] for what comes after it and is `.None` on the last page.
 @derive(std.Json, Eq, Show)
-pub struct Page { pub songs: Vec<acomusic.Song>, pub next: Option<str> = .None }
+pub struct Page { pub songs: Vec<acomusic.Song>, pub links: Vec<Link> = [], pub next: Option<str> = .None }
 
-/// Songs matching `query`, best first. No match is an empty page.
-pub fn search(query: str) -> Page needs { http.Client } fails { Error } {
-    // `params` is YouTube's code for the "Songs" filter.
-    let ask = "\"query\":${std.json.encode(query)},\"params\":\"EgWKAQIIAWoKEAkQBRAKEAMQBA==\""
-    page(post("$MUSIC/search", "contents.tabbedSearchResultsRenderer.tabs.tabRenderer.content.sectionListRenderer.contents.musicShelfRenderer($SHELF)", WEB, ask)?, "musicShelfRenderer", [])
+/// What matches `query`, best first. No match is an empty page.
+pub fn search(query: str, kind: Kind = .Songs) -> Page needs { http.Client } fails { Error } {
+    if kind == .Top { return top(query)? }
+    let found = filtered(query, filter(kind))?
+    if kind != .Playlists { return found }
+    // First the ones YouTube Music makes itself.
+    let best = filtered(query, FEATURED)?
+    for l in found.links { if !best.links.any({ x => x.id == l.id }) { best.links.push(l.clone()) } }
+    Page { songs: [], links: best.links.clone(), next: found.next.clone() }
 }
 
-/// The songs after `next` that aren't in `have` yet. YouTube repeats songs between pages, so a page
+fn filtered(query: str, filter: str) -> Page needs { http.Client } fails { Error } {
+    let ask = "\"query\":${std.json.encode(query)},\"params\":\"$filter\""
+    page(post("$MUSIC/search", "$FOUND.musicShelfRenderer($SHELF)", WEB, ask)?, "musicShelfRenderer", [])
+}
+
+/// What comes after `next` and isn't in `have` yet. YouTube repeats itself between pages, so a page
 /// with nothing new is passed over. After a few of those the answer is empty but still has a `next`.
 pub fn more(next: str, have: [str]) -> Page needs { http.Client } fails { Error } {
     let at = next.clone()
@@ -65,7 +74,7 @@ pub fn more(next: str, have: [str]) -> Page needs { http.Client } fails { Error 
         fields.push("&continuation=")
         std.url.encode_component(mut fields, at)
         let found = page(post("$MUSIC/search", fields, WEB, "\"contentCheckOk\":true")?, "musicShelfContinuation", have)
-        if !found.songs.is_empty() { return found }
+        if !found.songs.is_empty() || !found.links.is_empty() { return found }
         at = found.next.clone() ?? return found
     }
     Page { songs: [], next: .Some(at) }
@@ -78,8 +87,11 @@ fn page(reply: std.json.Value, shelf: str, have: [str]) -> Page {
     let .Some(list) = rows.get_view("contents") else { return found }
     for i in 0..list.len() {
         let .Some(row) = list.at_view(i) else { break }
-        let .Some(s) = song_from(row) else { continue }
-        if !have.any({ id => id == s.id }) && !found.songs.any({ x => x.id == s.id }) { found.songs.push(move s) }
+        if link_from(row) is .Some(l) {
+            if !have.any({ id => id == l.id }) && !found.links.any({ x => x.id == l.id }) { found.links.push(move l) }
+        } else if song_from(row) is .Some(s) {
+            if !have.any({ id => id == s.id }) && !found.songs.any({ x => x.id == s.id }) { found.songs.push(move s) }
+        }
     }
     found
 }
@@ -89,27 +101,33 @@ fn song_from(row: std.json.Value) -> Option<acomusic.Song> {
     let id = text(row, "videoId")?
     let columns = find(row, "flexColumns")?
     let title = text(find(columns.at_view(0)?, "runs")?, "text")?
-    let s = acomusic.Song { id, title, art: cover(row) }
-    // The second column reads "Artist & Artist • Album • 3:59", split into pieces.
-    let runs = find(columns.at_view(1)?, "runs")?
-    let part: u64 = 0
-    for i in 0..runs.len() {
-        let .Some(run) = runs.at_view(i) else { break }
-        let piece = text(run, "text") ?? ""
-        if piece == " • " { part += 1; continue }
-        if part == 0 { s.artist.push(piece) }
-        if (text(run, "browseId") ?? "").starts_with("MPREb") { s.album = piece.clone() }
-        s.secs = seconds(piece) ?? s.secs
+    let s = acomusic.Song { id, title, art: sized(text(row, "url") ?? "") }
+    // In a search the second column reads "Artist & Artist • Album • 3:59", split into pieces. In a playlist each has a
+    // column of its own, sometimes with the number of plays between them.
+    for c in 1..columns.len() {
+        let .Some(column) = columns.at_view(c) else { break }
+        let .Some(runs) = find(column, "runs") else { continue }
+        let part: u64 = 0
+        for i in 0..runs.len() {
+            let .Some(run) = runs.at_view(i) else { break }
+            let piece = text(run, "text") ?? ""
+            if piece == " • " { part += 1; continue }
+            if c == 1 && part == 0 { s.artist.push(piece) }
+            if (text(run, "browseId") ?? "").starts_with("MPREb") { s.album = piece.clone() }
+            s.secs = seconds(piece) ?? s.secs
+        }
     }
+    if find(row, "fixedColumns") is .Some(length) { s.secs = seconds(text(find(length, "runs")?, "text") ?? "") ?? s.secs }
     // Now and then a row comes with less detail: "Artist - Topic" and no album.
     s.artist = s.artist.replace(" - Topic", "")
     .Some(s)
 }
 
-/// The cover at 544 pixels. Google's image links end in the size to send, like `=w120-h120-l90-rj`.
-fn cover(row: std.json.Value) -> str {
-    let url = text(row, "url") ?? ""
-    let at = url.find("=w") ?? return url
+/// The same picture at 544 pixels. Google's image links end in the size to send, like `=w120-h120-l90-rj` or `=s192`.
+/// Those of videos have none.
+fn sized(url: str) -> str {
+    if url.contains("ytimg.com") { return url.clone() }
+    let at = url.find("=") ?? return url.clone()
     "${url[0..at]}=w544-h544-l90-rj"
 }
 

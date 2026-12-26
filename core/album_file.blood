@@ -11,7 +11,14 @@ struct AlbumFile {
 }
 
 @derive(std.Json)
-struct FileAlbum { title: str, songs: Vec<Song> }
+struct FileAlbum {
+    title: str
+    songs: Vec<Song>
+    /// Only for one that was saved from YouTube.
+    @std.Json(omit_empty) from: str = ""
+    @std.Json(omit_empty) by: str = ""
+    @std.Json(omit_empty) art: str = ""
+}
 
 const FORMAT: str = "acomusic-albums"
 const VERSION: u64 = 1
@@ -23,7 +30,7 @@ const LIBRARY_MAX: u64 = 6_000_000
 
 /// The file for these albums, in the order of the library.
 pub fn export_albums(s: State, ids: Vec<u64>) -> str fails { ApiError } {
-    let albums = [FileAlbum { title: a.title.clone(), songs: a.songs.clone() } for a in s.albums if ids.contains(a.id)]
+    let albums = [FileAlbum { title: a.title.clone(), songs: a.songs.clone(), from: a.from.clone(), by: a.by.clone(), art: a.art.clone() } for a in s.albums if ids.contains(a.id)]
     if too_many(albums) { fail .TooManySongs }
     std.json.encode_pretty(AlbumFile { format: FORMAT, version: VERSION, albums })
 }
@@ -42,7 +49,14 @@ pub fn import_albums(mut s: State, text: str) fails { ApiError } {
     for a in missing {
         let new = s.next_id
         let album = take(mut open, a.title) ?? new
-        if album == new { let _ = apply(mut s, .CreateAlbum { title: a.title.clone() })? }
+        if album == new {
+            let _ = apply(mut s, .CreateAlbum { title: a.title.clone() })?
+            let last = s.albums.len() - 1
+            // So that saving the same YouTube list here finds it.
+            s.albums[last].from = a.from.clone()
+            s.albums[last].by = a.by.clone()
+            s.albums[last].art = a.art.clone()
+        }
         for song in a.songs { let _ = apply(mut s, .AddSong { album, song: song.clone() })? }
     }
     if std.json.encode(s).len() > LIBRARY_MAX { fail .TooManySongs }

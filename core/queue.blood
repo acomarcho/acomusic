@@ -1,9 +1,10 @@
 namespace acomusic
 
-/// A list that can change while it plays: an album, or the songs on the Offline page.
-@derive(std.Json, Copy, Eq, Show)
+/// Where a queue came from. An album and the Offline page can change while they play. A YouTube list that isn't in the
+/// library can't, but its songs may still be on their way.
+@derive(std.Json, Eq, Show)
 @std.Json(tag: "kind", rename_all: "snake_case")
-pub enum Source { Album { id: u64 }, Offline }
+pub enum Source { Album { id: u64 }, Offline, YouTube { id: str } }
 
 /// What is playing and what comes next. `at` is `.None` until something has been played,
 /// and stays on the last song when playback runs out.
@@ -16,6 +17,12 @@ pub struct Queue {
     pub source: Option<Source> = .None
     /// The current song has left. It goes once the music moves on.
     pub leaving: bool = false
+    /// Asks YouTube for the songs of the list that aren't here yet.
+    pub rest: Option<str> = .None
+    /// The music ran out before those came, and goes on with them.
+    pub waiting: bool = false
+    /// The songs are in a random order, and this makes the next random number.
+    pub mix: Option<u64> = .None
 }
 
 /// Pressing "previous" later than this restarts the song instead.
@@ -25,20 +32,54 @@ pub fn Queue.current(q: Queue) -> Option<Song> {
     if q.at is .Some(i) { q.songs.get_cloned(i) } else { .None }
 }
 
-/// Replaces the queue. Returns false, leaving it alone, when `at` points at nothing.
-pub fn Queue.play(mut q: Queue, move songs: Vec<Song>, at: u64, source: Option<Source>) -> bool {
+/// Replaces the queue. Returns false, leaving it alone, when `at` points at nothing. With `mix`, any number, the songs
+/// come in a random order from the first on.
+pub fn Queue.play(mut q: Queue, move songs: Vec<Song>, at: u64, move source: Option<Source>, move rest: Option<str> = .None, mix: Option<u64> = .None) -> bool {
     if at >= songs.len() { return false }
-    q.songs = move songs
-    q.at = .Some(at)
-    q.source = source
-    q.leaving = false
+    q = Queue { songs: move songs, at: .Some(at), repeat: q.repeat, source: move source, rest: move rest, mix }
+    if mix.is_some() {
+        q.at = .Some(0)
+        let left = q.songs.len()
+        while left > 1 {
+            let pick = q.random(left)
+            left -= 1
+            q.songs.swap(pick, left)
+        }
+    }
     true
+}
+
+/// A number below `n`. Good enough to mix songs.
+fn Queue.random(mut q: Queue, n: u64) -> u64 {
+    let next = ((q.mix ?? 0) % 2_147_483_648 * 1_103_515_245 + 12_345) % 2_147_483_648
+    q.mix = .Some(next)
+    next / 65_536 % n
+}
+
+/// Adds a song that wasn't there when the music began: at the end, or anywhere among those to come when they are mixed.
+fn Queue.put(mut q: Queue, song: Song) {
+    if q.songs.any({ x => x.id == song.id }) { return }
+    if q.mix.is_some() && q.at is .Some(now) {
+        let place = now + 1 + q.random(q.songs.len() - now)
+        q.songs.insert(place, song.clone()) ?? ()
+    } else { q.songs.push(song.clone()) }
+}
+
+/// More songs of the list came, and `rest` asks for the ones after them. True when the music waited for them.
+pub fn Queue.arrive(mut q: Queue, songs: Vec<Song>, move rest: Option<str>) -> bool {
+    for song in songs { q.put(song) }
+    q.rest = move rest
+    let .Some(now) = q.at else { return false }
+    let go_on = q.waiting && now + 1 < q.songs.len()
+    if go_on { q.move_to(now + 1) } else if q.rest.is_none() { q.waiting = false }
+    go_on
 }
 
 /// Makes another song the current one. Every move goes through here, so one that is leaving goes.
 fn Queue.move_to(mut q: Queue, to: u64) {
     let before = q.at
     q.at = .Some(to)
+    q.waiting = false
     if q.leaving && before is .Some(i) && i != to {
         q.leaving = false
         q.drop(i)
@@ -57,6 +98,7 @@ pub fn Queue.next(mut q: Queue) -> bool {
         q.move_to(0)
         return true
     }
+    q.waiting = q.rest.is_some()
     false
 }
 
@@ -68,6 +110,7 @@ pub fn Queue.ended(mut q: Queue) -> bool {
 
 pub fn Queue.prev(mut q: Queue, position_ms: u64) -> bool {
     let .Some(i) = q.at else { return false }
+    q.waiting = false
     if position_ms > RESTART_AFTER_MS { return true }
     if i > 0 {
         q.move_to(i - 1)
@@ -115,16 +158,16 @@ pub fn Queue.pass_over(mut q: Queue, here: Vec<str>) -> bool {
     false
 }
 
-/// A song joined a list. If that is the one playing, it waits at the end, unless it is in the queue already.
+/// A song joined a list. If that is the one playing, it waits with the others, unless it is in the queue already.
 pub fn Queue.join(mut q: Queue, list: Source, song: Song) {
-    if q.source != .Some(list) { return }
+    if q.source != .Some(list.clone()) { return }
     if q.current() is .Some(now) && now.id == song.id { q.leaving = false }
-    if !q.songs.any({ x => x.id == song.id }) { q.songs.push(song.clone()) }
+    q.put(song)
 }
 
 /// A song left a list. If that is the one playing, it goes, the current song only once the music moves on.
 pub fn Queue.leave(mut q: Queue, list: Source, id: str) {
-    if q.source != .Some(list) { return }
+    if q.source != .Some(list.clone()) { return }
     if q.current() is .Some(now) && now.id == id { q.leaving = true }
     // From the back, because the list gets shorter.
     let i = q.songs.len()
