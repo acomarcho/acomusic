@@ -25,7 +25,8 @@ import kotlin.concurrent.thread
 
 /**
  * Keeps the app alive while music plays, and puts it in the notification shade, on the lock screen
- * and on headset buttons. The sound itself comes from Rune's player.
+ * and on headset buttons. The sound itself comes from Rune's player, or from
+ * `Speaker` at another pitch or speed.
  */
 class Sound : Service() {
     private val main = Handler(Looper.getMainLooper())

@@ -272,8 +272,6 @@ struct Voice { fft: Fft, rate: f32, loud: Vec<f32>, log: Vec<f32>, none: Vec<f32
 
 /// Patterns in the frequencies that repeat this often per Hz can be the overtones of a sung note, 70 to 1000 Hz.
 const NOTES: std::ops::Range<f32> = 0.001..0.014;
-/// How much of a note's own pattern belongs to the envelope.
-const DETAIL: f32 = 1.0;
 /// The finest pattern in an envelope when no note stands out.
 const FINEST: f32 = 0.0045;
 /// How far a note's pattern stands out from the rest.
@@ -309,7 +307,7 @@ impl Voice {
                 let usual = (self.wave[range.clone()].iter().map(|x| x * x).sum::<f32>() / range.len() as f32).sqrt();
                 let note = range.max_by(|a, b| self.wave[*a].total_cmp(&self.wave[*b])).unwrap_or(0);
                 let sung = self.wave[note] > CLEAR * usual;
-                keep = at(FINEST).min(if sung { (note as f32 * DETAIL) as usize } else { usize::MAX });
+                keep = at(FINEST).min(if sung { note } else { usize::MAX });
             }
             for i in 0..n {
                 let far = i.min(n - i);

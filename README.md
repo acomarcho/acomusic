@@ -56,6 +56,7 @@ Needs Rust 1.99.1 and Blood 0.0.21 (`blood toolchain install 0.0.21`). The build
 ```sh
 cargo run --manifest-path app/Cargo.toml     # run it here
 scripts/build-mac.sh                         # acomusic.app
+scripts/mac-sizes.py LINK_MAP                # what fills it, see the top of the file
 scripts/build-android.sh                     # signed arm64 APK
 ```
 

@@ -226,7 +226,7 @@ fn apply(mut s: State, move req: Request) -> bool fails { ApiError } {
         }
         .RemoveSong { album, song } => {
             let i = album_index(s, album)?
-            s.albums[i].remove(song)
+            s.albums[i].songs.retain { x => x.id != song }
             s.queue.leave(.Album { id: album }, song)
             false
         }
@@ -235,8 +235,5 @@ fn apply(mut s: State, move req: Request) -> bool fails { ApiError } {
 }
 
 fn album_index(s: State, id: u64) -> u64 fails { ApiError } {
-    for i in 0..s.albums.len() {
-        if s.albums[i].id == id { return i }
-    }
-    fail .NotFound
+    s.albums.find_index({ a => a.id == id }) ?? fail .NotFound
 }

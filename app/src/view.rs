@@ -174,7 +174,7 @@ fn more(s: &App, f: &Frame) -> El {
         .child(text(why.to_owned()).font(SMALL).color(f.t.dim).wrap().shrink().min_w(0.0))
 }
 
-/// Tapping a song plays just that song, except in an album or the queue, where the rest follows.
+/// Tapping a song plays just that song, except in an album, on the Offline page or in the queue, where the rest follows.
 fn song(s: &App, f: &Frame, list: List, i: usize, song: &Song) -> El {
     let art = s.art(song, COVER, f.scale);
     let playing = match list {
@@ -186,8 +186,8 @@ fn song(s: &App, f: &Frame, list: List, i: usize, song: &Song) -> El {
     let length = side(if song.secs > 0 { time(song.secs) } else { String::new() });
     let end = row().center_y().gap(S).child(saved_mark(s, f, list, song));
     let end = match list {
-        List::Results => end.child(length).child(add_button(f, i, song)),
-        List::History => end.child(side(ago(s.history[i].at_ms))).child(add_button(f, i, song)),
+        List::Results => end.child(length).child(add_button(f, &format!("add-{i}"), song)),
+        List::History => end.child(side(ago(s.history[i].at_ms))).child(add_button(f, &format!("add-{i}"), song)),
         List::Queue if playing => end.child(length).child(el().size(HIT, HIT)),
         List::Queue => end.child(length).child(button(f.t, &format!("remove-{i}"), "Remove", &icons::CLOSE, false)
             .on_press(move |s: &mut App, tx: &mut Tx| if tx.press_clicks() < 2 { s.change(Change::Dequeue(i)) })),
@@ -234,9 +234,9 @@ fn keep_button(s: &App, f: &Frame, key: &str, songs: Vec<Song>) -> El {
         .on_press(move |s: &mut App| s.keep(songs.clone()))
 }
 
-fn add_button(f: &Frame, i: usize, song: &Song) -> El {
+fn add_button(f: &Frame, key: &str, song: &Song) -> El {
     let song = song.clone();
-    button(f.t, &format!("add-{i}"), "Add to album", &icons::PLUS, false)
+    button(f.t, key, "Add to album", &icons::PLUS, false)
         .on_press(move |s: &mut App| s.sheet = Sheet::AddTo(song.clone()))
 }
 
@@ -466,7 +466,6 @@ fn transport(s: &App, f: &Frame, prefix: &str) -> El {
         Repeat::All => (&icons::REPEAT, Repeat::One),
         Repeat::One => (&icons::REPEAT_ONE, Repeat::Off),
     };
-    let side = if s.side == Side::Lyrics && s.open { Side::Lyrics } else { Side::Cover };
     row().center_y().gap(S)
         .child(toggle(f.t, &k("repeat"), "Repeat", r_icon, s.library.repeat != Repeat::Off)
             .on_press(move |s: &mut App| s.change(Change::Repeat(r_next))))
@@ -474,7 +473,7 @@ fn transport(s: &App, f: &Frame, prefix: &str) -> El {
         // Dimmed until there is sound, so a slow start doesn't look like silence.
         .child(primary(f.t, &k("play"), label, i).opacity(if s.playback.is_loading() { 0.5 } else { 1.0 }).on_press(|s: &mut App| s.toggle()))
         .child(button(f.t, &k("next"), "Next", &icons::NEXT, true).on_press(|s: &mut App| s.change(Change::Next)))
-        .child(toggle(f.t, &k("lyrics"), "Lyrics", &icons::LYRICS, side == Side::Lyrics).on_press(|s: &mut App| {
+        .child(toggle(f.t, &k("lyrics"), "Lyrics", &icons::LYRICS, s.shows_lyrics()).on_press(|s: &mut App| {
             if s.open { s.show(Side::Lyrics) } else { (s.open, s.side) = (true, Side::Lyrics) }
         }))
 }
@@ -553,10 +552,7 @@ fn now_playing(s: &App, f: &Frame) -> El {
             .child(toggle(f.t, "queue", "Queue", &icons::QUEUE, s.side == Side::Queue).on_press(|s: &mut App| s.show(Side::Queue)))
             .child(tune_button(s, f, "tune").on_press(|s: &mut App| s.show(Side::Tune)))
             .child(keep_button(s, f, "keep", vec![song.clone()]))
-            .child({
-                let song = song.clone();
-                button(f.t, "add", "Add to album", &icons::PLUS, false).on_press(move |s: &mut App| s.sheet = Sheet::AddTo(song.clone()))
-            }));
+            .child(add_button(f, "add", song)));
     let art = |size: f32| cover(f.t, s.art(song, CARD, f.scale).as_ref(), size);
     let clock = |secs: f64| text(time(secs as u64)).font(SMALL).color(f.t.dim);
     // Across from the artist. The page with the sliders shows the same already.

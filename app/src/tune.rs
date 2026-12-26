@@ -1,5 +1,5 @@
-//! Pitch and speed: what the two can be, and the page to set them. At first there is a slider for each. A tap on a
-//! value opens a text box for an exact one, with buttons for small steps.
+//! Pitch and speed: what the two can be, and the page to set them. There is a slider for each, with buttons
+//! for small steps around the value. A tap on the value opens a text box for an exact one.
 
 use crate::{App, core::{Change, Tune}, icons, ui::*};
 use rune::{Align, Drag, El, Icon, InputMode, Key, ScrollSpec, TextEdit, Tx, col, el, icon, row, text};

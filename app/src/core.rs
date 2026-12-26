@@ -273,18 +273,18 @@ impl Change {
         let all = |songs: &[Song]| Value::Array(songs.iter().map(Song::json).collect());
         match self {
             Change::Load => json!({ "op": "load" }),
-            Change::Play { songs, at } => json!({ "op": "play", "songs": all(songs), "at": *at as u64 }),
+            Change::Play { songs, at } => json!({ "op": "play", "songs": all(songs), "at": *at }),
             Change::PlayList(list, at) => {
                 let list = match list { Source::Album(id) => json!({ "kind": "album", "id": *id }), Source::Offline => json!({ "kind": "offline" }) };
-                json!({ "op": "play_list", "list": list, "at": *at as u64 })
+                json!({ "op": "play_list", "list": list, "at": *at })
             }
             Change::Next => json!({ "op": "next" }),
             Change::Prev { position_ms } => json!({ "op": "prev", "position_ms": *position_ms }),
             Change::Ended => json!({ "op": "ended" }),
             Change::Missing => json!({ "op": "missing" }),
-            Change::Jump(at) => json!({ "op": "jump", "at": *at as u64 }),
+            Change::Jump(at) => json!({ "op": "jump", "at": *at }),
             Change::Enqueue(song) => json!({ "op": "enqueue", "song": song.json() }),
-            Change::Dequeue(at) => json!({ "op": "dequeue", "at": *at as u64 }),
+            Change::Dequeue(at) => json!({ "op": "dequeue", "at": *at }),
             Change::Repeat(r) => {
                 let mode = match r { Repeat::Off => "off", Repeat::All => "all", Repeat::One => "one" };
                 json!({ "op": "set_repeat", "mode": mode })
@@ -298,10 +298,7 @@ impl Change {
             Change::Searched(query) => json!({ "op": "searched", "query": query.as_str() }),
             Change::ForgetSearch(query) => json!({ "op": "forget_search", "query": query.as_str() }),
             Change::Keep(songs) => json!({ "op": "keep", "songs": all(songs) }),
-            Change::LetGo(ids) => {
-                let ids = Value::Array(ids.iter().map(|id| Value::from(id.as_str())).collect());
-                json!({ "op": "let_go", "ids": ids })
-            }
+            Change::LetGo(ids) => json!({ "op": "let_go", "ids": ids }),
             Change::Import(text) => json!({ "op": "import", "text": text.as_str() }),
         }
     }
@@ -337,8 +334,7 @@ pub fn apply(change: &Change) -> Result<(Library, bool), Trouble> {
 
 /// The text of a file with these albums, for [`Change::Import`] here or on another device.
 pub fn export(albums: &[u64]) -> Result<String, Trouble> {
-    let ids = Value::Array(albums.iter().map(|id| Value::from(*id)).collect());
-    call(json!({ "op": "export", "albums": ids }), |n| Some(n.as_str()?.to_owned()))
+    call(json!({ "op": "export", "albums": albums }), |n| Some(n.as_str()?.to_owned()))
 }
 
 /// Puts the current song in the history.
