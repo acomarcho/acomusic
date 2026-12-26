@@ -6,7 +6,7 @@ use rune::PlayerState;
 use std::sync::{Arc, Mutex};
 
 #[derive(Default)]
-struct Seen { at: f64, plays: bool, told: Vec<(String, bool, f64)> }
+struct Seen { at: f64, plays: bool, told: Vec<(String, bool, f64)>, loaded: bool }
 
 /// A system with these habits. Its player only does what it is told, and its time stands still.
 struct MadeUp { habits: Habits, seen: Arc<Mutex<Seen>> }
@@ -15,7 +15,11 @@ impl Platform for MadeUp {
     fn player(&self, _: &Arc<sound::Reader>, _: News) -> Option<Box<dyn Player>> { Some(Box::new(Fake(self.seen.clone()))) }
     fn habits(&self) -> Habits { self.habits }
     fn speak(&self, _: Arc<tuned::Run>) {}
-    fn show_playing(&self, now: &Playing) { self.seen.lock().unwrap().told.push((now.song.id.clone(), now.on, now.at)) }
+    fn show_playing(&self, now: &Playing) {
+        let mut seen = self.seen.lock().unwrap();
+        seen.loaded = now.loaded;
+        seen.told.push((now.song.id.clone(), now.on, now.at));
+    }
 }
 
 struct Fake(Arc<Mutex<Seen>>);
@@ -117,4 +121,17 @@ fn waiting_for_the_rest_of_a_list_counts_as_on() {
         assert!(!s.waiting && !s.playback.is_on());
         assert_eq!(told(&mut s), Some(false));
     }
+}
+
+#[test]
+fn waiting_after_a_song_that_was_refused_counts_as_on_too() {
+    let (mut s, _one, seen) = on(Habits::default());
+    let songs = s.library.queue.clone();
+    s.change(Change::PlayFound { id: "VLx".into(), songs: songs[1..2].to_vec(), next: Some("2".into()), at: 0, mix: false });
+    s.stuck(core::Trouble { why: "no".into(), refused: true, full: false });
+    assert!(s.waiting && s.playback.has_failed() && s.playback.is_empty());
+    s.follow_sound();
+    let mut seen = seen.lock().unwrap();
+    // Windows shows "stopped" for a song that isn't loaded, and its key would ask for play.
+    assert!(seen.loaded && seen.told.pop().is_some_and(|x| x.1));
 }

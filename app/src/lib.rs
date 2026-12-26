@@ -553,7 +553,7 @@ impl App {
         let p = &self.playback;
         let cover = if self.library.saved.contains(&song.id) { format!("file://{}", core::cover_file(&song.id).display()) } else { song.art.clone() };
         self.system.show_playing(&Playing {
-            song, cover, loaded: !p.is_empty(), on: self.is_on(), loading: p.is_loading() || !p.is_on() && self.waiting, at: p.time(), length: p.duration(), speed: p.speed(),
+            song, cover, loaded: !p.is_empty() || self.waiting, on: self.is_on(), loading: p.is_loading() || !p.is_on() && self.waiting, at: p.time(), length: p.duration(), speed: p.speed(),
         });
     }
 

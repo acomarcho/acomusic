@@ -112,7 +112,7 @@ pub struct Playing<'a> {
     pub song: &'a Song,
     /// A link to its cover, or to the file of a saved one.
     pub cover: String,
-    /// There is a player for it, or one is on its way.
+    /// There is a player for it, or one is on its way, or the music waits for the next song.
     pub loaded: bool,
     /// Someone wants to hear it.
     pub on: bool,

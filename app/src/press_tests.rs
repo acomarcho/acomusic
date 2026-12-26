@@ -36,13 +36,19 @@ fn a_press_of_play_asks_youtube_again() {
     assert!(away.exists(), "the next song");
 }
 
-/// Music that waits for the rest of its list isn't on, but a pause still means that it shouldn't start.
+/// Each key that can end the wait, also when the song before it failed. A play key has nothing to do then.
 #[test]
-fn a_pause_key_ends_the_wait_for_more_songs() {
+fn one_key_ends_the_wait_for_more_songs() {
     let (mut s, _one) = app((1080.0, 760.0));
-    s.waiting = true;
-    assert_eq!(view::play_light(&s), 0.5);
-    assert!(!s.playback.is_on() && s.media_key(MediaKey::Pause));
-    assert!(!s.waiting && !s.playback.is_on());
+    for failed in [false, true] {
+        if failed { s.playback.fail() }
+        for key in [MediaKey::Pause, MediaKey::PlayPause] {
+            s.waiting = true;
+            assert_eq!((view::play_icon(&s).0, view::play_light(&s)), ("Pause", 0.5));
+            assert!(s.media_key(MediaKey::Play) && s.waiting, "it is on already");
+            assert!(s.media_key(key));
+            assert!(!s.is_on(), "{key:?}, failed: {failed}");
+        }
+    }
     assert!(!s.media_key(MediaKey::Stop), "nothing here stops");
 }

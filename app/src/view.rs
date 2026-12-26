@@ -536,7 +536,7 @@ fn ago(at_ms: u64) -> String {
 }
 
 pub fn play_icon(s: &App) -> (&'static str, &'static Icon) {
-    if s.playback.has_failed() { ("Try again", &icons::RETRY) }
+    if s.playback.has_failed() && !s.waiting { ("Try again", &icons::RETRY) }
     else if s.is_on() { ("Pause", &icons::PAUSE) }
     else { ("Play", &icons::PLAY) }
 }
