@@ -801,7 +801,8 @@ mod tests {
             // Nothing comes, so the song that is on this device plays instead.
             Change::Missing,
         ];
-        for (semitones, percent, player) in [(3, 125, "  ours"), (0, 150, "  ours"), (-2, 100, "  ours"), (0, 100, "  system")] {
+        let normal = if cfg!(windows) { "  ours" } else { "  system" };
+        for (semitones, percent, player) in [(3, 125, "  ours"), (0, 150, "  ours"), (-2, 100, "  ours"), (0, 100, normal)] {
             s.change(Change::Tune(Tune { semitones, percent }));
             for way in ways() {
                 let before = s.song().unwrap().id.clone();

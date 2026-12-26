@@ -1,8 +1,8 @@
 //! Playing. The Blood core fetches a song into a file piece by piece, and the system's own player
 //! reads that file while it grows (see `sound.rs`). A saved song takes the same path with no fetching.
 //! At another pitch or speed our own player takes over (see `tuned.rs`). On Windows it always plays: YouTube's
-//! files come in fragments and have an edit list with a length, and in those Windows finds no sound, only the end. The
-//! system's player then keeps silent and tells no error.
+//! files come in fragments, with an edit list and without an index of the fragments (`mfra`). In those Windows finds no
+//! sound, only the end, and the system's player keeps silent without an error.
 
 use crate::{App, core::{self, Song}, hang::{self, Alarm, Hang}, sound::{Reader, Sound}, tuned::{NORMAL, Tuned}};
 use acomusic_stretch::Tune;
