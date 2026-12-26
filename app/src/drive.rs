@@ -22,6 +22,10 @@ fn arg(name: &str) -> Option<String> {
     args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned()
 }
 
+/// Silent, unless `--loud` says something else. Rune's Windows player doesn't open the speaker for a silent song, so tests
+/// of that need a little: 0.002 can be measured but not heard.
+pub fn loud() -> f32 { arg("--loud").map_or(0.0, |n| n.parse().expect("a number")) }
+
 pub fn attach(app: rune::App<App>, handle: AppHandle<App>) -> rune::App<App> {
     let Some(script) = arg("--drive") else { return app };
     let script = std::fs::read_to_string(script).expect("read the script");

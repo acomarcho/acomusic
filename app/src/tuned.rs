@@ -1,6 +1,6 @@
 //! Plays a song at another pitch or speed. The system's players can't do that well, so here the song is decoded
 //! (`music.rs`), changed (the `acomusic-stretch` crate) and sent to the speaker by us. At normal pitch and speed the
-//! system's player does it all, and nothing in here runs.
+//! system's player does it all, and nothing in here runs. Except on Windows, where this plays every song.
 
 use crate::{index::Index, music::Music, sound::Reader};
 use acomusic_stretch::{Frame, Stretch, Tune};
@@ -264,7 +264,7 @@ fn speak(run: &Run) -> Option<()> {
     // A short queue, so changes are heard soon.
     let spec = AudioOutputSpec::new(SampleFormat::F32, run.rate, 2).buffer_duration(Duration::from_millis(100));
     let out = AudioOutput::open(spec).ok()?;
-    if cfg!(feature = "drive") { out.set_volume(0.0) }
+    if cfg!(feature = "drive") { out.set_volume(crate::player::drive_loud()) }
     out.play();
     let mut sound = [[0.0; 2]; 512];
     while run.fill(&mut sound, out.heard_frames()) {
