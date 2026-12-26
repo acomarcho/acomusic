@@ -41,6 +41,9 @@ rune-core = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b340
 [target.'cfg(target_os = "linux")'.dependencies]
 rune = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a", default-features = false, features = ["direct-vulkan", "embedded-sans", "layer-effects", "native-file-dialog", "svg", "x11"] }
 
+[target.'cfg(target_os = "windows")'.dependencies]
+rune = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a", default-features = false, features = ["accessibility", "direct-dx12", "embedded-sans", "layer-effects", "native-file-dialog", "windows-media"] }
+
 [profile.dev]
 debug = "line-tables-only"
 opt-level = 1
