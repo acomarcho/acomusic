@@ -137,7 +137,7 @@ pub struct Playback {
     pub secs: f64,
     /// Counts jumps, which the lock screen has to hear about.
     jumps: u64,
-    seen: (u64, u64, bool, bool, bool, bool, f64, f64),
+    seen: (u64, u64, bool, bool, bool, bool, f64, f64, bool),
     /// The position at the last change, and when that was.
     told: Option<(f64, Instant)>,
     hang: Hang,
@@ -505,10 +505,10 @@ impl Playback {
         else if let Some(d) = &mut self.deck { d.seek(secs) }
     }
 
-    /// True once after the song, its length, playing, loading or failing changes, a jump, or when the position isn't
+    /// True once after the song, its length, playing, loading, failing or the wait for more songs changes, a jump, or when the position isn't
     /// where a clock running since then would be. Rune's Android player tells an old one right after play.
-    pub fn changed(&mut self) -> bool {
-        let now = (self.id.load(Relaxed), self.jumps, self.is_on(), self.is_playing(), self.is_loading(), self.has_failed(), self.speed(), self.duration());
+    pub fn changed(&mut self, waiting: bool) -> bool {
+        let now = (self.id.load(Relaxed), self.jumps, self.is_on(), self.is_playing(), self.is_loading(), self.has_failed(), self.speed(), self.duration(), waiting);
         let runs = self.is_playing() && !self.is_loading();
         let at = self.time();
         let astray = self.told.is_none_or(|(told, when)| {

@@ -479,7 +479,10 @@ impl App {
         if let Some(song) = self.song().cloned() { self.playback.open(&song, at, &self.handle) }
     }
 
-    /// What a headset, a call or the lock screen asks for. Music that waits for the rest of its list isn't on, but would be.
+    /// Someone wants to hear music, also while the rest of its list is still on its way.
+    pub fn is_on(&self) -> bool { self.playback.is_on() || self.waiting }
+
+    /// What a headset, a call or the lock screen asks for.
     pub fn pause(&mut self) {
         if self.playback.is_on() { self.toggle() }
         self.waiting = false;
@@ -488,7 +491,8 @@ impl App {
     /// Play or pause. After a restart nothing is loaded yet, so the first press loads the song. A song
     /// that broke off picks up where it was.
     pub fn toggle(&mut self) {
-        self.waiting = false;
+        let waited = std::mem::take(&mut self.waiting);
+        if waited && !self.playback.is_on() { return }
         if std::mem::take(&mut self.stopped) { self.noted = false }
         if self.playback.has_failed() || self.playback.is_empty() { self.play_from(self.playback.time()) }
         else { self.playback.toggle(&self.handle) }
@@ -503,7 +507,7 @@ impl App {
         if self.playback.broke_off() { self.play_from(self.playback.time()) }
         self.playback.keep_on(&self.handle);
         self.playback.watch(&self.handle);
-        let news = self.playback.changed();
+        let news = self.playback.changed(self.waiting);
         if news { self.tell_system() }
         news
     }
@@ -514,7 +518,7 @@ impl App {
         let p = &self.playback;
         let cover = if self.library.saved.contains(&song.id) { format!("file://{}", core::cover_file(&song.id).display()) } else { song.art.clone() };
         self.system.show_playing(&Playing {
-            song, cover, loaded: !p.is_empty(), on: p.is_on(), loading: p.is_loading(), at: p.time(), length: p.duration(), speed: p.speed(),
+            song, cover, loaded: !p.is_empty(), on: self.is_on(), loading: p.is_loading() || !p.is_on() && self.waiting, at: p.time(), length: p.duration(), speed: p.speed(),
         });
     }
 
@@ -666,7 +670,7 @@ fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
 fn on_key(s: &mut App, e: &KeyEvent, _: &mut Tx) -> bool {
     match &e.key {
         Key::Media(MediaKey::PlayPause) => s.toggle(),
-        Key::Media(MediaKey::Play) => if !s.playback.is_on() { s.toggle() },
+        Key::Media(MediaKey::Play) => if !s.is_on() { s.toggle() },
         Key::Media(MediaKey::Pause) => s.pause(),
         Key::Media(MediaKey::Next) => s.change(Change::Next),
         Key::Media(MediaKey::Previous) => s.previous(),

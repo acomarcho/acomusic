@@ -36,7 +36,7 @@ pub fn listen(app: &AppHandle<App>) {
     unsafe {
         let center: Id = msg_send![class!(MPRemoteCommandCenter), sharedCommandCenter];
         on(msg_send![center, togglePlayPauseCommand], |s, _| s.toggle());
-        on(msg_send![center, playCommand], |s, _| if !s.playback.is_on() { s.toggle() });
+        on(msg_send![center, playCommand], |s, _| if !s.is_on() { s.toggle() });
         on(msg_send![center, pauseCommand], |s, _| s.pause());
         on(msg_send![center, nextTrackCommand], |s, _| s.change(Change::Next));
         on(msg_send![center, previousTrackCommand], |s, _| s.previous());
@@ -56,13 +56,14 @@ pub fn show(now: &Playing) {
             (artist.as_objc_ptr(), MPMediaItemPropertyArtist),
             (number(now.length), MPMediaItemPropertyPlaybackDuration),
             (number(now.at), MPNowPlayingInfoPropertyElapsedPlaybackTime),
-            (number(now.speed), MPNowPlayingInfoPropertyPlaybackRate),
+            (number(if now.loading { 0.0 } else { now.speed }), MPNowPlayingInfoPropertyPlaybackRate),
         ] {
             let _: () = msg_send![info, setObject: value, forKey: key];
         }
         let center: Id = msg_send![class!(MPNowPlayingInfoCenter), defaultCenter];
         let _: () = msg_send![center, setNowPlayingInfo: info];
-        let state: NSUInteger = if now.on && !now.loading { 1 } else { 2 };
+        // Also while it waits for bytes, with a clock that stands still. Otherwise a key asks for play and can't stop it.
+        let state: NSUInteger = if now.on { 1 } else { 2 };
         let _: () = msg_send![center, setPlaybackState: state];
     });
 }
