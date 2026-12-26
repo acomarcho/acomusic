@@ -1,8 +1,11 @@
-# No network for 100 seconds, soon after a song began. It waits and goes on by itself.
+# No network for 100 seconds, soon after a song began. It waits and goes on by itself. Takes about 2 minutes:
+#   LIMIT=170 scripts/mac-drive.sh outage
 album 0
 until playing 0
 network off
 wait 100
 network on
-wait 20
+until playing 0
+seek-end 6
+until playing 1
 quit

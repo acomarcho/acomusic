@@ -56,7 +56,10 @@ rune android build --manifest-path "$app/Cargo.toml" --release --strip symbols \
 
 echo "== Add libacomusic_core.so and sign"
 # rune packs one library per ABI, so the Blood library goes in afterwards.
-core=$(ls -t "$CARGO_TARGET_DIR"/aarch64-linux-android/release/build/acomusic-*/out/libacomusic_core.so | head -1)
+# Other worktrees may build in the same folder. Each build's `output` names the sources it came from.
+built=$(grep -lF "rerun-if-changed=$app/../core/" "$CARGO_TARGET_DIR"/aarch64-linux-android/release/build/acomusic-*/output | xargs ls -t | head -1) ||
+  { echo "no Blood library built from $app/../core" >&2; exit 1; }
+core=${built%/output}/out/libacomusic_core.so
 "$strip" --strip-all "$core" -o "$libs/libacomusic_core.so"
 cp "$out/acomusic-arm64-v8a.apk" "$out/unaligned.apk"
 (cd "$CARGO_TARGET_DIR/extra" && zip -q -9 "$out/unaligned.apk" lib/arm64-v8a/libacomusic_core.so)
