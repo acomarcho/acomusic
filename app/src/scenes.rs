@@ -224,6 +224,21 @@ pub const ALL: &[(&str, fn(&mut App))] = &[
         s.save_visit(false);
         s.open_saved();
     }),
+    // Two lists of one name, and an album that some songs are missing from.
+    ("library-alike", |s| {
+        for (id, by) in [("VLa", "Nujabes"), ("VLb", "Mac Miller")] {
+            let page = small();
+            s.change(Change::SaveFound { list: Link { id: id.into(), title: "Top songs".into(), by: by.into(), art: page.songs[0].art.clone(), ..Default::default() }, songs: page.songs, next: None, keep: false });
+        }
+        results(s);
+        s.go(Page::Library);
+    }),
+    ("album-cut", |s| {
+        visit(s, "album", Load::Ready(Opened { next: Some("2".into()), ..small() }));
+        s.save_visit(false);
+        s.change(Change::CutOff("2".into()));
+        s.open_saved();
+    }),
     ("playing", playing),
     ("now", now),
     ("lyrics", |s| {

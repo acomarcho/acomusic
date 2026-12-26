@@ -11,10 +11,13 @@ pub enum Request {
     PlayList { list: Source, at: u64, mix: Option<u64> = .None }
     /// The same for a list on YouTube. `next` asks for the songs that aren't in `songs` yet.
     PlayFound { id: str, songs: Vec<Song>, next: Option<str>, at: u64, mix: Option<u64> = .None }
-    /// Puts a list on YouTube in the library as an album, unless it is there already, and with `keep` on this device.
+    /// Puts a list on YouTube in the library as an album, and with `keep` on this device. One that is there already only
+    /// gets the songs that it was cut off from.
     SaveFound { list: acomusic.yt.Link, songs: Vec<Song>, next: Option<str>, keep: bool = false }
     /// What [[Rest]] answered for `at`: for the queue and every album that wait for it.
     Arrived { at: str, songs: Vec<Song>, next: Option<str> }
+    /// What [[Rest]] would answer for `at` can't be had any more.
+    CutOff { at: str }
     SaveArtist { artist: acomusic.yt.Link }
     ForgetArtist { id: str }
     Next
@@ -149,10 +152,15 @@ fn handle(dir: str, move req: Request) -> str needs { std.sys.Fs, std.sys.Clock,
     }
     let s = stored(try load_state(dir))?
     let kept = [x.id.clone() for x in s.kept]
+    let adds = match req {
+        .SaveFound { .. } | .Arrived { .. } | .SaveArtist { .. } | .Enqueue { .. } | .Keep { .. } | .KeepAlbum { .. } | .CreateAlbum { .. } | .AddSong { .. } | .Import { .. } => true
+        _ => false
+    }
     let start = match req {
         .Missing => s.queue.pass_over([x.id.clone() for x in s.queue.songs if exists(song_file(dir, x.id, "m4a"))])
         _ => apply(mut s, move req)?
     }
+    if adds { stored(try check_room(dir, s))? }
     // First, because on a full disk this is what makes room to save.
     let now = ids_of(s.kept)
     for id in kept { if !now.contains(id) && !(s.queue.current() is .Some(now) && now.id == id) { drop_files(dir, id) } }
@@ -206,13 +214,29 @@ fn apply(mut s: State, move req: Request) -> bool fails { ApiError } {
                 s.next_id += 1
                 // What plays is in the library now, so it follows what is done to it there.
                 if s.queue.source == .Some(.YouTube { id: list.id.clone() }) { s.queue.source = .Some(.Album { id }) }
-                s.albums.push(Album { id, title: list.title.clone(), songs: move songs, from: list.id.clone(), by: list.by.clone(), art: list.art.clone(), rest: move next })
+                s.albums.push(Album { id, title: list.title.clone(), songs: songs.clone(), from: list.id.clone(), by: list.by.clone(), art: list.art.clone(), rest: next.clone() })
                 s.albums.len() - 1
+            }
+            if s.albums[i].cut {
+                let list = Source.Album { id: s.albums[i].id }
+                s.albums[i].cut = false
+                s.grow(i, songs, next.clone())
+                if s.queue.source == .Some(list) { s.queue.arrive([x.clone() for x in s.albums[i].songs], move next) }
             }
             if keep { s.keep_album(i) }
             false
         }
         .Arrived { at, songs, next } => { arrived(mut s, at, songs, next); false }
+        .CutOff { at } => {
+            if s.queue.rest == .Some(at.clone()) { s.queue.rest = .None }
+            for i in 0..s.albums.len() {
+                if s.albums[i].rest == .Some(at.clone()) {
+                    s.albums[i].rest = .None
+                    s.albums[i].cut = true
+                }
+            }
+            false
+        }
         .SaveArtist { artist } => {
             if !s.artists.any({ x => x.id == artist.id }) { s.artists.push(move artist) }
             false
@@ -269,6 +293,7 @@ fn apply(mut s: State, move req: Request) -> bool fails { ApiError } {
         .RemoveSong { album, song } => {
             let i = album_index(s, album)?
             s.albums[i].songs.retain { x => x.id != song }
+            if (s.albums[i].rest.is_some() || s.albums[i].cut) && !s.albums[i].gone.contains(song) { s.albums[i].gone.push(song.clone()) }
             s.queue.leave(.Album { id: album }, song)
             false
         }
@@ -298,25 +323,31 @@ fn State.let_go(mut s: State, ids: Vec<str>) {
 }
 
 fn State.keep_album(mut s: State, i: u64) {
-    s.albums[i].keep_rest = s.albums[i].rest.is_some()
+    s.albums[i].keep_rest = s.albums[i].rest.is_some() || s.albums[i].cut
     s.keep(s.albums[i].songs.clone())
+}
+
+/// Gives an album more songs of its list, but none that were taken out. `rest` asks for the ones after them.
+fn State.grow(mut s: State, i: u64, songs: Vec<Song>, move rest: Option<str>) {
+    let new = [x.clone() for x in songs if !s.albums[i].gone.contains(x.id) && !s.albums[i].songs.any({ y => y.id == x.id })]
+    for song in new { s.albums[i].songs.push(song.clone()) }
+    if s.albums[i].keep_rest { s.keep(new) }
+    if rest.is_none() {
+        s.albums[i].keep_rest = false
+        s.albums[i].gone = []
+    }
+    s.albums[i].rest = move rest
 }
 
 /// More songs of a list on YouTube. Each that waits for them knows them by `at`, so an answer that comes twice, or for a
 /// list that is gone, changes nothing.
 fn arrived(mut s: State, at: str, songs: Vec<Song>, next: Option<str>) {
-    if s.queue.rest == .Some(at.clone()) { s.queue.arrive(songs, next.clone()) }
-    let keep = false
-    for i in 0..s.albums.len() {
-        if s.albums[i].rest != .Some(at.clone()) { continue }
-        for song in songs {
-            if !s.albums[i].songs.any({ x => x.id == song.id }) { s.albums[i].songs.push(song.clone()) }
-        }
-        keep = keep || s.albums[i].keep_rest
-        s.albums[i].rest = next.clone()
-        if next.is_none() { s.albums[i].keep_rest = false }
+    if s.queue.rest == .Some(at.clone()) {
+        let gone: Vec<str> = []
+        for a in s.albums { if s.queue.source == .Some(.Album { id: a.id }) { gone = a.gone.clone() } }
+        s.queue.arrive([x.clone() for x in songs if !gone.contains(x.id)], next.clone())
     }
-    if keep { s.keep(songs) }
+    for i in 0..s.albums.len() { if s.albums[i].rest == .Some(at.clone()) { s.grow(i, songs, next.clone()) } }
 }
 
 fn album_index(s: State, id: u64) -> u64 fails { ApiError } {

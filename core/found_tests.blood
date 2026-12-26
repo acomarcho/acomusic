@@ -219,3 +219,59 @@ test "a full library takes nothing more, but still lets things go" {
         assert !call("d", r#"{"op":"delete_album","id":1}"#).contains("err")
     }
 }
+
+/// Fills the library up to `left` bytes below the most it may hold.
+fn fill(left: u64) needs { std.sys.Fs } fails { StoreError } {
+    let s = load_state("d")?
+    s.searches = [""]
+    s.searches = ["x".repeat(LIBRARY_MAX - s.library_size() - left)]
+    save_state("d", s)?
+}
+
+test "in a full library music plays, and only adding is refused" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
+        save_found("a b c d e f g h i j k l", "2", false)
+        let _ = call("d", r#"{"op":"play_list","list":{"kind":"album","id":1},"at":9}"#)
+        fill(0)?
+        for body in [
+            r#"{"op":"ended"}"#, r#"{"op":"next"}"#, r#"{"op":"prev","position_ms":0}"#, r#"{"op":"played"}"#, r#"{"op":"jump","at":11}"#,
+            r#"{"op":"play_list","list":{"kind":"album","id":1},"at":10,"mix":5}"#, "{\"op\":\"play_found\",$LIST,\"songs\":${some("a b")},\"next\":\"7\",\"at\":0}",
+            r#"{"op":"set_repeat","mode":"all"}"#, r#"{"op":"set_tune","tune":{"semitones":-3,"percent":125}}"#, r#"{"op":"rename_album","id":1,"title":"Rainy"}"#,
+            "{\"op\":\"enqueue\",\"song\":${one("z")}}", r#"{"op":"remove_song","album":1,"song":"a"}"#, r#"{"op":"let_go","ids":["b"]}"#,
+        ] { assert !call("d", body).contains("\"err\"") }
+        fill(0)?
+        let full = r#"{"err":"the library is full","refused":true}"#
+        for body in [
+            "{\"op\":\"add_song\",\"album\":1,\"song\":${one("y")}}", "{\"op\":\"keep\",\"songs\":${some("b")}}", r#"{"op":"keep_album","id":1,"on":true}"#,
+            r#"{"op":"create_album","title":"New"}"#, r#"{"op":"save_artist","artist":{"id":"UC1","title":"Nujabes"}}"#,
+            "{\"op\":\"arrived\",\"at\":\"2\",\"songs\":${some("m")},\"next\":null}", "{\"op\":\"save_found\",\"list\":{\"id\":\"VL2\",\"title\":\"x\"},\"songs\":${some("a")},\"next\":null}",
+        ] { assert call("d", body) == full }
+        // What is there already takes no room.
+        save_found("a b", "", false)
+        assert load_state("d")?.albums.len() == 1
+    }
+}
+
+test "a list that broke off gives its missing songs later, but none that were taken out" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
+        save_found("a b", "2", true)
+        arrived_at("2", "c d", "3")
+        let _ = take_from(1, "b")
+        let _ = call("d", r#"{"op":"play_list","list":{"kind":"album","id":1},"at":0}"#)
+        let _ = call("d", r#"{"op":"cut_off","at":"3"}"#)
+        let s = load_state("d")?
+        assert s.albums[0].cut && s.albums[0].rest == .None && s.queue.rest == .None
+        let _ = take_from(1, "c")
+        // From the start again, with a page that has been longer or shorter before.
+        save_found("a b c", "8", false)
+        assert !load_state("d")?.albums[0].cut && songs_of(load_state("d")?.albums[0].songs) == "a d"
+        arrived_at("8", "c d e", "9")
+        arrived_at("9", "b f", "")
+        let s = load_state("d")?
+        assert songs_of(s.albums[0].songs) == "a d e f" && queue_now() == "[a] d e f"
+        assert songs_of(s.kept).ends_with("e f") && !s.albums[0].cut && s.albums[0].gone.is_empty()
+        // Whole now, so saving it again changes nothing.
+        save_found("a b c", "8", false)
+        assert load_state("d")? == s
+    }
+}

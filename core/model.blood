@@ -39,6 +39,10 @@ pub struct Album {
     pub rest: Option<str> = .None
     /// Those are for offline too.
     pub keep_rest: bool = false
+    /// Some of its songs couldn't be had. Saving the list again gets them.
+    pub cut: bool = false
+    /// Songs taken out while others were still to come, so that they don't come back with those.
+    pub gone: Vec<str> = []
 }
 
 @derive(std.Json, Eq, Show)

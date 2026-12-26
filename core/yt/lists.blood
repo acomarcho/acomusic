@@ -216,7 +216,8 @@ fn lines(rows: std.json.Value) -> Page {
 /// The songs of a playlist from `next` on.
 pub fn rest(next: str) -> Page needs { http.Client } fails { Error } {
     let reply = there(try post("$MUSIC/browse", REST, WEB, "\"continuation\":${std.json.encode(next)}"))?
-    lines(find(reply, "continuationItems") ?? return Page { songs: [] })
+    // Without them the list would look whole.
+    lines(find(reply, "continuationItems") ?? fail .Refused { why: "This can't be opened" })
 }
 
 /// Its page only has the names of five songs. The playlist behind them has their lengths too, and the other songs.

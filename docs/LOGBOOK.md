@@ -804,3 +804,19 @@ One real reply of each kind was recorded, and everything is built and tested on 
 | 5,000 songs in a list | saving 23 to 32 ms, next 14 to 23 ms |
 
 Not tried: a real phone, a list of thousands of songs on the real YouTube.
+
+# Playlists, albums and artists: the first review (2026-12-26)
+
+## What was wrong
+- The limit of 6 MB was on every change, and the queue counted. With 100 bytes left, playing an album was refused, and at the limit an album stopped at song 11, because its place took one more digit.
+- One list whose page kept failing without YouTube saying "gone" held up all other lists for good. A test with four lists, two of them stuck, showed it: nobody got a song.
+- A list that YouTube broke off stayed incomplete, and adding it again did nothing. An answer without the part we read even counted as the end of the list.
+- Three artists' top songs were three tiles called "Top songs".
+
+## Decisions
+- **Only adding asks for room.** The library and the queue may each be 6 MB. Both can be full at once, such as the Offline page playing from a full library, so the app now reads 16 MB instead of 8.
+- **Lists take turns.** Each one that failed has a time for its next try, and healthy ones go on meanwhile. The playing list goes first, but not twice in a row. While nothing works, there is one request per pause in all, as before, not one per list.
+- **An album knows that songs are missing.** It says "Incomplete" and has a button that asks for the list from the start. Songs that someone took out meanwhile are remembered, so they don't come back.
+- **The maker under the title** in the library, the add sheet and the export page. A longer title such as "Nujabes, Top songs" would be cut off on a phone.
+- The tabs, also those of the app itself, tell a screen reader which one is open.
+- Private people's names don't belong in recorded replies. A profile's handle, id and picture were in one, and three lesser known artists were in the other.

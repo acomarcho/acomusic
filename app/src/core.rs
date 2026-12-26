@@ -9,9 +9,9 @@ unsafe extern "C" {
     fn acomusic_fetch(url: *const u8, url_len: usize, certs: *const u8, certs_len: usize, out: *mut u8, cap: usize) -> i64;
 }
 
-/// Room for the largest reply. Zeroed pages cost nothing until used, and one fixed size means a
+/// Room for the largest reply: a full library, and a queue as long as that. Zeroed pages cost nothing until used, and one fixed size means a
 /// change is never sent twice because its answer didn't fit.
-pub const REPLY_MAX: usize = 8 << 20;
+pub const REPLY_MAX: usize = 16 << 20;
 
 /// The core's answer when a server's certificate was refused with the list it got.
 const REFUSED: i64 = i64::MIN;
@@ -60,6 +60,8 @@ pub struct Album {
     /// Asks for the songs of that list that aren't here yet, and whether those are for offline too.
     pub rest: Option<String>,
     pub keep_rest: bool,
+    /// Some of its songs couldn't be had.
+    pub cut: bool,
 }
 
 /// Something of YouTube to open. `by` is who made it, and `info` the year of an album or how many listen to an artist.
@@ -356,10 +358,13 @@ pub enum Change {
     Shuffle(Source),
     /// The YouTube list `id`, from this song on or mixed. `next` asks for the songs that aren't in `songs` yet.
     PlayFound { id: String, songs: Vec<Song>, next: Option<String>, at: usize, mix: bool },
-    /// Puts a YouTube list in the library as an album, unless it is there already, and with `keep` on this device.
+    /// Puts a YouTube list in the library as an album, and with `keep` on this device. One that is there already only gets
+    /// the songs that it was cut off from.
     SaveFound { list: Link, songs: Vec<Song>, next: Option<String>, keep: bool },
     /// What [`rest`] answered for `at`: for the queue and every album that wait for it.
     Arrived { at: String, songs: Vec<Song>, next: Option<String> },
+    /// What [`rest`] would answer for this can't be had any more.
+    CutOff(String),
     SaveArtist(Link),
     ForgetArtist(String),
     Next,
@@ -411,6 +416,7 @@ impl Change {
             }
             Change::SaveFound { list, songs, next, keep } => json!({ "op": "save_found", "list": list.json(), "songs": all(songs), "next": or_null(next), "keep": *keep }),
             Change::Arrived { at, songs, next } => json!({ "op": "arrived", "at": at.as_str(), "songs": all(songs), "next": or_null(next) }),
+            Change::CutOff(at) => json!({ "op": "cut_off", "at": at.as_str() }),
             Change::SaveArtist(artist) => json!({ "op": "save_artist", "artist": artist.json() }),
             Change::ForgetArtist(id) => json!({ "op": "forget_artist", "id": id.as_str() }),
             Change::Next => json!({ "op": "next" }),
@@ -470,6 +476,7 @@ pub fn apply(change: &Change) -> Result<(Library, bool), Trouble> {
                 art: text(a, "art"),
                 rest: maybe(a, "rest"),
                 keep_rest: yes(a, "keep_rest"),
+                cut: yes(a, "cut"),
             })),
             searches: list(state.get("searches")?, |q| Some(q.as_str()?.to_owned())),
             tune: { let t = state.get("tune")?; Tune { semitones: t.get("semitones")?.as_i64()?, percent: t.get("percent")?.as_i64()? } },

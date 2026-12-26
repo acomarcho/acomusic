@@ -5,7 +5,7 @@ use crate::core::{Kind, Leads, Link, Opened, Shelf};
 use crate::found::{FEW, Results, TABS, Visit, is_part};
 
 /// Two lines of words under a picture.
-const WORDS: f32 = HIT + M;
+pub(super) const WORDS: f32 = HIT + M;
 
 /// What the second line under a picture says: among a mix which kind it is, or who made it, or on that one's own page
 /// only when.
@@ -14,11 +14,11 @@ enum Under { Kind, Maker, Year, Nothing }
 
 /// The kinds of results to choose from. Only once there is a search they are about.
 pub(super) fn tabs(s: &App, f: &Frame) -> El {
-    row().key("tabs").w_full().h(HIT).px(S).mt(-S).mb(S).scroll_x().children(TABS.map(|(kind, label)| {
+    row().key("tabs").role("tablist").label("Kinds of results").w_full().h(HIT).px(S).mt(-S).mb(S).scroll_x().children(TABS.map(|(kind, label)| {
         let on = s.tab == kind;
         let pill = row().h(L + S).px(if f.wide { M - S / 2.0 } else { S + 2.0 }).center_y().radius(RADIUS).group_fill(f.t.raised);
         let pill = if on { pill.fill(f.t.hover) } else { pill };
-        row().key(format!("tab-{label}")).role("button").label(label).focusable(true).h(HIT).center_y().hover_group()
+        row().key(format!("tab-{label}")).role("tab").label(label).focus_selected(on).focusable(true).h(HIT).center_y().hover_group()
             .child(pill.child(text(label).font(BODY).color(if on { f.t.text } else { f.t.dim })))
             .on_press(move |s: &mut App| s.show_tab(kind))
     }))
@@ -235,13 +235,14 @@ fn buttons(s: &App, f: &Frame, v: &Visit, open: Option<&Opened>) -> El {
     } else {
         let album = s.saved_as();
         let save = match album {
+            Some(a) if a.cut => fill_button(f, "save", s.filling).on_press(|s: &mut App| s.save_visit(false)),
             Some(_) => button(f.t, "save", "Open in library", &icons::CHECK, true)
                 // The second half of a double press on the plus that was here.
                 .on_press(|s: &mut App, tx: &mut Tx| if tx.press_clicks() < 2 { s.open_saved() }),
             None => button(f.t, "save", "Add to library", &icons::PLUS, false).on_press(|s: &mut App| s.save_visit(false)),
         };
         let (songs, rest) = match (album, open) {
-            (Some(a), _) => (&a.songs[..], a.rest.is_some() && !a.keep_rest),
+            (Some(a), _) => (&a.songs[..], (a.rest.is_some() || a.cut) && !a.keep_rest),
             (None, Some(open)) => (&open.songs[..], open.next.is_some()),
             (None, None) => (&[][..], true),
         };
@@ -257,6 +258,12 @@ fn buttons(s: &App, f: &Frame, v: &Visit, open: Option<&Opened>) -> El {
         row.child(save).child(keep).children(if on { progress(s, f, songs, total) } else { None })
     };
     if ready { row } else { row.opacity(0.3).inert() }
+}
+
+/// For an album that some songs are missing from.
+pub(super) fn fill_button(f: &Frame, key: &str, busy: bool) -> El {
+    let button = button(f.t, key, "Get the missing songs", &icons::RETRY, true);
+    if busy { button.opacity(0.3).inert() } else { button }
 }
 
 fn artist(s: &App, f: &Frame, v: &Visit, open: &Opened) -> El {

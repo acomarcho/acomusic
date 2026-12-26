@@ -114,7 +114,7 @@ test "a page that is private or gone is told from a network that is down" {
         provide { http.Client.Stub(.empty()) } {
             http.ClientStubCtrl.on_post("/youtubei/v1/browse", status, "{}")
             for id in ["VLPLx", "UCx", "MPADUCx?y"] { assert (try open(id)).err() is .Some(.Refused { .. }) }
-            assert (try rest("2")).err().is_some() == (status != 200)
+            assert (try rest("2")).err() is .Some(.Refused { .. })
         }
     }
     provide { http.Client.Stub(.empty()) } {

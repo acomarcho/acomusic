@@ -97,9 +97,17 @@ pub struct App {
     pub past: bool,
     /// A page was just opened. The second half of a double press must not reach what is on it.
     landed: bool,
-    /// The page of a list that is on its way for the library, and how many tries in a row brought nothing.
+    /// The page of a list that is on its way for the library, or was asked for last while nothing is for a moment.
     loading: Option<String>,
+    resting: bool,
+    /// Counts those, to tell which one a thread is about.
+    turn: u64,
+    /// How many tries in a row brought nothing, for any list.
     tries: usize,
+    /// The pages that didn't come: how often, and when each is worth another try.
+    late: HashMap<String, (usize, Instant)>,
+    /// The missing songs of an album are asked for.
+    pub filling: bool,
     /// The music ran out before the rest of its list came, and goes on with that.
     pub waiting: bool,
     pub history_query: TextEdit,
@@ -170,8 +178,12 @@ impl App {
             past: false,
             landed: false,
             loading: None,
-            waiting: false,
+            resting: false,
+            turn: 0,
             tries: 0,
+            late: HashMap::new(),
+            filling: false,
+            waiting: false,
             history_query: TextEdit::new(""),
             history: vec![],
             album_title: TextEdit::new(""),
@@ -467,14 +479,14 @@ impl App {
         if let Some(song) = self.song().cloned() { self.playback.open(&song, at, &self.handle) }
     }
 
-    /// Play or pause. After a restart nothing is loaded yet, so the first press loads the song. A song
-    /// that broke off picks up where it was.
     /// What a headset, a call or the lock screen asks for. Music that waits for the rest of its list isn't on, but would be.
     pub fn pause(&mut self) {
         if self.playback.is_on() { self.toggle() }
         self.waiting = false;
     }
 
+    /// Play or pause. After a restart nothing is loaded yet, so the first press loads the song. A song
+    /// that broke off picks up where it was.
     pub fn toggle(&mut self) {
         self.waiting = false;
         if std::mem::take(&mut self.stopped) { self.noted = false }

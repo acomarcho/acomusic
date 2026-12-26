@@ -67,7 +67,7 @@ class Run:
 
     def controls(self):
         """All that can be pressed, dragged or typed in, as {path: rect}."""
-        return {e["path"]: e["rect"] for e in self.all if e["focusable"] or e.get("role") in ("button", "checkbox", "slider", "textbox")}
+        return {e["path"]: e["rect"] for e in self.all if e["focusable"] or e.get("role") in ("button", "tab", "checkbox", "slider", "textbox")}
 
 
 def words(id):
@@ -722,6 +722,46 @@ def a_saved_list_goes_on_after_a_restart():
     r = run("empty", "bar-prev", library=old)
     assert r.at == 0 and r.albums["Old"] == [s["title"] for s in SONGS[:2]] and len(r.lib["kept"]) == 1 and r.lib["artists"] == []
 
+def a_list_that_is_stuck_does_not_hold_up_the_others():
+    album = lambda id, rest: {"id": id, "title": f"List {id}", "songs": LINES[:1], "from": f"VL{id}", "rest": rest}
+    left = {"queue": {"songs": SONGS[:2], "at": 0, "repeat": "off"}, "next_id": 5, "albums": [album(1, "bad"), album(2, "p2"), album(3, "worse"), album(4, "p4")]}
+    pages = {"bad": DOWN, "worse": DOWN, "p2": found(LINES[1:3], "p3"), "p3": found(LINES[3:5]), "p4": found(LINES[1:4])}
+    r = run("empty", ("wait", 7), library=left, pages=pages)
+    assert [len(a["songs"]) for a in r.lib["albums"]] == [1, 5, 1, 4], {t: len(x) for t, x in r.albums.items()}
+    assert [a["rest"] for a in r.lib["albums"]] == ["bad", None, "worse", None]
+    # Also when the stuck one is what plays.
+    r = run("empty", ("wait", 7), library=left | {"queue": left["queue"] | {"rest": "bad"}}, pages=pages)
+    assert [len(a["songs"]) for a in r.lib["albums"]] == [1, 5, 1, 4], {t: len(x) for t, x in r.albums.items()}
+
+def missing_songs_can_be_had_later():
+    left = visit("keep-visit", ("wait", 1), "nav-library", "album-1", ("wait", 1), "remove-1", pages=PARTS | {"p2": DOWN | {"refused": True}}).lib
+    a = left["albums"][0]
+    assert a["cut"] and a["rest"] is None and len(a["songs"]) == 2, a
+    whole = [NINE[0], *NINE[2:]]
+    # From its own page, once.
+    open_it = ["nav-library", "album-1", ("wait", 1)]
+    r = run("empty", *open_it, "fill", ("wait", 3), library=left, pages=PARTS)
+    assert list(r.albums.values()) == [whole] and not r.lib["albums"][0]["cut"] and not r.box("fill"), r.albums
+    assert len(r.lib["kept"]) == 9, "the others are for offline too"
+    # YouTube can't be reached now, so the button stays.
+    r = run("empty", *open_it, "fill", ("wait", 1), library=left, pages={ALBUM_LINK: DOWN})
+    assert r.box("fill") and "can't reach YouTube" in r.words
+    # From the page of the list.
+    r = run("empty", *OPEN, "save", ("wait", 3), searches=[found(SONGS)], library=left, pages=PARTS)
+    assert list(r.albums.values()) == [whole] and not r.box("album-title"), r.albums
+
+def lists_of_one_name_say_whose_they_are():
+    album = lambda id, by: {"id": id, "title": "Top songs", "songs": LINES[:1], "from": f"VL{id}", "by": by}
+    left = {"queue": {"songs": [], "at": None, "repeat": "off"}, "next_id": 3, "albums": [album(1, "Nujabes"), album(2, "Mac Miller")]}
+    for steps in ["nav-library"], ["nav-library", "export"], [*FIRST_SEARCH, "add-0"]:
+        r = run("empty", *steps, ("wait", 0.5), library=left, searches=[found(SONGS)])
+        assert "Mac Miller" in r.words and "Top songs, Nujabes" in [e.get("label") for e in r.all], steps
+
+def the_tab_in_view_says_so():
+    r = run("empty", *FIRST_SEARCH, "tab-Artists", ("wait", 1), searches=[found(SONGS), KINDS["artists"]], pages=PARTS)
+    tabs = {e["label"]: e.get("itemSelected", False) for e in r.all if (e.get("key") or "").startswith(("tab-", "nav-"))}
+    assert tabs == {k: k in ("Artists", "Search") for k in ("All", "Albums", "Artists", "Playlists", "Videos", "Search", "Library", "History")}, tabs
+
 def the_name_stays_in_sight():
     for scene, key in ("visit", "visit"), ("artist", "visit"), ("album", "album"):
         # An album of five songs only scrolls on a phone.
@@ -836,7 +876,8 @@ CASES = [a_wrong_file_or_none_changes_nothing, the_place_in_the_song_starts_over
          nothing_behind_the_player_can_be_reached, late_lyrics_never_land_on_the_next_song, importing_again_doubles_nothing,
          every_kind_has_a_tab_and_is_asked_for_once, the_best_matches_stand_above_the_songs, a_list_plays_on_while_its_songs_arrive, shuffle_plays_every_song_once,
          something_else_ends_a_list, a_list_is_saved_once_and_grows_by_itself, a_whole_list_is_kept_offline, back_leads_to_the_same_place,
-         an_artist_has_songs_and_shelves_and_a_place_in_the_library, a_list_that_fails_can_be_asked_for_again, a_saved_list_goes_on_after_a_restart,
+         an_artist_has_songs_and_shelves_and_a_place_in_the_library, a_list_that_fails_can_be_asked_for_again, a_list_that_is_stuck_does_not_hold_up_the_others, missing_songs_can_be_had_later,
+         lists_of_one_name_say_whose_they_are, the_tab_in_view_says_so, a_saved_list_goes_on_after_a_restart,
          a_double_press_opens_a_page_and_nothing_on_it, the_name_stays_in_sight,
          an_album_has_numbers_instead_of_its_cover, songs_skipped_past_are_never_asked_for_lyrics, lyrics_that_failed_are_asked_for_again, nothing_behind_a_message_can_be_reached,
          lyrics_follow_every_way_to_change_the_song_in_the_player, lyrics_follow_a_song_picked_on_any_page, scrolling_loads_more_before_the_end,

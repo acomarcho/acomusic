@@ -20,6 +20,9 @@ struct FileAlbum {
     @std.Json(omit_empty) art: str = ""
     /// Asks for its songs that hadn't come yet.
     @std.Json(omit_empty) rest: Option<str> = .None
+    /// Some of its songs couldn't be had, and these were taken out.
+    @std.Json(omit_empty) cut: Option<bool> = .None
+    @std.Json(omit_empty) gone: Vec<str> = []
 }
 
 const FORMAT: str = "acomusic-albums"
@@ -30,7 +33,7 @@ const SONGS_MAX: u64 = 5_000
 
 /// The file for these albums, in the order of the library.
 pub fn export_albums(s: State, ids: Vec<u64>) -> str fails { ApiError } {
-    let albums = [FileAlbum { title: a.title.clone(), songs: a.songs.clone(), from: a.from.clone(), by: a.by.clone(), art: a.art.clone(), rest: a.rest.clone() } for a in s.albums if ids.contains(a.id)]
+    let albums = [FileAlbum { title: a.title.clone(), songs: a.songs.clone(), from: a.from.clone(), by: a.by.clone(), art: a.art.clone(), rest: a.rest.clone(), cut: if a.cut { .Some(true) } else { .None }, gone: a.gone.clone() } for a in s.albums if ids.contains(a.id)]
     if too_many(albums) { fail .TooManySongs }
     std.json.encode_pretty(AlbumFile { format: FORMAT, version: VERSION, albums })
 }
@@ -51,7 +54,7 @@ pub fn import_albums(mut s: State, text: str) fails { ApiError } {
         let new = s.next_id
         let album = take(mut open, a) ?? new
         if album == new {
-            s.albums.push(Album { id: new, title: a.title.clone(), from: a.from.clone(), by: a.by.clone(), art: a.art.clone(), rest: a.rest.clone() })
+            s.albums.push(Album { id: new, title: a.title.clone(), from: a.from.clone(), by: a.by.clone(), art: a.art.clone(), rest: a.rest.clone(), cut: a.cut ?? false, gone: a.gone.clone() })
             s.next_id += 1
         }
         for song in a.songs { let _ = apply(mut s, .AddSong { album, song: song.clone() })? }

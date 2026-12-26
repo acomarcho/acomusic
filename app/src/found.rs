@@ -2,7 +2,7 @@
 
 use crate::{App, Load, Page, core::{self, Album, Change, Found, Kind, Link, Opened, Shelf, Song, Trouble}, player};
 use rune::TextEdit;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// The tabs of a search. The first has every song, under the best matches of any other kind.
 pub const TABS: [(Kind, &str); 5] = [(Kind::Songs, "All"), (Kind::Albums, "Albums"), (Kind::Artists, "Artists"), (Kind::Playlists, "Playlists"), (Kind::Videos, "Videos")];
@@ -187,7 +187,7 @@ impl App {
         if matches!(visit.more, Load::Busy) { return }
         visit.more = Load::Busy;
         // It comes for the queue or an album already, but after a failure that takes its time.
-        if self.loading.as_ref() == Some(&next) && self.tries == 0 { return }
+        if self.loading.as_ref() == Some(&next) && !self.late.contains_key(&next) { return }
         let handle = self.handle.clone();
         std::thread::spawn(move || {
             let page = core::rest(&next);
@@ -196,31 +196,60 @@ impl App {
     }
 
     /// Goes on with the lists in the library whose songs aren't all here yet, one page after the other.
-    pub fn follow_lists(&mut self) {
-        let library = &self.library;
-        let Some(next) = library.rest.clone().or_else(|| library.albums.iter().find_map(|a| a.rest.clone())) else { return };
+    pub fn follow_lists(&mut self) { self.follow_after(None) }
+
+    /// The same. `last` was asked for just now.
+    fn follow_after(&mut self, last: Option<String>) {
+        let playing = self.library.rest.as_ref();
+        let lists: Vec<&String> = playing.into_iter().chain(self.library.albums.iter().filter_map(|a| a.rest.as_ref())).collect();
+        self.late.retain(|at, _| lists.contains(&at));
         if self.loading.is_some() {
-            // Another list needn't sit out the wait of one that failed.
-            if self.tries == 0 || self.loading.as_ref() == Some(&next) { return }
-            self.tries = 0;
+            // Music that someone just started needn't sit out the wait of another list.
+            let new = playing.is_some_and(|at| !self.late.contains_key(at));
+            if !self.resting || !new { return }
         }
+        let now = Instant::now();
+        let tries = |at: &String| self.late.get(at).map_or(0, |x| x.0);
+        let due = |at: &&&String| self.late.get(**at).is_none_or(|x| x.1 <= now);
+        // The music goes first, but not twice in a row while others wait. After that, one that keeps failing goes last.
+        let next = playing.filter(|at| due(&at) && last.as_ref() != Some(*at)).or_else(|| lists.iter().filter(due).min_by_key(|at| tries(at)).copied()).cloned();
+        self.turn += 1;
+        let Some(next) = next else {
+            let Some((at, again)) = self.late.iter().map(|(at, x)| (at.clone(), x.1)).min_by_key(|x| x.1) else { return };
+            self.loading = Some(at);
+            return self.rest_until(again);
+        };
         self.loading = Some(next.clone());
-        let (tries, handle) = (self.tries, self.handle.clone());
+        self.resting = false;
+        let (turn, handle) = (self.turn, self.handle.clone());
         std::thread::spawn(move || {
             let page = core::rest(&next);
-            let (tell, told) = std::sync::mpsc::channel();
-            let at = next.clone();
             handle.update(move |s, _| {
-                let taken = s.rest_came(&at, page);
-                if s.loading.as_ref() == Some(&at) { s.tries = if taken { 0 } else { tries + 1 } }
+                let taken = s.rest_came(&next, page);
+                if s.turn != turn { return }
+                if taken {
+                    s.tries = 0;
+                    return s.rest_until(Instant::now() + PAUSE);
+                }
+                let late = s.late.get(&next).map_or(0, |x| x.0);
+                s.late.insert(next.clone(), (late + 1, Instant::now() + player::wait(late)));
+                s.tries += 1;
                 // Music that starts much later would only startle.
-                if s.tries >= player::PATIENCE { s.waiting = false }
-                tell.send(taken).ok();
+                if s.library.rest.as_ref() == Some(&next) && late + 1 >= player::PATIENCE || s.tries >= player::PATIENCE { s.waiting = false }
+                s.rest_until(Instant::now() + player::wait(s.tries - 1));
             });
-            std::thread::sleep(if told.recv().unwrap_or(true) { PAUSE } else { player::wait(tries) });
-            handle.update(move |s, _| if s.loading.as_ref() == Some(&next) {
-                s.loading = None;
-                s.follow_lists();
+        });
+    }
+
+    /// Asks for nothing until then.
+    fn rest_until(&mut self, then: Instant) {
+        self.resting = true;
+        let (turn, handle) = (self.turn, self.handle.clone());
+        std::thread::spawn(move || {
+            std::thread::sleep(then.saturating_duration_since(Instant::now()));
+            handle.update(move |s, _| if s.turn == turn {
+                let last = s.loading.take();
+                s.follow_after(last);
             });
         });
     }
@@ -247,9 +276,9 @@ impl App {
         let done = page.and_then(|page| self.try_change(Change::Arrived { at: at.clone(), songs: page.songs, next: page.next }));
         match done {
             Ok(()) => true,
-            // YouTube doesn't have it any more, or the library is full. The list ends here.
+            // YouTube doesn't have it any more, or the library is full. The list ends here, and its album says so.
             Err(trouble) if trouble.refused => {
-                let ended = self.try_change(Change::Arrived { at, songs: vec![], next: None }).is_ok();
+                let ended = self.try_change(Change::CutOff(at)).is_ok();
                 self.say("the rest of a list couldn't be loaded".into());
                 ended
             }
@@ -281,6 +310,25 @@ impl App {
         self.change(Change::SaveFound { list, songs, next, keep });
         // Someone who asked for the songs alone should know where they are.
         if keep && new && self.saved_as().is_some() { self.say("Added to your library".into()) }
+    }
+
+    /// Gets the songs that an album was cut off from, by asking for its list from the start.
+    pub fn fill(&mut self, id: u64) {
+        let Some(a) = self.library.albums.iter().find(|a| a.id == id && !self.filling) else { return };
+        let (list, handle) = (Link { id: a.from.clone(), ..Default::default() }, self.handle.clone());
+        self.filling = true;
+        std::thread::spawn(move || {
+            let page = core::open(&list.id);
+            handle.update(move |s, _| {
+                s.filling = false;
+                // It may have been deleted meanwhile, and shouldn't come back.
+                if s.library.albums.iter().all(|a| a.id != id) { return }
+                match page {
+                    Ok(page) => s.change(Change::SaveFound { list, songs: page.songs, next: page.next, keep: false }),
+                    Err(trouble) => s.say(trouble.why),
+                }
+            });
+        });
     }
 
     pub fn has_artist(&self, id: &str) -> bool { self.library.artists.iter().any(|x| x.id == id) }

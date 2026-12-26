@@ -106,7 +106,7 @@ fn notice(f: &Frame, words: &str, playing: bool, open: bool) -> El {
 
 fn nav(s: &App, f: &Frame) -> El {
     let tab = |key: &str, label: &str, i: &'static Icon, page: Page, on: bool| {
-        button(f.t, key, label, i, on).on_press(move |s: &mut App| s.open_tab(page))
+        button(f.t, key, label, i, on).role("tab").focus_selected(on).on_press(move |s: &mut App| s.open_tab(page))
     };
     let from = |root: Page| s.page == Page::Found && s.root == root;
     let tabs = [
@@ -363,16 +363,19 @@ fn tile_size(f: &Frame) -> f32 {
 fn tile(s: &App, f: &Frame, a: &Album, over: El) -> El {
     let size = tile_size(f);
     let art = s.album_art(a, size, f.scale);
-    col().key(album_key(a)).role("button").label(a.title.clone()).focusable(true).w(size).gap(S)
+    col().key(album_key(a)).role("button").label(album_label(a)).focusable(true).w(size).gap(S)
         .child(cover(f.t, art.as_ref(), size).press_scale(0.98).child(over))
-        .child(names(f.t, &a.title, "").grow(0.0))
+        .child(names(f.t, &a.title, &a.by).grow(0.0).w(size))
 }
+
+/// Two artists can have a list of the same name.
+fn album_label(a: &Album) -> String { if a.by.is_empty() { a.title.clone() } else { format!("{}, {}", a.title, a.by) } }
 
 /// Only the tiles near the screen are built. Each one loads its cover, and a big library has more than are held at once.
 fn grid(f: &Frame, count: usize, key: impl Fn(&App, usize) -> String + 'static, tile: impl Fn(&App, usize) -> El + 'static) -> El {
     let size = tile_size(f);
     let tiles = col().key("tiles").w_full().px(S).gap(M)
-        .virtual_grid(count, (size, size + HIT), move |s: &App, i| key(s, i).into(), tile)
+        .virtual_grid(count, (size, size + found::WORDS), move |s: &App, i| key(s, i).into(), tile)
         .virtual_overscan(1.0, 0.5);
     scroll("albums").child(tiles).on_scroll_offset_state(|s: &mut App, at, tx: &mut Tx| {
         s.scrolled.insert("library".into(), at.offset[1]);
@@ -484,17 +487,18 @@ fn album(s: &App, f: &Frame, id: u64) -> El {
             });
     // Without songs there is nothing to do but to name it.
     if !filled { return page(f, Some(head.child(title.grow(1.0)).child(delete)), blank(f.t, &icons::DISC, "No songs yet", ADD_HERE, Some(find_songs(f)))) }
-    let on = (a.rest.is_none() || a.keep_rest) && a.songs.iter().all(|x| s.is_kept(&x.id));
+    let on = (a.rest.is_none() && !a.cut || a.keep_rest) && a.songs.iter().all(|x| s.is_kept(&x.id));
     let buttons = row().key("actions").w_full().h(HIT).gap(S).center_y()
         .child(primary(f.t, "play-album", "Play album", &icons::PLAY).on_press(move |s: &mut App| s.change(Change::PlayList(Source::Album(id), 0))))
         .child(button(f.t, "shuffle-album", "Shuffle", &icons::SHUFFLE, false).on_press(move |s: &mut App| s.change(Change::Shuffle(Source::Album(id)))))
         .child(keep_toggle(s, f, "keep-album", &a.songs, on).on_press(move |s: &mut App| s.keep_album(id, !on)))
+        .children(a.cut.then(|| found::fill_button(f, "fill", s.filling).on_press(move |s: &mut App| s.fill(id))))
         .children(if on { found::progress(s, f, &a.songs, a.songs.len()) } else { None })
         .child(el().grow(1.0)).child(delete);
     // One made here has no maker. When all of it is by one artist, that is as good.
     let by = if a.by.is_empty() && a.songs.iter().all(|x| x.artist == a.songs[0].artist) { &a.songs[0].artist } else { &a.by };
     let size = found::hero_size(f);
-    let facts = found::facts(f, "", a.songs.len(), a.rest.is_none().then_some(&a.songs));
+    let facts = found::facts(f, if a.cut { "Incomplete" } else { "" }, a.songs.len(), (a.rest.is_none() && !a.cut).then_some(&a.songs));
     let hero = found::hero(f, cover(f.t, s.album_art(a, size, f.scale).as_ref(), size), title, by, facts, buttons);
     let rows = songs(f, "album", List::Album(id), a.songs.len() + usize::from(a.rest.is_some()), Some(hero), is_record(&a.songs).then(|| by.clone()));
     page(f, Some(head), found::remembered(s, f, rows))
@@ -718,9 +722,9 @@ fn add_to(s: &App, f: &Frame, song: &Song) -> El {
         let (f, song) = (&g, &chosen);
         let (id, has) = (a.id, a.songs.iter().any(|x| x.id == song.id));
         let (song, art) = (song.clone(), s.album_art(a, COVER, f.scale));
-        row().key(format!("pick-{id}")).role("button").label(a.title.clone()).focusable(true)
+        row().key(format!("pick-{id}")).role("button").label(album_label(a)).focusable(true)
             .w_full().h(ROW).px(S).gap(M).center_y().radius(RADIUS).hover_fill(f.t.raised)
-            .child(cover(f.t, art.as_ref(), COVER)).child(names(f.t, &a.title, ""))
+            .child(cover(f.t, art.as_ref(), COVER)).child(names(f.t, &a.title, &a.by))
             .child(el().size(HIT, HIT).center().child(if has { icon(&icons::CHECK, ICON).color(f.t.text) } else { el() }))
             .on_press(move |s: &mut App| s.change(
                 if has { Change::RemoveSong(id, song.id.clone()) } else { Change::AddSong(id, song.clone()) },
@@ -905,7 +909,7 @@ mod tests {
                 let mut rt = Runtime::new(app, root, size, Env::new(true, 1.0));
                 rt.set_chrome_insets(buttons);
                 for _ in 0..60 { rt.frame(1.0 / 60.0); }
-                for e in rt.elements().iter().filter(|e| matches!(&*e.role, "button" | "textbox" | "slider")) {
+                for e in rt.elements().iter().filter(|e| matches!(&*e.role, "button" | "tab" | "textbox" | "slider")) {
                     let [x, y, w, _] = e.rect;
                     assert!(x + w <= size.0 - buttons.trailing || y >= buttons.height, "{name} at {size:?}: {} at {:?}", e.path, e.rect);
                 }
@@ -928,7 +932,7 @@ mod tests {
                 for _ in 0..90 { rt.frame(1.0 / 60.0); }
                 let all = rt.elements();
                 let mut controls = vec![];
-                for e in all.iter().filter(|e| e.path.contains(layer) && matches!(&*e.role, "button" | "textbox" | "slider")) {
+                for e in all.iter().filter(|e| e.path.contains(layer) && matches!(&*e.role, "button" | "tab" | "textbox" | "slider")) {
                     controls.push(e.rect);
                     // The box drawn around a text field belongs to it.
                     if e.path.ends_with("/search") || e.path.ends_with("/history") {
