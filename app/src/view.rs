@@ -6,6 +6,9 @@ use crate::ui::*;
 use crate::{App, Load, Page, Sheet, Side, albums, icons, tune};
 use rune::{BackGestureEvent, Cx, Drag, El, GrowthSpec, Icon, Phase, ScrollSpec, Tx, col, el, icon, row, text};
 
+#[cfg(all(test, feature = "dev"))]
+mod grid_tests;
+
 const WIDE: f32 = 720.0;
 /// Height of the player along the bottom of a wide window.
 const BAR: f32 = COVER + M * 2.0;
@@ -26,6 +29,7 @@ struct Frame {
 }
 
 pub fn root(s: &App, cx: &mut Cx<App>) -> El {
+    s.drop_covers();
     let (width, height) = cx.window_size();
     let [top, right, bottom, left] = cx.safe_area();
     // The window's buttons sit on the page on a Mac, except in full screen.
@@ -317,14 +321,21 @@ fn tile_size(f: &Frame) -> f32 {
 fn tile(s: &App, f: &Frame, a: &Album, over: El) -> El {
     let size = tile_size(f);
     let art = a.songs.first().and_then(|x| s.art(x, size, f.scale));
-    col().key(format!("album-{}", a.id)).role("button").label(a.title.clone()).focusable(true).w(size).gap(S)
+    col().key(album_key(a)).role("button").label(a.title.clone()).focusable(true).w(size).gap(S)
         .child(cover(f.t, art.as_ref(), size).press_scale(0.98).child(over))
         .child(names(f.t, &a.title, "").grow(0.0))
 }
 
-fn grid(tiles: impl IntoIterator<Item = El>) -> El {
-    scroll("albums").child(row().w_full().px(S).flex_wrap().gap(M).children(tiles))
+/// Only the tiles near the screen are built. Each one loads its cover, and a big library has more than are held at once.
+fn grid(f: &Frame, count: usize, key: impl Fn(&App, usize) -> String + 'static, tile: impl Fn(&App, usize) -> El + 'static) -> El {
+    let size = tile_size(f);
+    let tiles = col().key("tiles").w_full().px(S).gap(M)
+        .virtual_grid(count, (size, size + HIT), move |s: &App, i| key(s, i).into(), tile)
+        .virtual_overscan(1.0, 0.5);
+    scroll("albums").child(tiles)
 }
+
+fn album_key(a: &Album) -> String { format!("album-{}", a.id) }
 
 fn library(s: &App, f: &Frame) -> El {
     let size = tile_size(f);
@@ -338,23 +349,32 @@ fn library(s: &App, f: &Frame) -> El {
         let new = action(f.t, "album-new", "New album", &icons::PLUS).on_press(|s: &mut App| new_album(s));
         return page(f, Some(head), blank(f.t, &icons::LIBRARY, "No albums yet", "Make one, or import yours from a file.", Some(new)));
     }
-    let offline = (!s.library.kept.is_empty()).then(|| {
+    let f = *f;
+    let offline = move || {
         col().key("offline").role("button").label("Offline").focusable(true).w(size).gap(S)
             .child(el().size(size, size).radius(RADIUS).fill(f.t.raised).center().press_scale(0.98)
                 .child(icon(&icons::DOWNLOAD, XL).color(f.t.dim)))
             .child(names(f.t, "Offline", "").grow(0.0))
             .on_press(|s: &mut App| s.go(Page::Offline))
-    });
-    let albums = s.library.albums.iter().map(|a| {
-        let id = a.id;
-        tile(s, f, a, el()).on_press(move |s: &mut App| s.go(Page::Album(id)))
-    });
-    let new = col().key("album-new").role("button").label("New album").focusable(true).w(size).gap(S)
+    };
+    let new = move || col().key("album-new").role("button").label("New album").focusable(true).w(size).gap(S)
         .child(el().size(size, size).radius(RADIUS).border(1.0, f.t.line).hover_fill(f.t.raised).center().press_scale(0.98)
             .child(icon(&icons::PLUS, ICON).color(f.t.dim)))
         .child(names(f.t, "New album", "").grow(0.0))
         .on_press(|s: &mut App| new_album(s));
-    page(f, Some(head), grid(offline.into_iter().chain(albums).chain([new])))
+    // The offline songs come first if there are any, and the way to a new album last.
+    let first = usize::from(!s.library.kept.is_empty());
+    let count = first + s.library.albums.len() + 1;
+    page(&f, Some(head), grid(&f, count, move |s, i| match i.checked_sub(first) {
+        None => "offline".into(),
+        Some(i) => s.library.albums.get(i).map_or_else(|| "album-new".into(), album_key),
+    }, move |s, i| match i.checked_sub(first) {
+        None => offline(),
+        Some(i) => s.library.albums.get(i).map_or_else(new, |a| {
+            let id = a.id;
+            tile(s, &f, a, el()).on_press(move |s: &mut App| s.go(Page::Album(id)))
+        }),
+    }))
 }
 
 /// The library's albums to tick, all at once if need be, and then save to a file.
@@ -370,7 +390,9 @@ fn export(s: &App, f: &Frame) -> El {
         }));
     let done = primary(f.t, "export-picked", "Export", &icons::EXPORT);
     let head = head.child(if count == 0 { done.opacity(0.3) } else { done.on_press(|s: &mut App, tx: &mut Tx| s.export(tx)) });
-    let tiles = s.library.albums.iter().map(|a| {
+    let g = *f;
+    let tiles = move |s: &App, i: usize| s.library.albums.get(i).map_or_else(el, |a| {
+        let f = &g;
         let (id, on) = (a.id, s.picked.contains(&a.id));
         let size = tile_size(f);
         let mark = row().absolute(0.0, 0.0).w(size).padding(S).justify_end().child(tick(f.t, on));
@@ -378,7 +400,7 @@ fn export(s: &App, f: &Frame) -> El {
             if on { s.picked.retain(|x| *x != id) } else { s.picked.push(id) }
         })
     });
-    page(f, Some(head), grid(tiles))
+    page(f, Some(head), grid(f, s.library.albums.len(), |s, i| s.library.albums.get(i).map_or_else(String::new, album_key), tiles))
 }
 
 /// `None` when it couldn't be saved.
@@ -628,7 +650,9 @@ fn lyrics(s: &App, f: &Frame) -> El {
 
 /// Tap an album to put the song in or take it out. The last row makes a new one.
 fn add_to(s: &App, f: &Frame, song: &Song) -> El {
-    let rows = s.library.albums.iter().map(|a| {
+    let (g, chosen) = (*f, song.clone());
+    let row_of = move |s: &App, i: usize| s.library.albums.get(i).map_or_else(el, |a| {
+        let (f, song) = (&g, &chosen);
         let (id, has) = (a.id, a.songs.iter().any(|x| x.id == song.id));
         let (song, art) = (song.clone(), a.songs.first().and_then(|x| s.art(x, COVER, f.scale)));
         row().key(format!("pick-{id}")).role("button").label(a.title.clone()).focusable(true)
@@ -639,6 +663,10 @@ fn add_to(s: &App, f: &Frame, song: &Song) -> El {
                 if has { Change::RemoveSong(id, song.id.clone()) } else { Change::AddSong(id, song.clone()) },
             ))
     });
+    // Only those near the screen, as in the grid.
+    let rows = col().key("picks").w_full().growth(GrowthSpec::default())
+        .virtual_rows(s.library.albums.len(), ROW, |s: &App, i| s.library.albums.get(i).map_or_else(String::new, |a| format!("pick-{}", a.id)).into(), row_of)
+        .virtual_overscan(1.0, 0.5);
     let queue = {
         let song = song.clone();
         row().key("pick-queue").role("button").label("Add to queue").focusable(true)
@@ -677,7 +705,7 @@ fn add_to(s: &App, f: &Frame, song: &Song) -> El {
     };
     let card = col().key("sheet").w((f.width - M * 2.0).min(400.0)).max_h(f.height * 0.6).padding(S).radius(RADIUS)
         .fill(f.t.bg).border(1.0, f.t.line).scroll(ScrollSpec::default())
-        .child(heading(f.t, "Add to")).child(queue).child(offline).children(rows).child(new)
+        .child(heading(f.t, "Add to")).child(queue).child(offline).child(rows).child(new)
         .modal(true, |s: &mut App| s.sheet = Sheet::None);
     // Only as tall as a title bar, because a press anywhere else beside the card closes it.
     let handle = handle(f).map(|x| x.h(TITLEBAR).modal_exempt(true));
