@@ -1,6 +1,8 @@
-//! Android's side of playback: tells `Sound.kt` what is playing, and does what its buttons ask.
+//! Android: tells `Sound.kt` what is playing and does what its buttons ask, and hands `Speaker.kt` the sound of our own
+//! player. Rune's player has habits here that need care.
 
-use crate::{App, core::{self, Change}, tuned::Run};
+use super::{Habits, Platform, Playing};
+use crate::{App, core::Change, tuned::Run};
 use rune::AppHandle;
 use rune_core::android_ffi::{JNIEnv, jboolean, jclass, jint, jlong, jobject, jstring};
 use std::sync::{Arc, Condvar, Mutex, atomic::{AtomicU32, Ordering::Relaxed}};
@@ -10,20 +12,40 @@ static APP: Mutex<Option<AppHandle<App>>> = Mutex::new(None);
 static NOW: Mutex<Option<String>> = Mutex::new(None);
 static NEWS: Condvar = Condvar::new();
 
-pub fn attach(handle: AppHandle<App>) {
-    *APP.lock().unwrap() = Some(handle);
-}
+pub struct Android;
 
-pub fn tell(s: &App) {
-    let Some(song) = s.song() else { return };
-    let ms = |secs: f64| (secs * 1000.0) as u64;
-    let p = &s.playback;
-    let art = if s.library.saved.contains(&song.id) { format!("file://{}", core::cover_file(&song.id).display()) } else { song.art.clone() };
-    *NOW.lock().unwrap() = Some(format!(
-        "{}\n{}\n{}\n{}\n{}\n{}\n{}",
-        p.is_on(), if p.is_loading() { 0.0 } else { p.speed() }, ms(p.time()), ms(p.duration()), song.title, song.artist, art,
-    ));
-    NEWS.notify_one();
+impl Platform for Android {
+    fn attach(&self, app: rune::App<App>, handle: &AppHandle<App>) -> rune::App<App> {
+        *APP.lock().unwrap() = Some(handle.clone());
+        app.media_keys()
+    }
+
+    /// Rune's player fills its buffer in bursts, about every 0.12 s, and its position goes in such steps too. Right after
+    /// a step it is right, which is when it is furthest ahead.
+    fn habits(&self) -> Habits {
+        Habits { looks: 36, wobble: 0.2, close: 0.015, slow_volume: true, hangs: true, stops_when_hidden: true, ..Habits::default() }
+    }
+
+    fn lag(&self) -> f64 { f64::from(LAG.load(Relaxed)) / 1000.0 }
+
+    fn speak(&self, run: Arc<Run>) {
+        RUNS.lock().unwrap().push(run);
+        RUN_NEWS.notify_one();
+    }
+
+    fn show_playing(&self, now: &Playing) {
+        let ms = |secs: f64| (secs * 1000.0) as u64;
+        *NOW.lock().unwrap() = Some(format!(
+            "{}\n{}\n{}\n{}\n{}\n{}\n{}",
+            now.on, if now.loading { 0.0 } else { now.speed }, ms(now.at), ms(now.length), now.song.title, now.song.artist, now.cover,
+        ));
+        NEWS.notify_one();
+    }
+
+    fn show_saving(&self, left: usize) {
+        LEFT.lock().unwrap().0 = left;
+        LEFT_NEWS.notify_one();
+    }
 }
 
 /// Sound that waits for `Speaker.kt` to play it.
@@ -31,13 +53,6 @@ static RUNS: Mutex<Vec<Arc<Run>>> = Mutex::new(vec![]);
 static RUN_NEWS: Condvar = Condvar::new();
 /// Milliseconds between what Rune's player tells as its position and what is heard.
 static LAG: AtomicU32 = AtomicU32::new(0);
-
-pub fn speak(run: Arc<Run>) {
-    RUNS.lock().unwrap().push(run);
-    RUN_NEWS.notify_one();
-}
-
-pub fn speaker_lag() -> f64 { f64::from(LAG.load(Relaxed)) / 1000.0 }
 
 /// Waits for the next sound to play and hands it over. `Speaker.kt` gives it back to `fill`, and at last to `close`.
 #[unsafe(no_mangle)]
@@ -77,11 +92,6 @@ extern "system" fn Java_dev_acomusic_app_Speaker_close(_: *mut JNIEnv, _: jclass
 /// How many songs are still to come for offline, and what `Saving.kt` knows of that.
 static LEFT: Mutex<(usize, usize)> = Mutex::new((0, 0));
 static LEFT_NEWS: Condvar = Condvar::new();
-
-pub fn tell_saving(left: usize) {
-    LEFT.lock().unwrap().0 = left;
-    LEFT_NEWS.notify_one();
-}
 
 #[unsafe(no_mangle)]
 extern "system" fn Java_dev_acomusic_app_Saving_next(_: *mut JNIEnv, _: jclass) -> jint {

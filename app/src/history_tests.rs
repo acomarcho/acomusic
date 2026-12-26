@@ -25,7 +25,7 @@ fn a_song_resumed_after_a_restart_counts() {
     s.change(Change::Play { songs: vec![song()], at: 0 });
     heard(&mut s, 3.0);
     // Closed before it counted, and opened again on the same folder.
-    let mut s = App::new(s.handle.clone());
+    let mut s = App::new(s.handle.clone(), s.system);
     s.follow_sound();
     s.seek(60.0);
     s.follow_sound();

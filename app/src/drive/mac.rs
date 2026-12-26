@@ -4,6 +4,8 @@
 use rune_objc::{AnyObject, CGPoint, CGRect, CGSize, CFString, CFURL, NSInteger, NSString, NSUInteger, BOOL, class, foundation::NSURL, from_objc_bool, msg_send, sel};
 use std::ffi::c_void;
 
+pub fn number(window: &rune::WindowHandle) -> Option<u32> { window.window_number() }
+
 #[link(name = "CoreGraphics", kind = "framework")]
 unsafe extern "C" {
     fn CGWindowListCreateImage(bounds: CGRect, list: u32, window: u32, image: u32) -> *const c_void;
@@ -300,6 +302,26 @@ pub fn cmd(key: &str) -> bool {
         let app: Id = msg_send![class!(NSApplication), sharedApplication];
         let menu: Id = msg_send![app, mainMenu];
         from_objc_bool(msg_send![menu, performKeyEquivalent: event])
+    }
+}
+
+#[link(name = "MediaPlayer", kind = "framework")]
+unsafe extern "C" {
+    static MPMediaItemPropertyTitle: Id;
+    static MPNowPlayingInfoPropertyPlaybackRate: Id;
+}
+
+/// The title and speed that macOS's Now Playing panel was last given.
+pub fn panel() -> Option<(String, f64)> {
+    // SAFETY: documented getters on the main thread, on a dictionary that `mac_panel.rs` filled.
+    unsafe {
+        let center: Id = msg_send![class!(MPNowPlayingInfoCenter), defaultCenter];
+        let info: Id = msg_send![center, nowPlayingInfo];
+        if info.is_null() { return None }
+        let title: Id = msg_send![info, objectForKey: MPMediaItemPropertyTitle];
+        let title: *const std::ffi::c_char = msg_send![title, UTF8String];
+        let speed: Id = msg_send![info, objectForKey: MPNowPlayingInfoPropertyPlaybackRate];
+        Some((std::ffi::CStr::from_ptr(title).to_string_lossy().into_owned(), msg_send![speed, doubleValue]))
     }
 }
 

@@ -7,6 +7,11 @@ use crate::{App, Load, Page, Side, core::{self, Change, Repeat, Source}};
 use rune::{AppHandle, Tx};
 use std::{fs::File, io::Write, sync::{Arc, Mutex, atomic::{AtomicBool, Ordering::Relaxed}}, thread::sleep, time::{Duration, Instant}};
 
+/// The hands and eyes of a test: clicks, keys and pictures.
+#[cfg_attr(target_os = "macos", path = "drive/mac.rs")]
+#[cfg_attr(windows, path = "drive/windows.rs")]
+mod shot;
+
 /// Stops the log's own looks at the app, which would count as its CPU use.
 static QUIET: AtomicBool = AtomicBool::new(false);
 
@@ -33,13 +38,13 @@ pub fn attach(app: rune::App<App>, handle: AppHandle<App>) -> rune::App<App> {
     let mut started = false;
     app.on_ready(move |window| {
         if std::mem::replace(&mut started, true) { return }
-        let (script, log, handle, window) = (script.clone(), log.clone(), handle.clone(), if cfg!(windows) { crate::shot::number() } else { window.window_number() });
+        let (script, log, handle, window) = (script.clone(), log.clone(), handle.clone(), shot::number(window));
         let began = Instant::now();
         let note = move |what: &str| {
             writeln!(log.lock().unwrap(), "{:>6.2} {what}", began.elapsed().as_secs_f64()).ok();
         };
         let seen = Arc::new(Mutex::new(Seen::default()));
-        note(&format!("window ready {:.2}s after launch", crate::shot::age()));
+        note(&format!("window ready {:.2}s after launch", shot::age()));
         watch(handle.clone(), seen.clone(), note.clone());
         std::thread::spawn(move || {
             for line in script.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
@@ -54,7 +59,7 @@ pub fn attach(app: rune::App<App>, handle: AppHandle<App>) -> rune::App<App> {
                         return handle.update(|_, tx| tx.quit());
                     },
                     // What a screen reader finds in the window.
-                    "heard" => if let Some(w) = window { note(&format!("heard {:?}", crate::shot::heard(w))) },
+                    "heard" => if let Some(w) = window { note(&format!("heard {:?}", shot::heard(w))) },
                     "usage" => note(&usage(rest.parse().expect("seconds"))),
                     // What a Dock click does.
                     "reopen" => {
@@ -146,9 +151,9 @@ fn unknown(word: &str) -> ! { panic!("unknown word {word:?}") }
 
 fn usage(secs: u64) -> String {
     QUIET.store(true, Relaxed);
-    let (cpu, wakes, _) = crate::shot::usage();
+    let (cpu, wakes, _) = shot::usage();
     sleep(Duration::from_secs(secs));
-    let (cpu2, wakes2, memory) = crate::shot::usage();
+    let (cpu2, wakes2, memory) = shot::usage();
     QUIET.store(false, Relaxed);
     let secs = secs as f64;
     format!("usage {:.2}% CPU, {:.0} wakeups/s, {:.1} MB", (cpu2 - cpu) / secs * 100.0, (wakes2 - wakes) as f64 / secs, memory as f64 / 1e6)
@@ -223,48 +228,47 @@ fn act(s: &mut App, tx: &mut Tx, app: &AppHandle<App>, window: Option<u32>, cmd:
             let (semitones, percent) = rest.split_once(' ').expect("two numbers");
             s.change(Change::Tune(core::Tune { semitones: semitones.parse().expect("a number"), percent: percent.parse().expect("a number") }));
         }
-        // What macOS's own panel was last told.
-        #[cfg(target_os = "macos")]
+        // What the system's own panel says.
         "panel" => {
-            let right = s.told.as_ref().zip(s.song()).is_some_and(|(told, song)| told.0 == song.id && told.3 == s.playback.speed());
+            let right = shot::panel().zip(s.song()).is_some_and(|((title, speed), song)| title == song.title && speed == s.playback.speed());
             note(if right { "the panel shows this song" } else { "WRONG: the panel shows something else" });
         }
         "network" => CUT.store(match rest { "off" => true, "on" => false, _ => unknown(rest) }, Relaxed),
         "close" => tx.close_window(),
-        "menu" => note(&crate::shot::menu().join(", ")),
+        "menu" => note(&shot::menu().join(", ")),
         "hide" => app.hide(),
         // `click X Y`, in points from the window's top left, and `wheel X Y BY`, where less than zero goes down a list.
         "click" | "double-click" | "right-click" | "move" | "wheel" => if let Some(w) = window {
-            use crate::shot::{CLICK, DOUBLE, MOVE, RIGHT};
+            use shot::{CLICK, DOUBLE, MOVE, RIGHT};
             let at: Vec<f64> = rest.split(' ').map(|n| n.parse().expect("a number")).collect();
             match cmd {
-                "wheel" => crate::shot::wheel(w, at[0], at[1], at[2] as i32),
-                _ => crate::shot::mouse(w, at[0], at[1], match cmd { "click" => CLICK, "double-click" => DOUBLE, "right-click" => RIGHT, _ => MOVE }),
+                "wheel" => shot::wheel(w, at[0], at[1], at[2] as i32),
+                _ => shot::mouse(w, at[0], at[1], match cmd { "click" => CLICK, "double-click" => DOUBLE, "right-click" => RIGHT, _ => MOVE }),
             }
         },
         // `drag X Y DX DY` and `double X Y`, with the same points but from the right or bottom when negative.
         "drag" | "double" => if let Some(w) = window {
             let n: Vec<f64> = rest.split(' ').map(|n| n.parse().expect("a number")).collect();
             let by = if cmd == "drag" { (n[2], n[3]) } else { (0.0, 0.0) };
-            note(&crate::shot::drag(w, (n[0], n[1]), by, if cmd == "drag" { 1 } else { 2 }));
+            note(&shot::drag(w, (n[0], n[1]), by, if cmd == "drag" { 1 } else { 2 }));
         },
         // `frame N`: how the window is, and whether the app asked macOS to move it N times since the last look.
         "frame" => if let Some(w) = window {
-            let (moves, now) = crate::shot::frame(w);
+            let (moves, now) = shot::frame(w);
             note(&format!("{}asked to move {moves}x, {now}", if moves == n() as u32 { "" } else { "WRONG: " }));
         },
-        "button" => if let Some(w) = window { crate::shot::button(w, n()) },
-        "behind" => if let Some(w) = window { crate::shot::behind(w) },
-        "peek" => if let Some(w) = window { crate::shot::peek(w) },
+        "button" => if let Some(w) = window { shot::button(w, n()) },
+        "behind" => if let Some(w) = window { shot::behind(w) },
+        "peek" => if let Some(w) = window { shot::peek(w) },
         "shot" => {
-            let shot = window.ok_or("no window".to_owned()).and_then(|w| crate::shot::window(w, rest));
+            let shot = window.ok_or("no window".to_owned()).and_then(|w| shot::window(w, rest));
             note(&format!("shot {shot:?}"));
         }
         // Answers the system's file window with a file.
-        "choose" => crate::shot::choose(rest),
+        "choose" => shot::choose(rest),
         "albums" => note(&format!("albums {:?}", s.library.albums.iter().map(|a| (a.title.as_str(), a.songs.len())).collect::<Vec<_>>())),
-        "key" => crate::shot::media_key(match rest { "play" => 0, "pause" => 1, "toggle" => 2, "next" => 4, "prev" => 5, _ => unknown(rest) }),
-        "cmd" => note(&format!("menu took it: {}", crate::shot::cmd(rest))),
+        "key" => shot::media_key(match rest { "play" => 0, "pause" => 1, "toggle" => 2, "next" => 4, "prev" => 5, _ => unknown(rest) }),
+        "cmd" => note(&format!("menu took it: {}", shot::cmd(rest))),
         "quit" => tx.quit(),
         _ => note("UNKNOWN COMMAND"),
     }

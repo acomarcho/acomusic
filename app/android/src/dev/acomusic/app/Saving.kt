@@ -64,7 +64,7 @@ class Saving : Service() {
             else try { app.startForegroundService(Intent(app, Saving::class.java)) } catch (_: IllegalStateException) {}
         }
 
-        /** Waits until the number of songs still to save changes. Lives in `phone.rs`. */
+        /** Waits until the number of songs still to save changes. Lives in `platform/android.rs`. */
         @JvmStatic external fun next(): Int
     }
 }

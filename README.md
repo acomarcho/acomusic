@@ -50,6 +50,8 @@ Most of it is Rune's own runtime. The Blood half, with its own HTTPS client, is 
 
 All apps share all of it. The two halves meet in three C functions, described in [docs/CONTRACT.md](docs/CONTRACT.md).
 
+What differs between systems is behind one trait, `Platform` in `app/src/platform.rs`: the system's player, media keys, the lock screen, certificates, and where that player behaves in its own way. Each system has a file in `app/src/platform/` with only what is different there. The app gets one handed to it when it starts, and tests hand it a made-up one. To add a system, write its file and name it at the top of `platform.rs`.
+
 There is no server and no yt-dlp. The app asks YouTube directly, or [LRCLIB](https://lrclib.net) for lyrics YouTube doesn't have, and everything it saves stays in its own data folder: small JSON files, and one `.m4a` per song. Covers it has shown are kept in the system's cache folder, at most 1,000 of them or 32 MB.
 
 A song plays the same way whether it is kept or not. Blood fetches it in pieces of up to 1 MB into a file, and the player reads that file from the first piece on. Closing the app or losing the network costs at most one piece. Songs nobody keeps are a cache of at most 256 MB.

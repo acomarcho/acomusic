@@ -1,8 +1,8 @@
 //! Plays a song at another pitch or speed. The system's players can't do that well, so here the song is decoded
 //! (`music.rs`), changed (the `acomusic-stretch` crate) and sent to the speaker by us. At normal pitch and speed the
-//! system's player does it all, and nothing in here runs. Except on Windows, where this plays every song.
+//! system's player does it all, and nothing in here runs, unless that one can't (`Habits::reads_youtube`).
 
-use crate::{index::Index, music::Music, sound::Reader};
+use crate::{index::Index, music::Music, platform::{News, Player, System}, sound::Reader};
 use acomusic_stretch::{Frame, Stretch, Tune};
 use rune::PlayerState;
 use std::{collections::VecDeque, sync::{Arc, Mutex, MutexGuard}, time::{Duration, Instant}};
@@ -18,10 +18,9 @@ const LEAN: f64 = 0.03;
 /// The speaker tells how far it is about this often. In between, a clock counts on.
 const REPORT: Duration = Duration::from_millis(50);
 
-type News = Arc<dyn Fn() + Send + Sync>;
-
-/// Has the same methods as the system's player, and a few to trade places with it.
+/// A player like the system's, that can also trade places with it.
 pub struct Tuned {
+    system: System,
     reader: Arc<Reader>,
     index: Arc<Index>,
     news: News,
@@ -35,20 +34,10 @@ pub struct Tuned {
 
 impl Tuned {
     /// `None` if this isn't the kind of file YouTube has for songs.
-    pub fn new(reader: &Arc<Reader>, news: News) -> Option<Tuned> {
+    pub fn new(system: System, reader: &Arc<Reader>, news: News) -> Option<Tuned> {
         let index = Arc::new(Index::read(reader)?);
         Music::new(reader.clone(), index.clone())?;
-        Some(Tuned { reader: reader.clone(), index, news, run: None, at: 0.0, tune: NORMAL, volume: 1.0 })
-    }
-
-    pub fn play(&mut self) {
-        if self.run.is_some() { return }
-        let Some(run) = self.run().map(Arc::new) else { return };
-        self.run = Some(run.clone());
-        #[cfg(target_os = "android")]
-        crate::phone::speak(run);
-        #[cfg(not(target_os = "android"))]
-        std::thread::spawn(move || if speak(&run).is_none() { run.fail() });
+        Some(Tuned { system, reader: reader.clone(), index, news, run: None, at: 0.0, tune: NORMAL, volume: 1.0 })
     }
 
     fn run(&self) -> Option<Run> {
@@ -68,43 +57,9 @@ impl Tuned {
         })
     }
 
-    /// The sound fades out by itself, so what comes next can already begin.
-    pub fn pause(&mut self) {
-        self.at = self.time();
-        if let Some(run) = self.run.take() { run.talk().stop = true }
-    }
-
-    pub fn seek(&mut self, secs: f64) {
-        let on = self.run.is_some();
-        self.pause();
-        self.at = secs;
-        if on { self.play() }
-    }
-
-    /// What is heard right now.
-    pub fn time(&self) -> f64 { self.run.as_ref().map_or(self.at, |r| r.talk().now(r.rate).0 / f64::from(r.rate)) }
-    pub fn duration(&self) -> f64 { self.index.len() as f64 / f64::from(self.index.scale) }
-
-    pub fn is_playing(&self) -> bool { self.run.as_ref().is_some_and(|r| { let t = r.talk(); !t.over && !t.broke }) }
-
-    pub fn state(&self) -> PlayerState {
-        let Some(run) = &self.run else { return PlayerState::Ready };
-        let t = run.talk();
-        if t.broke { PlayerState::Failed("no speaker".into()) }
-        else if t.over { PlayerState::Ended }
-        else if t.waits { PlayerState::Loading }
-        else { PlayerState::Playing }
-    }
-
     pub fn set_tune(&mut self, tune: Tune) {
         self.tune = tune;
         if let Some(run) = &self.run { run.talk().tune = tune }
-    }
-
-    /// Fades to 0 or 1.
-    pub fn set_volume(&mut self, volume: f32) {
-        self.volume = volume;
-        if let Some(run) = &self.run { run.talk().volume = volume }
     }
 
     /// How loud it is right now.
@@ -118,6 +73,48 @@ impl Tuned {
     /// Sound is coming out, and the latest shift is done.
     pub fn is_steady(&self) -> bool {
         self.run.as_ref().is_some_and(|r| { let t = r.talk(); t.shift == 0.0 && t.heard > t.shifted })
+    }
+}
+
+impl Player for Tuned {
+    fn play(&mut self) {
+        if self.run.is_some() { return }
+        let Some(run) = self.run().map(Arc::new) else { return };
+        self.run = Some(run.clone());
+        self.system.speak(run);
+    }
+
+    /// The sound fades out by itself, so what comes next can already begin.
+    fn pause(&mut self) {
+        self.at = self.time();
+        if let Some(run) = self.run.take() { run.talk().stop = true }
+    }
+
+    fn seek(&mut self, secs: f64) {
+        let on = self.run.is_some();
+        self.pause();
+        self.at = secs;
+        if on { self.play() }
+    }
+
+    /// Fades to 0 or 1.
+    fn set_volume(&mut self, volume: f32) {
+        self.volume = volume;
+        if let Some(run) = &self.run { run.talk().volume = volume }
+    }
+
+    /// What is heard right now.
+    fn time(&self) -> f64 { self.run.as_ref().map_or(self.at, |r| r.talk().now(r.rate).0 / f64::from(r.rate)) }
+    fn duration(&self) -> Option<f64> { Some(self.index.len() as f64 / f64::from(self.index.scale)) }
+    fn is_playing(&self) -> bool { self.run.as_ref().is_some_and(|r| { let t = r.talk(); !t.over && !t.broke }) }
+
+    fn state(&self) -> PlayerState {
+        let Some(run) = &self.run else { return PlayerState::Ready };
+        let t = run.talk();
+        if t.broke { PlayerState::Failed("no speaker".into()) }
+        else if t.over { PlayerState::Ended }
+        else if t.waits { PlayerState::Loading }
+        else { PlayerState::Playing }
     }
 }
 
@@ -258,8 +255,7 @@ impl Work {
 }
 
 /// Sends the sound to the speaker until it is over. `None` if the speaker fails.
-#[cfg(not(target_os = "android"))]
-fn speak(run: &Run) -> Option<()> {
+pub fn speak(run: &Run) -> Option<()> {
     use rune::{AudioOutput, AudioOutputSpec, AudioPushError, SampleFormat};
     // A short queue, so changes are heard soon.
     let spec = AudioOutputSpec::new(SampleFormat::F32, run.rate, 2).buffer_duration(Duration::from_millis(100));
@@ -314,7 +310,7 @@ mod tests {
     }
 
     fn step(sound: &[Frame]) -> f32 { sound.windows(2).map(|w| (w[1][0] - w[0][0]).abs()).fold(0.0, f32::max) }
-    fn player(sound: &Arc<Sound>) -> Tuned { Tuned::new(&Reader::new(sound.clone()), Arc::new(|| ())).unwrap() }
+    fn player(sound: &Arc<Sound>) -> Tuned { Tuned::new(System::default(), &Reader::new(sound.clone()), Arc::new(|| ())).unwrap() }
     fn tune(semitones: i32, speed: f64) -> Tune { Tune { pitch: 2f64.powf(f64::from(semitones) / 12.0), speed } }
     fn close(a: f64, b: f64, by: f64) { assert!((a - b).abs() < by, "{a} should be {b}") }
 
@@ -445,6 +441,6 @@ mod tests {
     fn other_files_are_refused() {
         let file = concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/songs.json");
         let sound = Sound::open(&Piece { file: file.into(), have: 1000, bytes: 1000 }).unwrap();
-        assert!(Tuned::new(&Reader::new(sound), Arc::new(|| ())).is_none());
+        assert!(Tuned::new(System::default(), &Reader::new(sound), Arc::new(|| ())).is_none());
     }
 }

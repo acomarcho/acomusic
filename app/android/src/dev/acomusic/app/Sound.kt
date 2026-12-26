@@ -196,7 +196,7 @@ class Sound : Service() {
         var running: Sound? = null
         var now: Now? = null
 
-        /** Waits until something about the playing song changes. Both live in `phone.rs`. */
+        /** Waits until something about the playing song changes. Both live in `platform/android.rs`. */
         @JvmStatic external fun next(): String
         @JvmStatic external fun press(what: Int, ms: Long)
     }

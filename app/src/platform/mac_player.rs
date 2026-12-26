@@ -1,32 +1,30 @@
-//! macOS: Apple's own player on a playlist link from `playlist.rs`. It has the same methods as
-//! `rune::Player`, which other systems use. Rune's can't play playlists on a Mac: it looks for an audio
-//! track before playing, and Apple only lists one later.
+//! Apple's own player on a playlist link from `playlist.rs`. Rune's can't play playlists on a Mac: it looks for an
+//! audio track before playing, and Apple only lists one later.
 
+use crate::platform::{News, Player};
 use rune::PlayerState;
 use rune_objc::av_foundation::{AVPlayer, AVPlayerItem, AVPlayerItemDidPlayToEndTimeNotification, AVPlayerItemFailedToPlayToEndTimeNotification, AVPlayerItemStatus, AVPlayerTimeControlStatus};
 use rune_objc::core_media::{CMTime, CMTimeFlags};
 use rune_objc::foundation::{NSNotification, NSNotificationCenter, NSURL};
 use rune_objc::{AnyObject, BOOL, NSString, RcBlock, Retained};
-use std::{cell::Cell, ptr::NonNull, sync::{Arc, atomic::{AtomicBool, AtomicU64, Ordering::Relaxed}}};
-
-type News = Arc<dyn Fn() + Send + Sync>;
+use std::{ptr::NonNull, sync::{Arc, atomic::{AtomicBool, AtomicU64, Ordering::Relaxed}}};
 
 /// Lives on the main thread, like everything in `App`.
-pub struct Player {
+pub struct Apple {
     player: Retained<AVPlayer>,
     item: Retained<AVPlayerItem>,
     ended: Arc<AtomicBool>,
     broke: Arc<AtomicBool>,
     observers: [Retained<AnyObject>; 2],
     /// Where the latest jump goes. Until it lands, Apple still tells the old time.
-    target: Cell<f64>,
-    jumps: Cell<u64>,
+    target: f64,
+    jumps: u64,
     landed: Arc<AtomicU64>,
     news: News,
 }
 
-impl Player {
-    pub fn new(link: &str, news: News) -> Option<Player> {
+impl Apple {
+    pub fn new(link: &str, news: News) -> Option<Apple> {
         let url = NSURL::with_string(&NSString::from_str(link))?;
         let (ended, broke) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
         // SAFETY: documented calls on the main thread with live objects.
@@ -37,21 +35,21 @@ impl Player {
                 watch(&item, AVPlayerItemDidPlayToEndTimeNotification, ended.clone(), news.clone())?,
                 watch(&item, AVPlayerItemFailedToPlayToEndTimeNotification, broke.clone(), news.clone())?,
             ];
-            Some(Player { player, item, ended, broke, observers, target: Cell::new(0.0), jumps: Cell::new(0), landed: Arc::default(), news })
+            Some(Apple { player, item, ended, broke, observers, target: 0.0, jumps: 0, landed: Arc::default(), news })
         }
     }
+}
 
-    pub fn play(&self) { self.player.play() }
-    pub fn pause(&self) { self.player.pause() }
-    pub fn set_volume(&self, volume: f32) { self.player.set_volume(volume) }
+impl Player for Apple {
+    fn play(&mut self) { self.player.play() }
+    fn pause(&mut self) { self.player.pause() }
+    fn set_volume(&mut self, volume: f32) { self.player.set_volume(volume) }
+    fn is_playing(&self) -> bool { self.player.rate() > 0.0 }
 
-    /// Playing, or about to when more of the song is here.
-    pub fn is_playing(&self) -> bool { self.player.rate() > 0.0 }
-
-    pub fn seek(&self, secs: f64) {
-        let jump = self.jumps.get() + 1;
-        self.jumps.set(jump);
-        self.target.set(secs);
+    fn seek(&mut self, secs: f64) {
+        self.jumps += 1;
+        self.target = secs;
+        let jump = self.jumps;
         let (landed, news) = (self.landed.clone(), self.news.clone());
         let done = RcBlock::new(move |_: BOOL| {
             landed.fetch_max(jump, Relaxed);
@@ -62,14 +60,14 @@ impl Player {
         unsafe { self.player.seek_to_time_with_tolerance_completion_handler(to, CMTime::ZERO, CMTime::ZERO, &done) }
     }
 
-    pub fn time(&self) -> f64 {
-        if self.landed.load(Relaxed) < self.jumps.get() { return self.target.get() }
+    fn time(&self) -> f64 {
+        if self.landed.load(Relaxed) < self.jumps { return self.target }
         secs(self.player.current_time()).unwrap_or(0.0)
     }
 
-    pub fn duration(&self) -> Option<f64> { secs(self.item.duration()) }
+    fn duration(&self) -> Option<f64> { secs(self.item.duration()) }
 
-    pub fn state(&self) -> PlayerState {
+    fn state(&self) -> PlayerState {
         if self.ended.load(Relaxed) { return PlayerState::Ended }
         if self.broke.load(Relaxed) || self.item.status() == AVPlayerItemStatus::Failed {
             return PlayerState::Failed(self.item.error().map_or_else(String::new, |e| e.localized_description().to_string()));
@@ -81,7 +79,7 @@ impl Player {
     }
 }
 
-impl Drop for Player {
+impl Drop for Apple {
     fn drop(&mut self) {
         let center = NSNotificationCenter::default_center();
         for observer in &self.observers { center.remove_observer(observer) }

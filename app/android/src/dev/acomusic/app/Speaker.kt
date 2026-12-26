@@ -51,7 +51,7 @@ object Speaker {
         }
     }
 
-    /** All in `phone.rs`. */
+    /** All in `platform/android.rs`. */
     @JvmStatic external fun next(): Long
     @JvmStatic external fun lag(ms: Int)
     @JvmStatic external fun rate(run: Long): Int

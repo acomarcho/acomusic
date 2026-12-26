@@ -1,29 +1,23 @@
 //! The bridge to the Blood core. Everything that isn't pixels or sound happens over there.
 
 use rune_json::{Node, Value, json};
-use std::{collections::HashSet, path::PathBuf, sync::OnceLock};
+use crate::platform::{Answer, System};
+use std::{collections::HashSet, path::PathBuf, sync::{OnceLock, RwLock}};
 
 unsafe extern "C" {
     fn acomusic_call(dir: *const u8, dir_len: usize, req: *const u8, req_len: usize, certs: *const u8, certs_len: usize, out: *mut u8, cap: usize) -> i64;
     fn acomusic_fetch(url: *const u8, url_len: usize, certs: *const u8, certs_len: usize, out: *mut u8, cap: usize) -> i64;
-    #[cfg(target_os = "macos")]
-    fn acomusic_certs(out: *mut u8, cap: usize) -> i64;
 }
 
 /// Room for the largest reply. Zeroed pages cost nothing until used, and one fixed size means a
 /// change is never sent twice because its answer didn't fit.
-const REPLY_MAX: usize = 8 << 20;
+pub const REPLY_MAX: usize = 8 << 20;
 
 /// The core's answer when a server's certificate was refused with the list it got.
 const REFUSED: i64 = i64::MIN;
 
-#[cfg(target_os = "macos")]
-pub static CERTS: crate::certs::Certs = crate::certs::Certs::new(|| {
-    // SAFETY: Blood writes at most `cap` bytes.
-    read(REPLY_MAX, |out, cap| unsafe { acomusic_certs(out, cap) }).ok()
-});
-
 static DIR: OnceLock<PathBuf> = OnceLock::new();
+static SYSTEM: RwLock<Option<System>> = RwLock::new(None);
 
 #[derive(Clone, Default, PartialEq, Debug)]
 pub struct Song {
@@ -101,12 +95,15 @@ pub struct Piece {
     pub bytes: u64,
 }
 
-pub fn set_data_dir(dir: PathBuf) {
+/// Call before anything else, with the folder for the app's data.
+pub fn begin(dir: PathBuf, system: System) {
+    *SYSTEM.write().unwrap() = Some(system);
     let _ = std::fs::create_dir_all(&dir);
     let _ = DIR.set(dir);
 }
 
-fn read(cap: usize, f: impl FnOnce(*mut u8, usize) -> i64) -> Result<Vec<u8>, String> {
+/// Has `f` write its answer to a buffer with room for `cap` bytes.
+pub fn read(cap: usize, f: impl FnOnce(*mut u8, usize) -> i64) -> Result<Vec<u8>, String> {
     let mut out = vec![0u8; cap];
     let n = f(out.as_mut_ptr(), cap);
     if n <= 0 {
@@ -118,8 +115,8 @@ fn read(cap: usize, f: impl FnOnce(*mut u8, usize) -> i64) -> Result<Vec<u8>, St
 }
 
 /// Asks the core for something from the network. `ask` gets the certificates to check servers with, or none, and then
-/// the core asks the system itself. Other systems than macOS are quick, so there it always does.
-fn online(cap: usize, ask: impl Fn(&[u8], *mut u8, usize) -> i64) -> Result<Vec<u8>, String> {
+/// the core asks the system itself.
+fn online(cap: usize, ask: impl Fn(&[u8], *mut u8, usize) -> i64) -> Answer {
     let ask = |certs: &[u8]| {
         let mut refused = false;
         let got = read(cap, |out, cap| {
@@ -129,11 +126,8 @@ fn online(cap: usize, ask: impl Fn(&[u8], *mut u8, usize) -> i64) -> Result<Vec<
         });
         (!refused).then_some(got)
     };
-    #[cfg(target_os = "macos")]
-    let got = CERTS.ask(ask);
-    #[cfg(not(target_os = "macos"))]
-    let got = ask(&[]);
-    got.unwrap_or_else(|| Err("something broke".into()))
+    let system = SYSTEM.read().unwrap().unwrap_or_default();
+    system.ask_server(&ask).unwrap_or_else(|| Err("something broke".into()))
 }
 
 /// Why something didn't work, in words for the person using the app.
