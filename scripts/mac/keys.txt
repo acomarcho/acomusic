@@ -9,8 +9,16 @@ key toggle
 until playing 0
 key next
 until playing 1
+# A song that still loads counts as on, so one press stops it.
+next
+key toggle
+until still
+wait 3
+until still
+key toggle
+until playing 2
 close
 wait 1
-key next
-until playing 2
+key prev
+until playing 1
 quit
