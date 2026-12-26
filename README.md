@@ -10,6 +10,8 @@ Keep songs in albums, play an album through, repeat all, one or nothing, follow 
 
 Turn a song up to 7 semitones higher or lower, or play it at half to double speed, each without the other. Voices keep their character. Drag for the usual values, tap a value for an exact one.
 
+Close the window and the music plays on, on a Mac and on Windows. A small icon in the menu bar or the taskbar has the controls, brings the window back, and quits with a right click.
+
 Press the arrow on a song or a whole album to have it offline, with its cover and lyrics. When the network goes away while a song plays, the music waits and goes on from the same spot.
 
 Changing phones? Export albums from the library, one, some or all, into a small JSON file, and import it on the other device. Albums that are there already are not doubled.

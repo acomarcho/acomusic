@@ -835,3 +835,46 @@ Not tried: a real phone, a list of thousands of songs on the real YouTube.
 | Saving 5,000 songs in one go | 22 to 45 ms |
 
 The wait itself was only tried with a made-up system, not on a real lock screen or headset.
+
+# Playing on without the window (2026-12-26)
+
+## Goal
+Closing the window on a Mac or on Windows doesn't stop the music. A small icon stays, with a few controls, a way back to the window and a real way to quit. Linux and Android stay as they are.
+
+## Decisions
+- `app/src/tray.rs` has the icon, its menu and the panel. Rune has the parts: tray icons, windows that share the app's state, and `keep_running`. `cfg(tray)` leaves all of it out on Linux and Android. Test builds for Linux keep it, for pictures and `test_ui.py`.
+- The panel's window is made at the click and thrown away when it closes, so it costs nothing in between. One that is always there and hidden would open sooner and keep drawing.
+- A press on the icon while the panel is open first takes its focus, which closes it. The press that follows within half a second must not open it again.
+- The panel closes when it loses the focus, but only if it ever had it. Windows may open one without.
+- A Mac tells the place of the icon on one screen only, though it shows one on each. If the pointer is in the bar of another screen, the panel opens there. If the system says nothing useful, it opens in the corner where the icons are, never outside the screen.
+- Windows 11 puts new icons behind the "^". Nobody looks there for music that plays on. So the first time the window closes with music on, the panel opens by itself where the icon is, once per computer. It needs no words and no system message, and a Mac needs no such help because of its Dock.
+- Rune's media keys on Windows only work while the window has the focus. `platform/windows_panel.rs` uses Windows' own media controls, as `platform/mac/panel.rs` does on a Mac. That also gives title and artist in Windows' panel. A global hotkey would take the keys from every other player.
+- A second start on Windows shows the window of the first (`rune::single_instance`). A Mac does that by itself.
+- Messages start with a capital everywhere now, unless they start with a song's title. Before, only some did.
+
+## Lessons
+- A button inside a pressable row keeps the press to itself, even when it does nothing with it.
+- To end a Mac's menu from a script, ask that menu. Asking the main menu closes it too, but swallows the next press on the icon. A small program without Rune does the same, so it isn't Rune's.
+- Windows says "the pointer left" right after a made-up move, because the real one is elsewhere. A made-up wheel has to be sent together with the move.
+- `WM_ENDSESSION` goes to Rune's hidden window `RuneSession`, not to the app's own.
+- A full menu bar hides new icons on a Mac without a word.
+- After Cmd+H, a press on the icon shows the panel, and macOS brings the hidden window back with it.
+- Rune's default for a second start does nothing while any window shows, and on Windows the panel counts. `on_reopen` closes it first.
+
+## Results
+All on the real Mac and the real Windows laptop, unless it says something else. Presses came from scripts, not from a hand.
+
+| Check | Result |
+|---|---|
+| `mac-drive.sh tray`, light and dark, and the same on Windows: panel, pause, next, menu, back to the window | pass |
+| `mac-drive.sh hidden`, and the same on Windows: page and scroll position after coming back; 3 downloads and 4 songs in a row without the window | pass |
+| Quit with Cmd+Q, the Dock and the menu (Mac), the menu and a log-out message (Windows) | the app ends. Started again on the Mac, the queue and song are there |
+| Second start while hidden | one app, window back, also with the panel open |
+| Panel loses the focus | closes. Real focus on the Mac, only the messages for it on Windows |
+| Media keys without the window, and after a song that failed (Windows) | pass |
+| Playing without the window | 2 to 3 % of a core on the Mac, 9 % on Windows, the same as with it. Paused on Windows 0 % |
+| `playback_mac.py` | 3 of 3, 94 s |
+| Rust tests, `test_ui.py`, on Linux | 64 of 64, 62 of 62, together with the playlists |
+| Download sizes | the same to 0.1 MB, on all four systems |
+
+Not tried: a real mouse on the icon, a light taskbar, a taskbar at another edge and several screens (both only as tests of the numbers), Explorer starting anew (only its message), a real log-out.

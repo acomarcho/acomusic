@@ -74,7 +74,7 @@ def words(id):
     """Lyrics no other song has, with a line every 10 seconds from the 5th on."""
     return {"synced": True, "source": "a test", "lines": [{"ms": 5000 + 10_000 * i, "text": f"{id} line {i}"} for i in range(40)]}
 
-def run(scene, *steps, size="1080x760", searches=(), pages={}, library=None, slow={}, down=(), here=(), live=False, again=False):
+def run(scene, *steps, size="1080x760", searches=(), pages={}, library=None, slow={}, down=(), here=(), live=False, window=None, again=False):
     """A step is a key to tap, ("double-tap", key), ("type", text), ("key", name), ("scroll", points) in
     the results, ("drag", key, points) from its middle to the right,
     ("flick", key, other) pressing on one and letting go on the other without a move between, ("focus", key), ("file", path) to answer the system's file window with (None cancels), ("wait", seconds), or a dict: an event as
@@ -82,7 +82,7 @@ def run(scene, *steps, size="1080x760", searches=(), pages={}, library=None, slo
     `library` is what an earlier run left in library.json.
     `searches` answers each search or page of one in turn, and `pages` what is asked for by name: "top" for the best matches,
     a page by its id, more songs of a list by its `next`. The lyrics of a song are `words(id)`: after the milliseconds `slow` has for
-    it, not at all for those in `down`, and from the phone, with the song itself, for those in `here`. With `live` the clock is a real one."""
+    it, not at all for those in `down`, and from the phone, with the song itself, for those in `here`. With `live` the clock is a real one. `window` is the key of a window other than the main one."""
     # With a real clock the app needs a moment to open, or two taps fall into its first frame.
     events, t = [], 1.2 if live else 0.4
     for step in steps:
@@ -125,7 +125,7 @@ def run(scene, *steps, size="1080x760", searches=(), pages={}, library=None, slo
         with REAL_CLOCKS if real else nullcontext():
             began = time.time()
             p = subprocess.run(
-                [APP, "--tree", f"{d}/tree.json", "--scene", scene, "--size", size, "--script", f"{d}/script.json", "--at", str(t)] + ["--realtime"] * real,
+                [APP, "--tree", f"{d}/tree.json", "--scene", scene, "--size", size, "--script", f"{d}/script.json", "--at", str(t)] + ["--realtime"] * real + (["--window", window] if window else []),
                 env=os.environ | {"RUNE_DIRS_ROOT": d, "ACOMUSIC_OFFLINE": "1", "ACOMUSIC_SEARCHES": f"{d}/searches"}, capture_output=True, text=True, timeout=50)
             late = time.time() - began - t
         said = "\n".join(line for line in p.stderr.splitlines() if "unkeyed sibling" not in line and not line.startswith("ALSA"))
@@ -134,7 +134,7 @@ def run(scene, *steps, size="1080x760", searches=(), pages={}, library=None, slo
         # Once more, but only once: an app that freezes each time still fails.
         if real and not again and late > 5:
             print(f"    the app stood still, {late:.0f} s late. Once more: {scene} {steps}")
-            return run(scene, *steps, size=size, searches=searches, pages=pages, library=library, slow=slow, down=down, here=here, live=live, again=True)
+            return run(scene, *steps, size=size, searches=searches, pages=pages, library=library, slow=slow, down=down, here=here, live=live, window=window, again=True)
         return Run(f"{d}/data", open(f"{d}/tree.json").read())
 
 
@@ -146,6 +146,17 @@ def play_from_search():
 def play_an_album_and_skip():
     r = run("album", "play-album", "bar-next", "bar-next", "bar-prev")
     assert r.queue == r.albums["Modal Soul"] and r.at == 1, (r.queue, r.at)
+
+def the_small_panel_controls_the_music():
+    panel = partial(run, size="320x172", window="tray")
+    r = panel("tray")
+    names = {k.split("/")[-1] for k in r.controls()}
+    assert names == {"tray-song", "tray-open", "tray-seek", "tray-prev", "tray-play", "tray-next"}, names
+    assert panel("tray", "tray-next", "tray-next", "tray-prev").at == 1
+    assert "0:00" not in r.words and "0:00" in panel("tray", ("drag", "tray-seek", -400)).words, "it didn't jump to the start"
+    assert "Nothing playing" in run("tray-empty", size="320x88", window="tray").words
+    # A message takes the place of the artist.
+    assert "Can't reach YouTube" in panel("tray-failed").words
 
 def repeat_goes_round():
     assert run("playing", "bar-repeat").lib["queue"]["repeat"] == "all"
@@ -275,12 +286,12 @@ def a_wrong_file_or_none_changes_nothing():
     path, _, _ = exported("pick-all")
     before = moved(path).lib
     r = moved(path, "import", ("file", f"{ROOT}/app/fixtures/songs.json"))
-    assert "this isn't an acomusic album file" in r.words and r.lib == before
+    assert "This isn't an acomusic album file" in r.words and r.lib == before
     r = moved(path, "import", ("file", f"{ROOT}/app/fixtures/song-head.m4a"))
-    assert "couldn't read the file" in r.words and r.lib == before
+    assert "Couldn't read the file" in r.words and r.lib == before
     assert moved(path, "import", ("file", None)).lib == before
     r = moved(path, "export", "album-1", "export-picked", ("file", "/nowhere/albums.json"))
-    assert "couldn't save the file" in r.words and "1 album" in r.words, "the ticks stay, to try again"
+    assert "Couldn't save the file" in r.words and "1 album" in r.words, "the ticks stay, to try again"
     assert "1 album" in moved(path, "export", "album-1", "export-picked", ("file", None)).words
 
 # From end to end the needle has 428 points on a desktop, and 290 on a phone.
@@ -887,7 +898,7 @@ CASES = [a_wrong_file_or_none_changes_nothing, the_place_in_the_song_starts_over
          lyrics_follow_every_way_to_change_the_song_in_the_player, lyrics_follow_a_song_picked_on_any_page, scrolling_loads_more_before_the_end,
          rows_keep_their_place_when_more_arrive, the_list_ends, a_failed_page_waits_for_a_tap, nothing_new_can_be_asked_again,
          a_new_search_never_mixes_with_a_late_page, clearing_the_field_starts_over, recent_searches, recent_searches_clear_on_a_second_press, every_blank_page_says_what_to_do, blank_pages_lead_on,
-         every_icon_button_has_a_tooltip, play_from_search, play_an_album_and_skip, repeat_goes_round, add_to_an_album_and_take_out,
+         every_icon_button_has_a_tooltip, play_from_search, play_an_album_and_skip, the_small_panel_controls_the_music, repeat_goes_round, add_to_an_album_and_take_out,
          songs_added_while_an_album_plays_join_it, songs_taken_out_while_an_album_plays_leave_it, no_page_can_be_reached_behind_the_player,
          closing_with_a_double_press_reaches_nothing, what_lies_on_top_still_works, add_to_the_queue, take_out_of_the_queue, make_name_and_delete_an_album,
          a_double_tap_removes_no_more_than_one_thing, typing_finds_songs_and_never_reaches_the_player, keep_songs_offline, the_offline_page,

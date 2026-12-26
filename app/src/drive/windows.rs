@@ -15,7 +15,8 @@ struct Memory { size: u32, faults: u32, peak: usize, now: usize, rest: [usize; 7
 unsafe extern "system" {
     fn EnumWindows(each: extern "system" fn(Hwnd, isize) -> i32, with: isize) -> i32;
     fn GetWindowThreadProcessId(window: Hwnd, process: *mut u32) -> u32;
-    fn GetWindowTextLengthW(window: Hwnd) -> i32;
+    fn FindWindowExW(within: Hwnd, after: Hwnd, class: *const u16, name: *const u16) -> Hwnd;
+    fn RegisterWindowMessageW(name: *const u16) -> u32;
     fn GetClientRect(window: Hwnd, rect: *mut Rect) -> i32;
     fn GetWindowRect(window: Hwnd, rect: *mut Rect) -> i32;
     fn GetDpiForWindow(window: Hwnd) -> u32;
@@ -27,6 +28,7 @@ unsafe extern "system" {
     fn EnumChildWindows(window: Hwnd, each: extern "system" fn(Hwnd, isize) -> i32, with: isize) -> i32;
     fn GetClassNameW(window: Hwnd, name: *mut u16, room: i32) -> i32;
     fn GetDlgItem(window: Hwnd, id: i32) -> Hwnd;
+    fn GetForegroundWindow() -> Hwnd;
     fn IsWindowVisible(window: Hwnd) -> i32;
     fn SendMessageW(window: Hwnd, message: u32, w: usize, l: isize) -> isize;
     fn keybd_event(key: u8, scan: u8, flags: u32, extra: usize);
@@ -34,6 +36,7 @@ unsafe extern "system" {
 }
 #[link(name = "gdi32")]
 unsafe extern "system" {
+    fn BitBlt(to: Hwnd, x: i32, y: i32, w: i32, h: i32, from: Hwnd, from_x: i32, from_y: i32, how: u32) -> i32;
     fn CreateCompatibleDC(dc: Hwnd) -> Hwnd;
     fn CreateCompatibleBitmap(dc: Hwnd, w: i32, h: i32) -> Hwnd;
     fn SelectObject(dc: Hwnd, what: Hwnd) -> Hwnd;
@@ -56,24 +59,70 @@ pub const MOVE: &[(u32, usize)] = &[(0x200, 0)];
 
 fn this(number: u32) -> Hwnd { number as usize as Hwnd }
 
-/// This app's window: the largest of the process with a title. A window's handle always fits in 32 bits.
-pub fn number(_: &rune::WindowHandle) -> Option<u32> {
-    extern "system" fn look(window: Hwnd, with: isize) -> i32 {
-        // SAFETY: `best` below, which outlives the call, and documented getters.
-        unsafe {
-            let best = &mut *(with as *mut (u32, i32));
-            let (mut process, mut r) = (0, Rect::default());
-            GetWindowThreadProcessId(window, &mut process);
-            GetWindowRect(window, &mut r);
-            let area = (r.right - r.left) * (r.bottom - r.top);
-            if process == std::process::id() && GetWindowTextLengthW(window) > 0 && area > best.1 { *best = (window as usize as u32, area) }
+/// A window's handle always fits in 32 bits.
+pub fn number(window: &rune::WindowHandle) -> Option<u32> {
+    use rune::raw_window_handle::RawWindowHandle::Win32;
+    if let Ok(Win32(w)) = window.with_raw_handle(|h| h.as_raw()) { Some(w.hwnd.get() as u32) } else { None }
+}
+
+/// One of the hidden windows Rune has for what Windows tells the app: `RuneTray` hears of the icon, `RuneSession` of the session's end.
+fn hidden(class: &str) -> Hwnd {
+    let class: Vec<u16> = class.encode_utf16().chain([0]).collect();
+    let mut last = std::ptr::null_mut();
+    // SAFETY: documented getters.
+    unsafe {
+        loop {
+            last = FindWindowExW(std::ptr::null_mut(), last, class.as_ptr(), std::ptr::null());
+            let mut process = 0;
+            if last.is_null() || GetWindowThreadProcessId(last, &mut process) != 0 && process == std::process::id() { return last }
         }
-        1
     }
-    let mut best = (0u32, 0i32);
-    // SAFETY: `look` only runs during the call.
-    unsafe { EnumWindows(look, &raw mut best as isize) };
-    (best.0 != 0).then_some(best.0)
+}
+
+/// Presses the icon in the taskbar, with the message Windows sends for that. The menu opens at the icon, as it does for the menu key.
+pub fn icon(right: bool) {
+    // SAFETY: plain numbers to our own window: the message Rune asked for, the icon's number in Rune, and what happened to it.
+    unsafe { PostMessageW(hidden("RuneTray"), 0x8001, 1, if right { 0x7b } else { 0x202 }) };
+}
+
+pub fn end_menu() {
+    // SAFETY: 0x1f makes a window give up its menu, and nothing when it has none.
+    unsafe { PostMessageW(hidden("RuneTray"), 0x1f, 0, 0) };
+}
+
+/// Chooses the first or the second thing in the icon's menu, with the keys for that.
+pub fn pick(which: usize) {
+    const DOWN: usize = 0x28;
+    const ENTER: usize = 0x0d;
+    // SAFETY: posts key presses to our own window, whose menu takes them while it is open.
+    for key in std::iter::repeat_n(DOWN, which + 1).chain([ENTER]) { unsafe { PostMessageW(hidden("RuneTray"), 0x100, key, 0) }; }
+}
+
+/// Tells the window that it has the focus or lost it, without taking it from the app someone uses.
+pub fn focus(window: u32, on: bool) {
+    // SAFETY: posts plain numbers to our own window: its frame's new look, and the focus.
+    unsafe { PostMessageW(this(window), 0x86, on.into(), 0); PostMessageW(this(window), if on { 7 } else { 8 }, 0, 0) };
+}
+
+/// A picture of the screen itself, so also of what covers the app.
+pub fn area(icon: [i32; 4], [left, below, w, h]: [f64; 4], path: &str) -> Result<String, String> {
+    // SAFETY: a documented getter, and the screen's own picture.
+    unsafe {
+        let scale = f64::from(GetDpiForWindow(hidden("RuneTray"))) / 96.0;
+        let px = |n: f64| (n * scale).round() as i32;
+        copy(std::ptr::null_mut(), (px(w), px(h)), path, |to, from| BitBlt(to, 0, 0, px(w), px(h), from, icon[0] - px(left), icon[1] + px(below), 0x00cc0020))
+    }
+}
+
+/// Sends one of the messages the system has for special days to this app alone: `taskbar`, Explorer started anew, or `end`, the
+/// user logs out.
+pub fn system(what: &str) {
+    let name: Vec<u16> = "TaskbarCreated\0".encode_utf16().collect();
+    // SAFETY: plain numbers to our own windows. 0x11 asks whether the session may end, 0x16 says that it does.
+    unsafe {
+        if what == "taskbar" { PostMessageW(hidden("RuneTray"), RegisterWindowMessageW(name.as_ptr()), 0, 0); }
+        else { PostMessageW(hidden("RuneSession"), 0x11, 0, 0); PostMessageW(hidden("RuneSession"), 0x16, 1, 0); }
+    }
 }
 
 /// Moves the window past the right edge of the screen with only a strip showing, without taking the focus.
@@ -106,6 +155,8 @@ pub fn wheel(number: u32, x: f64, y: f64, by: i32) {
         let mut r = Rect::default();
         GetWindowRect(this(number), &mut r);
         let place = ((r.left as isize + (x * scale) as isize) & 0xffff) | (((r.top as isize + (y * scale) as isize) & 0xffff) << 16);
+        // The pointer is really elsewhere, so right after the move Windows says that it left. The wheel has to come first.
+        mouse(number, x, y, MOVE);
         PostMessageW(this(number), 0x20a, (by as i16 as u16 as usize) << 16, place);
     }
 }
@@ -167,9 +218,12 @@ pub fn button(number: u32, which: usize) {
 
 pub fn frame(number: u32) -> (u32, String) {
     let mut r = Rect::default();
-    // SAFETY: a documented getter.
-    unsafe { GetWindowRect(this(number), &mut r) };
-    (0, format!("{}x{} at {},{}", r.right - r.left, r.bottom - r.top, r.left, r.top))
+    // SAFETY: documented getters.
+    let (open, focus) = unsafe {
+        GetWindowRect(this(number), &mut r);
+        (IsWindowVisible(this(number)) != 0, GetForegroundWindow() == this(number))
+    };
+    (0, format!("{}x{} at {},{}{}{}", r.right - r.left, r.bottom - r.top, r.left, r.top, if open { "" } else { " closed" }, if focus { " focused" } else { "" }))
 }
 
 fn times() -> (u64, u64) {
@@ -197,17 +251,23 @@ pub fn usage() -> (f64, u64, u64) {
 
 /// Writes the window to a BMP next to `path`.
 pub fn window(number: u32, path: &str) -> Result<String, String> {
+    let mut r = Rect::default();
+    // SAFETY: documented calls on a live window. 1 is without the frame, 2 also what the graphics card drew.
+    unsafe {
+        GetClientRect(this(number), &mut r);
+        copy(this(number), (r.right, r.bottom), path, |to, _| PrintWindow(this(number), to, 3))
+    }
+}
+
+/// Writes what `draw` puts in a new picture, given that and the screen's or the window's own.
+fn copy(of: Hwnd, (w, h): (i32, i32), path: &str, draw: impl Fn(Hwnd, Hwnd) -> i32) -> Result<String, String> {
+    if w <= 0 || h <= 0 { return Err("the window has no size".into()) }
     // SAFETY: documented GDI calls. `bits` has room for every line, 4 bytes a pixel.
     unsafe {
-        let mut r = Rect::default();
-        GetClientRect(this(number), &mut r);
-        let (w, h) = (r.right, r.bottom);
-        if w <= 0 || h <= 0 { return Err("the window has no size".into()) }
-        let (dc, mut bits) = (GetDC(this(number)), vec![0u8; (w * h * 4) as usize]);
+        let (dc, mut bits) = (GetDC(of), vec![0u8; (w * h * 4) as usize]);
         let (copy, bitmap) = (CreateCompatibleDC(dc), CreateCompatibleBitmap(dc, w, h));
         let before = SelectObject(copy, bitmap);
-        // 1 is without the frame, 2 also what the graphics card drew.
-        let ok = PrintWindow(this(number), copy, 3);
+        let ok = draw(copy, dc);
         SelectObject(copy, before);
         let mut head = [0u8; 54];
         head[..2].copy_from_slice(b"BM");
@@ -217,7 +277,7 @@ pub fn window(number: u32, path: &str) -> Result<String, String> {
         let lines = GetDIBits(copy, bitmap, 0, h as u32, bits.as_mut_ptr(), head[14..].as_mut_ptr(), 0);
         DeleteObject(bitmap);
         DeleteDC(copy);
-        ReleaseDC(this(number), dc);
+        ReleaseDC(of, dc);
         if ok == 0 || lines != h { return Err(format!("printed {ok}, {lines} of {h} lines")) }
         let file = std::path::Path::new(path).with_extension("bmp");
         std::fs::write(&file, [&head[..], &bits].concat()).map_err(|e| e.to_string())?;

@@ -1,0 +1,54 @@
+# The icon in the menu bar and its panel, with the window closed: it opens, plays, closes again and brings the window back.
+album 0
+until playing 0
+close
+wait 1
+expect window closed
+icon-shot RUN/icon.png
+icon left
+wait 1.5
+expect panel open
+aim panel
+shot panel.png
+area RUN/bar.png 160 0 360 230 0.3
+wait 1
+click 160 134
+until still
+shot paused.png
+click 160 134
+until playing 0
+click 220 134
+until playing 1
+icon left
+wait 1
+expect panel closed
+# The menu, over a panel that is still open.
+icon left
+wait 1
+area RUN/menu.png 160 0 360 160 1
+icon right
+wait 2
+expect panel closed
+usage 5
+icon left
+wait 1
+click 294 44
+wait 1
+expect panel closed
+expect window open
+close
+wait 1
+# The cover does the same.
+icon left
+wait 1
+click 40 44
+wait 1
+expect window open
+# Also when the whole app is hidden.
+cmd h
+wait 1
+icon left
+wait 1
+expect panel open
+shot hidden.png
+quit

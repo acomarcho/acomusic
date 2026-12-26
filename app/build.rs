@@ -17,6 +17,9 @@ fn main() {
     println!("cargo:rerun-if-env-changed=BLOOD");
     let blood = env::var("BLOOD").unwrap_or_else(|_| env::home_dir().unwrap().join(".blood/toolchains/v0.0.21/blood").display().to_string());
     let target = env::var("CARGO_CFG_TARGET_OS").unwrap();
+    // The icon in the menu bar or the taskbar, see src/tray.rs. Test builds for Linux have it to take pictures of its panel.
+    println!("cargo:rustc-check-cfg=cfg(tray)");
+    if ["macos", "windows"].contains(&target.as_str()) || target == "linux" && env::var_os("CARGO_FEATURE_DEV").is_some() { println!("cargo:rustc-cfg=tray") }
     let (emit, file, kind) = match target.as_str() {
         "android" => ("cdylib", "libacomusic_core.so", "dylib"),
         "windows" => ("cdylib", "not_used.dll", "static"),

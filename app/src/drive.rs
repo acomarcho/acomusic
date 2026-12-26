@@ -163,7 +163,42 @@ fn usage(secs: u64) -> String {
 
 fn act(s: &mut App, tx: &mut Tx, app: &AppHandle<App>, window: Option<u32>, cmd: &str, rest: &str, note: &dyn Fn(&str)) {
     let n = || rest.parse::<usize>().expect("a number");
+    // After `aim panel`, clicks and pictures are of the small panel, until `aim window`.
+    let main = window;
+    static PANEL: AtomicBool = AtomicBool::new(false);
+    let window = if PANEL.load(Relaxed) { crate::tray::panel(s).and_then(shot::number) } else { window };
     match cmd {
+        "aim" => PANEL.store(match rest { "panel" => true, "window" => false, _ => unknown(rest) }, Relaxed),
+        // A press on the icon in the menu bar or the taskbar, through the system's own way in.
+        "icon" => shot::icon(match rest { "left" => false, "right" => true, _ => unknown(rest) }),
+        #[cfg(target_os = "macos")]
+        "icon-shot" => note(&format!("shot {:?}", shot::icon_window(rest))),
+        "place" => note(&format!("icon at {:?}, panel {}", crate::tray::place(s), crate::tray::panel(s).and_then(shot::number).map_or("closed".into(), |w| shot::frame(w).1))),
+        // `expect panel open`, `expect window closed`.
+        "expect" => {
+            let (what, how) = rest.split_once(' ').expect("two words");
+            let of = match what { "panel" => crate::tray::panel(s).and_then(shot::number), "window" => main, _ => unknown(what) };
+            let is = if of.is_some_and(|w| !shot::frame(w).1.contains("closed")) { "open" } else { "closed" };
+            note(&format!("{}the {what} is {is}", if is == how { "" } else { "WRONG: " }));
+        }
+        // Pictures of the screen around the icon, `area FILE LEFT BELOW WIDTH HEIGHT AFTER`: from so many points left of the icon and
+        // above or below it, after so many seconds, so that a menu can open meanwhile.
+        "area" => {
+            let all: Vec<&str> = rest.split(' ').collect();
+            let n: Vec<f64> = all[1..].iter().map(|n| n.parse().expect("a number")).collect();
+            let Some(icon) = crate::tray::place(s) else { return note("no icon") };
+            let path = all[0].to_owned();
+            std::thread::spawn(move || {
+                sleep(Duration::from_secs_f64(n[4]));
+                if let Err(why) = shot::area(icon, [n[0], n[1], n[2], n[3]], &path) { eprintln!("WRONG: no picture, {why}") }
+                shot::end_menu();
+            });
+        }
+        // `pick quit`: chooses that from the icon's menu a second later, when the next command has opened it.
+        "pick" => {
+            let which = match rest { "open" => 0, "quit" => 1, _ => unknown(rest) };
+            std::thread::spawn(move || { sleep(Duration::from_secs(1)); shot::pick(which) });
+        }
         // The same calls the buttons make.
         "album" => s.change(Change::PlayList(Source::Album(s.library.albums[0].id), n())),
         "toggle" => s.toggle(),
@@ -248,6 +283,8 @@ fn act(s: &mut App, tx: &mut Tx, app: &AppHandle<App>, window: Option<u32>, cmd:
         "close" => tx.close_window(),
         "menu" => note(&shot::menu().join(", ")),
         "hide" => app.hide(),
+        // Brings the window to the front, as a second start does.
+        "front" => app.open(),
         // `click X Y`, in points from the window's top left, and `wheel X Y BY`, where less than zero goes down a list.
         "click" | "double-click" | "right-click" | "move" | "wheel" => if let Some(w) = window {
             use shot::{CLICK, DOUBLE, MOVE, RIGHT};
@@ -278,6 +315,11 @@ fn act(s: &mut App, tx: &mut Tx, app: &AppHandle<App>, window: Option<u32>, cmd:
         // Answers the system's file window with a file.
         "choose" => shot::choose(rest),
         "albums" => note(&format!("albums {:?}", s.library.albums.iter().map(|a| (a.title.as_str(), a.songs.len())).collect::<Vec<_>>())),
+        // As when someone presses the panel, or something else.
+        #[cfg(windows)]
+        "focus" => if let Some(w) = window { shot::focus(w, match rest { "on" => true, "off" => false, _ => unknown(rest) }) },
+        #[cfg(windows)]
+        "system" => shot::system(rest),
         "key" => shot::media_key(match rest { "play" => 0, "pause" => 1, "toggle" => 2, "next" => 4, "prev" => 5, _ => unknown(rest) }),
         "cmd" => note(&format!("menu took it: {}", shot::cmd(rest))),
         "quit" => tx.quit(),
