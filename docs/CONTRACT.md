@@ -30,7 +30,7 @@ Changes (`load`, `play`, `next`, `keep`, ...) answer `{"state","start","saved"}`
 
 `play_found {id, songs, next, at}` plays a list of YouTube. `queue.source` is then `{"kind":"you_tube","id"}`. With `mix`, any number, here and in `play_list`, the songs come in a random order.
 
-A list of YouTube comes in pages of 100. `next` asks for the page after the songs that are here, and whoever wants the whole list keeps it: `queue.rest`, and `rest` of an album. The app asks `rest` with it and hands the answer over as `arrived {at, songs, next}`, where `at` is what it asked with. Everyone who waits for that page takes the songs. When the music runs out before they come, `queue.waiting` is true and it goes on with them.
+A list of YouTube comes in pages of 100. `next` asks for the page after the songs that are here, and whoever wants the whole list keeps it: `queue.rest`, and `rest` of an album. The app asks `rest` with it and hands the answer over as `arrived {at, songs, next}`, where `at` is what it asked with. Everyone who waits for that page takes the songs. When the music runs out before they come, the app remembers that and sends `next` once they are here.
 
 `save_found {list: Link, songs, next, keep}` puts a list in the library as an album with `from`, the id of the list, `by` and `art`. Once it is there, only `keep` still does something. `keep_album {id, on}` keeps an album offline or lets go of it, with the songs still to come (`keep_rest`). `save_artist {artist: Link}` and `forget_artist {id}` change `state.artists`.
 
@@ -44,9 +44,9 @@ A list of YouTube comes in pages of 100. `next` asks for the page after the song
 { "format": "acomusic-albums", "version": 1, "albums": [{ "title": "Late night", "songs": [Song, ...] }] }
 ```
 
-An album that was saved from YouTube also has `from`, `by` and `art` there.
+An album that was saved from YouTube also has `from`, `by` and `art` there, and `rest` when songs of it were still to come.
 
-Import goes by title, and for albums saved from YouTube by `from`, whatever they are called now. An album whose songs are all in one of that name here is left alone, so importing twice changes nothing. Another adds its songs at the end of an album of that name, unless that one already stands for a different album of the file; then it becomes a new album. A file with another `format` or `version`, or with a song id that isn't a YouTube id, is refused as a whole, as is one with more than 5,000 songs or that would make the library larger than 6 MB (the app reads it in one piece of up to 8). `version` goes up only when an older app would read the new file wrong.
+Import goes by title, and for albums saved from YouTube by `from`, whatever they are called now. An album whose songs are all in one of that name here is left alone, so importing twice changes nothing. Another adds its songs at the end of an album of that name, unless that one already stands for a different album of the file; then it becomes a new album. A file with another `format` or `version`, or with a song id that isn't a YouTube id, is refused as a whole, as is one with more than 5,000 songs. Any change that would make the library larger than 6 MB is refused with "the library is full" (the app reads it in one piece of up to 8). `version` goes up only when an older app would read the new file wrong.
 
 `searched {query}` puts a search on top of `state.searches`, which keeps the last 6, `forget_search {query}` takes one out, and `forget_searches` all of them. The app calls the first only for a search that found something.
 

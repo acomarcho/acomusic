@@ -786,3 +786,21 @@ One real reply of each kind was recorded, and everything is built and tested on 
 ## Lessons
 - The add sheet is centred, so its rows move with the number of albums. `scripts/mac/offline.txt` had pressed "Add to queue" instead of "Offline".
 - Two buttons called "Play" or "Search" on one page confuse a screen reader, and our Android tests. The page says "Play all", the box "Search music".
+- Whether music should go on once more songs come is what someone wants right now, so the app holds it and not the saved library. In the library it made music start by itself after a pause or a restart.
+- A test's recorded answers can come before the press they were meant to come after. Give late ones 5 s.
+
+## Results
+| Check | Result |
+|---|---|
+| Blood core | 119 of 119, 13 of them about playing, saving and keeping lists, 9 about YouTube's replies |
+| Rust tests | 59 of 59 |
+| Button tests, headless | 61 of 61 |
+| Android emulator, all normal cases | 15 of 15. Two only failed on a button's new label, and pass since the test knows it |
+| Android emulator, real YouTube | playlist of 77 songs shuffled, an artist's 112 top songs from two pages, an album of 26 kept and played without a network after a restart |
+| Mac, real YouTube (`mac-drive.sh found`) | a playlist shuffled, that album kept and played without a network |
+| Mac, `mac-drive.sh` album, offline, transfer, covered, change, keep | pass |
+| Windows laptop, the `found` script | pass, 26 songs kept in 78 s |
+| Playback check | Mac 3 of 3, Android 2 of 2 |
+| A change with 5,000 songs in a list | 15 to 30 ms |
+
+Not tried: a real phone, a list of thousands of songs on the real YouTube.
