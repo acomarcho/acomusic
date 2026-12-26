@@ -182,6 +182,28 @@ test "an album saved from YouTube is found again on another device" {
 @derive(std.Json)
 struct Reply { ok: str }
 
+test "a saved list and an album made by hand stay apart, whatever they are called" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
+        std.sys.Fs.make_dir_all("d")?
+        let _ = call("d", r#"{"op":"create_album","title":"Rain"}"#)
+        let _ = add_to(1, "m9SMT5ipbxk")
+        save_found("0_M2JX-Olv8 9RfVp-GhKfs", "", false)
+        assert songs_of(load_state("d")?.albums[0].songs) == "m9SMT5ipbxk" && load_state("d")?.albums.len() == 2
+        let file = std.json.decode<Reply>(call("d", r#"{"op":"export","albums":[2]}"#))?.ok
+        // Renamed and with a song less, saving it again leaves it as it is.
+        let _ = call("d", r#"{"op":"rename_album","id":2,"title":"Mine"}"#)
+        let _ = take_from(2, "0_M2JX-Olv8")
+        save_found("0_M2JX-Olv8 9RfVp-GhKfs", "", false)
+        let s = load_state("d")?
+        assert s.albums.len() == 2 && s.albums[1].title == "Mine" && songs_of(s.albums[1].songs) == "9RfVp-GhKfs"
+        // Its file gives the song back to it, and not to the other one of that name.
+        for _ in 0..2 { let _ = call("d", "{\"op\":\"import\",\"text\":${std.json.encode(file)}}") }
+        let s = load_state("d")?
+        assert s.albums.len() == 2 && s.albums[1].title == "Mine" && songs_of(s.albums[1].songs) == "9RfVp-GhKfs 0_M2JX-Olv8"
+        assert songs_of(s.albums[0].songs) == "m9SMT5ipbxk"
+    }
+}
+
 test "a list that would fill the library ends before that" {
     provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
         save_found("a", "2", false)

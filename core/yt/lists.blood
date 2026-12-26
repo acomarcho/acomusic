@@ -153,11 +153,15 @@ fn square(art: str) -> str { art.replace("=w544-h544-l90", "=w544-h544-p-l90") }
 
 /// Opens a [[Link]].
 pub fn open(id: str) -> Opened needs { http.Client } fails { Error } {
-    try {
-        if id.starts_with("UC") { artist(id)? } else if id.starts_with("MPAD") { releases(id)? } else { list(id)? }
-    } catch {
-        Error.Network { why } => if why == "status 400" || why == "status 404" { fail .Refused { why: "This can't be opened" } } else { fail .Network { why } }
-        e => fail e
+    there(try { if id.starts_with("UC") { artist(id)? } else if id.starts_with("MPAD") { releases(id)? } else { list(id)? } })?
+}
+
+/// Asking again for a page that is gone is no use.
+fn there<T>(move r: Result<T, Error>) -> T fails { Error } {
+    match move r {
+        .Ok(v) => v
+        .Err(.Network { why }) => if why == "status 400" || why == "status 404" { fail .Refused { why: "This can't be opened" } } else { fail .Network { why: why.clone() } }
+        .Err(e) => fail e
     }
 }
 
@@ -211,7 +215,7 @@ fn lines(rows: std.json.Value) -> Page {
 
 /// The songs of a playlist from `next` on.
 pub fn rest(next: str) -> Page needs { http.Client } fails { Error } {
-    let reply = post("$MUSIC/browse", REST, WEB, "\"continuation\":${std.json.encode(next)}")?
+    let reply = there(try post("$MUSIC/browse", REST, WEB, "\"continuation\":${std.json.encode(next)}"))?
     lines(find(reply, "continuationItems") ?? return Page { songs: [] })
 }
 

@@ -62,6 +62,18 @@ pub static DOWNLOAD: Icon = Icon::svg(
     r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /><path d="M12 8v8" /><path d="m8 12 4 4 4-4" /></svg>"#,
 );
 
+/// On this device: the same, filled, with the arrow cut out.
+pub static HERE: Icon = Icon::svg(
+    "circle-arrow-down-filled",
+    r#"<svg viewBox="0 0 24 24" fill="currentColor"><path fill-rule="evenodd" d="M12 1.1a10.9 10.9 0 1 0 0 21.8 10.9 10.9 0 0 0 0-21.8zM11 7h2v6.2l2.6-2.6 1.4 1.4-5 5-5-5 1.4-1.4 2.6 2.6z" /></svg>"#,
+);
+
+/// On its way to this device.
+pub static WAITING: Icon = Icon::svg(
+    "circle-dashed",
+    r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M10.1 2.182a10 10 0 0 1 3.8 0" /><path d="M13.9 21.818a10 10 0 0 1-3.8 0" /><path d="M17.609 3.721a10 10 0 0 1 2.69 2.7" /><path d="M2.182 13.9a10 10 0 0 1 0-3.8" /><path d="M20.279 17.609a10 10 0 0 1-2.7 2.69" /><path d="M21.818 10.1a10 10 0 0 1 0 3.8" /><path d="M3.721 6.391a10 10 0 0 1 2.7-2.69" /><path d="M6.391 20.279a10 10 0 0 1-2.69-2.7" /></svg>"#,
+);
+
 pub static CLOSE: Icon = Icon::svg(
     "x",
     r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg>"#,
@@ -70,6 +82,21 @@ pub static CLOSE: Icon = Icon::svg(
 pub static DOWN: Icon = Icon::svg(
     "chevron-down",
     r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6" /></svg>"#,
+);
+
+pub static RIGHT: Icon = Icon::svg(
+    "chevron-right",
+    r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6" /></svg>"#,
+);
+
+pub static SHUFFLE: Icon = Icon::svg(
+    "shuffle",
+    r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m18 14 4 4-4 4" /><path d="m18 2 4 4-4 4" /><path d="M2 18h1.973a4 4 0 0 0 3.3-1.7l5.454-8.6a4 4 0 0 1 3.3-1.7H22" /><path d="M2 6h1.972a4 4 0 0 1 3.6 2.2" /><path d="M22 18h-6.041a4 4 0 0 1-3.3-1.8l-.359-.45" /></svg>"#,
+);
+
+pub static ARTIST: Icon = Icon::svg(
+    "user-round",
+    r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="5" /><path d="M20 21a8 8 0 0 0-16 0" /></svg>"#,
 );
 
 pub static BACK: Icon = Icon::svg(

@@ -3,7 +3,7 @@
 //!
 //! `acomusic --drive SCRIPT --log FILE`, one command a line. See scripts/mac/*.txt.
 
-use crate::{App, Load, Page, Side, core::{self, Change, Repeat, Source}};
+use crate::{App, Load, Page, Side, core::{self, Change, Kind, Repeat, Source}};
 use rune::{AppHandle, Tx};
 use std::{fs::File, io::Write, sync::{Arc, Mutex, atomic::{AtomicBool, Ordering::Relaxed}}, thread::sleep, time::{Duration, Instant}};
 
@@ -89,7 +89,7 @@ fn look(s: &App) -> Seen {
     Seen {
         at: s.library.at, playing: p.is_playing() && !p.is_loading(), loading: p.is_loading(),
         pos: p.time(), lyrics: matches!(s.lyrics(), Some(Ok(_))),
-        found: matches!(&s.results, Load::Ready(r) if !r.songs.is_empty()),
+        found: matches!(&s.results(Kind::Songs).found, Load::Ready(r) if !r.songs.is_empty()),
         over: p.at_end(), saved: !s.library.saved.is_empty() && s.library.saved.len() == s.library.kept.len(),
     }
 }
@@ -195,7 +195,8 @@ fn act(s: &mut App, tx: &mut Tx, app: &AppHandle<App>, window: Option<u32>, cmd:
         "results" => {
             s.query = rune::TextEdit::new("nujabes feather");
             let songs = core::read_songs(&std::fs::read_to_string(rest).expect("read songs"));
-            s.results = Load::Ready(core::Found { songs, next: None });
+            s.results[Kind::Songs as usize].found = Load::Ready(core::Found { songs, ..Default::default() });
+            s.asked = "nujabes feather".into();
         }
         // Asks YouTube for real. Keep these few: too many get the address blocked.
         "search" => {
@@ -204,7 +205,7 @@ fn act(s: &mut App, tx: &mut Tx, app: &AppHandle<App>, window: Option<u32>, cmd:
             s.search();
         }
         "play-result" | "queue-result" | "add-result" => {
-            let Load::Ready(core::Found { songs: found, .. }) = &s.results else { return note("no results") };
+            let Load::Ready(core::Found { songs: found, .. }) = &s.results(Kind::Songs).found else { return note("no results") };
             let song = found[n()].clone();
             note(&format!("result {} of {}: {} by {}", rest, found.len(), song.title, song.artist));
             if cmd == "play-result" { return s.change(Change::Play { songs: vec![song], at: 0 }) }

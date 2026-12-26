@@ -23,6 +23,12 @@ pub struct Saver {
 }
 
 impl Saver {
+    /// Someone asked for these songs or let go of them, so tries that came to nothing no longer count.
+    pub fn again(&mut self, songs: &[Song]) {
+        self.full = false;
+        self.refused.retain(|id| songs.iter().all(|x| x.id != *id));
+    }
+
     /// Works on exactly these songs from now on. Also ends a wait for the network early.
     pub fn follow(&mut self, todo: Vec<Song>, handle: &AppHandle<App>) {
         if todo.is_empty() { self.now = None }

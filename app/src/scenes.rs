@@ -3,7 +3,7 @@
 //! Everything else goes through the same core calls as the app. The Mac's test builds can show them too,
 //! see `scene` in drive.rs. Left out of shipped builds.
 
-use crate::{App, Load, Page, Sheet, Side, core::{self, Change, Found, Song, Source}};
+use crate::{App, Load, Page, Sheet, Side, core::{self, Change, Found, Kind, Link, Opened, Song, Source}, found::Visit};
 #[cfg(feature = "dev")]
 use std::io::Write;
 
@@ -11,14 +11,70 @@ fn songs() -> Vec<Song> {
     core::read_songs(include_str!("../fixtures/songs.json"))
 }
 
+/// A saved search, and a saved page, by its name in the file.
+fn found(name: &str) -> Found { core::read_saved(include_str!("../fixtures/youtube.json"), name).0 }
+
+fn page(name: &str) -> Opened { core::read_saved(include_str!("../fixtures/youtube.json"), name).1 }
+
+/// Puts these on the search page.
+fn show(s: &mut App, kind: Kind, found: Load<Found>) {
+    if s.query.text.is_empty() { s.query = rune::TextEdit::new("nujabes") }
+    s.asked = s.query.text.to_string();
+    s.results[kind as usize].found = found;
+}
+
+/// The results of one tab.
+fn tab(s: &mut App, kind: Kind, name: &str) {
+    results(s);
+    s.tab = kind;
+    show(s, kind, Load::Ready(found(name)));
+}
+
+/// A page someone opened from the results.
+fn visit(s: &mut App, name: &str, page: Load<Opened>) {
+    results(s);
+    open(s, name, page);
+}
+
+fn open(s: &mut App, name: &str, page: Load<Opened>) {
+    let links = found("top").links;
+    let link = match name {
+        "artist" => Link { title: "Mac Miller".into(), info: "38.5M monthly audience".into(), art: self::page("artist").art, ..links[0].clone() },
+        "releases" => Link { id: "MPADUC".into(), title: "Albums".into(), by: "Mac Miller".into(), ..Default::default() },
+        "long" => Link { title: "BEST OF JAPANESE CITY POP AND JAZZ HIP HOP FOR LATE NIGHT STUDYING, CODING AND RELAXING (2009 - 2026) NEVER ENDING MIX".into(), by: "Someone whose name doesn't fit on one line of a phone either, sorry".into(), ..links[2].clone() },
+        // Longer than one page.
+        "list" => Link { id: "VLOLAK-songs".into(), title: "Top songs".into(), by: "Nujabes".into(), info: String::new(), art: self::page("list").art },
+        _ => links[1].clone(),
+    };
+    s.go(Page::Found);
+    s.visits.push(Visit { id: 1, link, page, more: Load::Idle });
+}
+
+/// An album of six songs, one of them with someone else.
+fn small() -> Opened {
+    let mut page = page("list");
+    page.songs.truncate(6);
+    let art = found("top").links[1].art.clone();
+    for song in &mut page.songs { song.art = art.clone() }
+    page.songs[3].artist = "Nujabes & Cise Starr".into();
+    Opened { title: String::new(), by: String::new(), art: String::new(), next: None, total: 6, ..page }
+}
+
 /// What a test run gets instead of YouTube: `1.json` in the folder `ACOMUSIC_SEARCHES` for the first
 /// search or page, `2.json` for the second. A reply says how long to wait for it in `wait_ms`. What was
-/// asked is written next to it as `1.asked`.
+/// asked is written next to it as `1.asked`. The best matches of a search are in `top.json`, a page is in a file with its
+/// id, and the songs of a list from `next` on are in one with that, as those aren't asked for in a fixed order.
 #[cfg(feature = "dev")]
 pub fn saved_reply(req: &rune_json::Value) -> Option<String> {
     static ASKED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1);
     let dir = std::env::var("ACOMUSIC_SEARCHES").ok()?;
-    let n = ASKED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let words = |key: &str| req.get(key).and_then(|v| v.as_str()).map(str::to_owned);
+    let name = match words("op")?.as_str() {
+        "open" => words("id"),
+        "rest" => words("next"),
+        _ => words("kind").filter(|kind| kind == "top"),
+    };
+    let n = name.unwrap_or_else(|| ASKED.fetch_add(1, std::sync::atomic::Ordering::Relaxed).to_string());
     let _ = std::fs::write(format!("{dir}/{n}.asked"), rune_json::to_string(req).unwrap_or_default());
     Some(late(&format!("{dir}/{n}.json")))
 }
@@ -60,7 +116,8 @@ fn stocked(s: &mut App) {
 fn results(s: &mut App) {
     stocked(s);
     s.query = rune::TextEdit::new("nujabes feather");
-    s.results = Load::Ready(Found { songs: songs(), next: None });
+    show(s, Kind::Songs, Load::Ready(Found { songs: songs(), ..Default::default() }));
+    show(s, Kind::Top, Load::Ready(found("top")));
 }
 
 fn playing(s: &mut App) {
@@ -109,8 +166,64 @@ pub const ALL: &[(&str, fn(&mut App))] = &[
         for query in ["florin", "samurai champloo", "nujabes feather"] { s.change(Change::Searched(query.into())) }
         s.clearing = Some(std::time::Instant::now());
     }),
-    ("busy", |s| s.results = Load::Busy),
+    ("busy", |s| for kind in [Kind::Songs, Kind::Top] { show(s, kind, Load::Busy) }),
     ("results", results),
+    ("albums", |s| tab(s, Kind::Albums, "albums")),
+    ("albums-busy", |s| {
+        s.tab = Kind::Albums;
+        show(s, Kind::Albums, Load::Busy);
+    }),
+    ("artists", |s| tab(s, Kind::Artists, "artists")),
+    ("playlists", |s| tab(s, Kind::Playlists, "playlists")),
+    ("playlists-none", |s| {
+        s.tab = Kind::Playlists;
+        show(s, Kind::Playlists, Load::Ready(Found::default()));
+    }),
+    ("videos", |s| tab(s, Kind::Videos, "videos")),
+    ("visit", |s| visit(s, "list", Load::Ready(page("list")))),
+    ("visit-busy", |s| visit(s, "album", Load::Busy)),
+    ("visit-failed", |s| visit(s, "album", Load::Failed(DOWN.into()))),
+    ("visit-empty", |s| visit(s, "album", Load::Ready(Opened::default()))),
+    ("visit-long", |s| visit(s, "long", Load::Ready(small()))),
+    ("visit-playing", |s| {
+        visit(s, "album", Load::Ready(small()));
+        s.play_visit(2, false);
+    }),
+    // Half of its songs are there.
+    ("visit-saved", |s| {
+        visit(s, "album", Load::Ready(small()));
+        s.save_visit(true);
+        s.library.saved.extend(s.library.kept.iter().take(3).map(|x| x.id.clone()));
+        s.saver.now = s.library.kept.get(3).map(|x| (x.id.clone(), 0.43));
+    }),
+    ("visit-down", |s| {
+        visit(s, "list", Load::Ready(page("list")));
+        s.scrolled.insert(s.place(), 480.0);
+    }),
+    ("visit-here", |s| {
+        visit(s, "album", Load::Ready(small()));
+        s.save_visit(true);
+        s.notice = None;
+        s.library.saved.extend(s.library.kept.iter().map(|x| x.id.clone()));
+    }),
+    ("artist", |s| visit(s, "artist", Load::Ready(page("artist")))),
+    ("artist-down", |s| {
+        visit(s, "artist", Load::Ready(page("artist")));
+        s.scrolled.insert(s.place(), 480.0);
+    }),
+    ("artist-busy", |s| visit(s, "artist", Load::Busy)),
+    ("releases", |s| visit(s, "releases", Load::Ready(page("releases")))),
+    ("library-saved", |s| {
+        visit(s, "album", Load::Ready(small()));
+        s.save_visit(true);
+        s.change(Change::SaveArtist(found("top").links[0].clone()));
+        s.go(Page::Library);
+    }),
+    ("album-saved", |s| {
+        visit(s, "album", Load::Ready(small()));
+        s.save_visit(false);
+        s.open_saved();
+    }),
     ("playing", playing),
     ("now", now),
     ("lyrics", |s| {
@@ -185,16 +298,16 @@ pub const ALL: &[(&str, fn(&mut App))] = &[
     ("first-offline", |s| s.go(Page::Offline)),
     ("first-history", |s| s.go(Page::History)),
     ("first-add", |s| {
-        s.results = Load::Ready(Found { songs: songs(), next: None });
+        show(s, Kind::Songs, Load::Ready(Found { songs: songs(), ..Default::default() }));
         s.sheet = Sheet::AddTo(songs()[4].clone());
     }),
     ("search-none", |s| {
         s.query = rune::TextEdit::new("qwxzk");
-        s.results = Load::Ready(Found::default());
+        show(s, Kind::Songs, Load::Ready(Found::default()));
     }),
     ("search-failed", |s| {
         s.query = rune::TextEdit::new("nujabes");
-        s.results = Load::Failed(DOWN.into());
+        show(s, Kind::Songs, Load::Failed(DOWN.into()));
     }),
     ("history-none", |s| {
         playing(s);

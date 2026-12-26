@@ -53,17 +53,88 @@ pub struct Album {
     pub id: u64,
     pub title: String,
     pub songs: Vec<Song>,
+    /// The id of the YouTube list it was saved from, who made that, and its picture. Empty for an album made here.
+    pub from: String,
+    pub by: String,
+    pub art: String,
+    /// Asks for the songs of that list that aren't here yet, and whether those are for offline too.
+    pub rest: Option<String>,
+    pub keep_rest: bool,
+}
+
+/// Something of YouTube to open. `by` is who made it, and `info` the year of an album or how many listen to an artist.
+#[derive(Clone, Default, PartialEq, Debug)]
+pub struct Link {
+    pub id: String,
+    pub title: String,
+    pub by: String,
+    pub info: String,
+    pub art: String,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Leads { Artist, Album, Playlist, /** All releases of an artist. */ Releases }
+
+impl Link {
+    pub fn leads(&self) -> Leads {
+        match &self.id {
+            id if id.starts_with("UC") => Leads::Artist,
+            id if id.starts_with("MPAD") => Leads::Releases,
+            id if id.starts_with("VLOLAK") => Leads::Album,
+            _ => Leads::Playlist,
+        }
+    }
+}
+
+/// Some links under a title. `all` opens the rest of them.
+#[derive(Clone, Default)]
+pub struct Shelf {
+    pub title: String,
+    pub links: Vec<Link>,
+    pub all: Option<String>,
+}
+
+/// The page behind a link. An artist has shelves too, and `list` is the playlist that the songs are from.
+#[derive(Clone, Default)]
+pub struct Opened {
+    pub title: String,
+    pub by: String,
+    pub info: String,
+    pub art: String,
+    /// How many songs there are, with those still to come. 0 when YouTube doesn't say.
+    pub total: usize,
+    pub songs: Vec<Song>,
+    pub next: Option<String>,
+    pub list: Option<String>,
+    pub shelves: Vec<Shelf>,
+}
+
+/// What to search for. `Top` is the best few of any kind but songs.
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+pub enum Kind {
+    #[default]
+    Songs,
+    Top,
+    Albums,
+    Artists,
+    Playlists,
+    Videos,
 }
 
 #[derive(Clone, Default)]
 pub struct Library {
     /// Songs to have offline, and which of them are there.
     pub kept: Vec<Song>,
+    pub kept_ids: HashSet<String>,
     pub saved: HashSet<String>,
     pub queue: Vec<Song>,
     pub at: Option<usize>,
     pub repeat: Repeat,
+    /// Asks for the songs of the playing list that aren't here yet, and whether the music ran out before they came.
+    pub rest: Option<String>,
+    pub waiting: bool,
     pub albums: Vec<Album>,
+    pub artists: Vec<Link>,
     /// What was searched for, newest first.
     pub searches: Vec<String>,
     pub tune: Tune,
@@ -75,10 +146,11 @@ pub struct Lyrics {
     pub lines: Vec<(u64, String)>,
 }
 
-/// Some songs of a search, and what to hand to [`more`] for the ones after them. No `next` on the last page.
+/// Some of what a search found, and what to hand to [`more`] for what comes after it. No `next` on the last page.
 #[derive(Clone, Default)]
 pub struct Found {
     pub songs: Vec<Song>,
+    pub links: Vec<Link>,
     pub next: Option<String>,
 }
 
@@ -220,6 +292,45 @@ impl Song {
     }
 }
 
+impl Link {
+    fn read(n: Node<'_>) -> Option<Link> {
+        Some(Link { id: n.get("id")?.as_str()?.to_owned(), title: text(n, "title"), by: text(n, "by"), info: text(n, "info"), art: text(n, "art") })
+    }
+
+    fn json(&self) -> Value {
+        json!({ "id": self.id.as_str(), "title": self.title.as_str(), "by": self.by.as_str(), "info": self.info.as_str(), "art": self.art.as_str() })
+    }
+}
+
+fn maybe(n: Node<'_>, key: &str) -> Option<String> { n.get(key)?.as_str().map(str::to_owned) }
+
+fn or_null(text: &Option<String>) -> Value { text.as_deref().map_or(Value::Null, Value::from) }
+
+fn read_opened(n: Node<'_>) -> Option<Opened> {
+    Some(Opened {
+        title: text(n, "title"),
+        by: text(n, "by"),
+        info: text(n, "info"),
+        art: text(n, "art"),
+        total: n.get("total")?.as_u64()? as usize,
+        songs: list(n.get("songs")?, Song::read),
+        next: maybe(n, "next"),
+        list: maybe(n, "list"),
+        shelves: list(n.get("shelves")?, |x| Some(Shelf { title: text(x, "title"), links: list(x.get("links")?, Link::read), all: maybe(x, "all") })),
+    })
+}
+
+fn read_found(n: Node<'_>) -> Option<Found> {
+    Some(Found { songs: list(n.get("songs")?, Song::read), links: list(n.get("links")?, Link::read), next: maybe(n, "next") })
+}
+
+/// Parts of a saved JSON object: what a search found, and a page.
+#[cfg(any(feature = "dev", feature = "drive"))]
+pub fn read_saved(json: &str, search: &str) -> (Found, Opened) {
+    let part = |key: &str| rune_json::parse(json).ok().and_then(|d| Some((d.root().get(key).and_then(read_found).unwrap_or_default(), d.root().get(key).and_then(read_opened).unwrap_or_default())));
+    part(search).unwrap_or_default()
+}
+
 /// Songs from a saved JSON list.
 #[cfg(any(feature = "dev", feature = "drive"))]
 pub fn read_songs(json: &str) -> Vec<Song> {
@@ -230,12 +341,28 @@ pub fn read_songs(json: &str) -> Vec<Song> {
 #[derive(Clone, Copy)]
 pub enum Source { Album(u64), Offline }
 
+/// Makes the core mix the songs. It takes any number below 2^31, and the same one gives the same order.
+fn mix() -> u64 {
+    use std::hash::{BuildHasher, Hasher};
+    std::hash::RandomState::new().build_hasher().finish() >> 33
+}
+
 /// A change to the library or queue. The rules for each live in the Blood core.
 pub enum Change {
     Load,
     Play { songs: Vec<Song>, at: usize },
     /// An album or the Offline page, from this song on. The queue then follows that list.
     PlayList(Source, usize),
+    /// All of it, in a random order.
+    Shuffle(Source),
+    /// The YouTube list `id`, from this song on or mixed. `next` asks for the songs that aren't in `songs` yet.
+    PlayFound { id: String, songs: Vec<Song>, next: Option<String>, at: usize, mix: bool },
+    /// Puts a YouTube list in the library as an album, unless it is there already, and with `keep` on this device.
+    SaveFound { list: Link, songs: Vec<Song>, next: Option<String>, keep: bool },
+    /// What [`rest`] answered for `at`: for the queue and every album that wait for it.
+    Arrived { at: String, songs: Vec<Song>, next: Option<String> },
+    SaveArtist(Link),
+    ForgetArtist(String),
     Next,
     Prev { position_ms: u64 },
     Ended,
@@ -255,6 +382,8 @@ pub enum Change {
     /// Songs to have offline, and songs not to.
     Keep(Vec<Song>),
     LetGo(Vec<String>),
+    /// The same for all songs of an album, also those still to come.
+    KeepAlbum(u64, bool),
     /// Adds the albums of an exported file.
     Import(String),
     /// This search found something. Or it should no longer be offered.
@@ -263,16 +392,28 @@ pub enum Change {
     ForgetSearches,
 }
 
+impl Source {
+    fn json(&self) -> Value {
+        match self { Source::Album(id) => json!({ "kind": "album", "id": *id }), Source::Offline => json!({ "kind": "offline" }) }
+    }
+}
+
 impl Change {
     fn json(&self) -> Value {
         let all = |songs: &[Song]| Value::Array(songs.iter().map(Song::json).collect());
         match self {
             Change::Load => json!({ "op": "load" }),
             Change::Play { songs, at } => json!({ "op": "play", "songs": all(songs), "at": *at }),
-            Change::PlayList(list, at) => {
-                let list = match list { Source::Album(id) => json!({ "kind": "album", "id": *id }), Source::Offline => json!({ "kind": "offline" }) };
-                json!({ "op": "play_list", "list": list, "at": *at })
+            Change::PlayList(from, at) => json!({ "op": "play_list", "list": from.json(), "at": *at }),
+            Change::Shuffle(from) => json!({ "op": "play_list", "list": from.json(), "at": 0, "mix": mix() }),
+            Change::PlayFound { id, songs, next, at, mix: mixed } => {
+                let mix = if *mixed { Value::from(mix()) } else { Value::Null };
+                json!({ "op": "play_found", "id": id.as_str(), "songs": all(songs), "next": or_null(next), "at": *at, "mix": mix })
             }
+            Change::SaveFound { list, songs, next, keep } => json!({ "op": "save_found", "list": list.json(), "songs": all(songs), "next": or_null(next), "keep": *keep }),
+            Change::Arrived { at, songs, next } => json!({ "op": "arrived", "at": at.as_str(), "songs": all(songs), "next": or_null(next) }),
+            Change::SaveArtist(artist) => json!({ "op": "save_artist", "artist": artist.json() }),
+            Change::ForgetArtist(id) => json!({ "op": "forget_artist", "id": id.as_str() }),
             Change::Next => json!({ "op": "next" }),
             Change::Prev { position_ms } => json!({ "op": "prev", "position_ms": *position_ms }),
             Change::Ended => json!({ "op": "ended" }),
@@ -295,6 +436,7 @@ impl Change {
             Change::ForgetSearches => json!({ "op": "forget_searches" }),
             Change::Keep(songs) => json!({ "op": "keep", "songs": all(songs) }),
             Change::LetGo(ids) => json!({ "op": "let_go", "ids": ids }),
+            Change::KeepAlbum(id, on) => json!({ "op": "keep_album", "id": *id, "on": *on }),
             Change::Import(text) => json!({ "op": "import", "text": text.as_str() }),
         }
     }
@@ -306,8 +448,10 @@ pub fn apply(change: &Change) -> Result<(Library, bool), Trouble> {
     call(change.json(), |n| {
         let (state, start) = (n.get("state")?, n.get("start")?.as_bool()?);
         let queue = state.get("queue")?;
+        let kept = list(state.get("kept")?, Song::read);
         let library = Library {
-            kept: list(state.get("kept")?, Song::read),
+            kept_ids: kept.iter().map(|x| x.id.clone()).collect(),
+            kept,
             saved: list(n.get("saved")?, |id| Some(id.as_str()?.to_owned())).into_iter().collect(),
             queue: list(queue.get("songs")?, Song::read),
             at: queue.get("at").and_then(|v| v.as_u64()).map(|v| v as usize),
@@ -316,10 +460,18 @@ pub fn apply(change: &Change) -> Result<(Library, bool), Trouble> {
                 "one" => Repeat::One,
                 _ => Repeat::Off,
             },
+            rest: maybe(queue, "rest"),
+            waiting: yes(queue, "waiting"),
+            artists: list(state.get("artists")?, Link::read),
             albums: list(state.get("albums")?, |a| Some(Album {
                 id: a.get("id")?.as_u64()?,
                 title: text(a, "title"),
                 songs: list(a.get("songs")?, Song::read),
+                from: text(a, "from"),
+                by: text(a, "by"),
+                art: text(a, "art"),
+                rest: maybe(a, "rest"),
+                keep_rest: yes(a, "keep_rest"),
             })),
             searches: list(state.get("searches")?, |q| Some(q.as_str()?.to_owned())),
             tune: { let t = state.get("tune")?; Tune { semitones: t.get("semitones")?.as_i64()?, percent: t.get("percent")?.as_i64()? } },
@@ -356,21 +508,31 @@ fn offline() -> Result<(), Trouble> {
 }
 
 /// These use the network, so they belong on a background thread.
-pub fn search(query: &str) -> Result<Found, Trouble> {
-    find(json!({ "op": "search", "query": query }))
+pub fn search(query: &str, kind: Kind) -> Result<Found, Trouble> {
+    let kind = match kind {
+        Kind::Songs => "songs",
+        Kind::Top => "top",
+        Kind::Albums => "albums",
+        Kind::Artists => "artists",
+        Kind::Playlists => "playlists",
+        Kind::Videos => "videos",
+    };
+    ask(json!({ "op": "search", "query": query, "kind": kind }), read_found)
 }
 
-/// The songs after `next`, without those whose ids are in `have`.
+/// The page behind a link.
+pub fn open(id: &str) -> Result<Opened, Trouble> { ask(json!({ "op": "open", "id": id }), read_opened) }
+
+/// The songs of a list from `next` on.
+pub fn rest(next: &str) -> Result<Found, Trouble> { ask(json!({ "op": "rest", "next": next }), read_found) }
+
+/// What a search found after `next`, without those whose ids are in `have`.
 pub fn more(next: &str, have: Vec<String>) -> Result<Found, Trouble> {
     let have = Value::Array(have.into_iter().map(Value::from).collect());
-    find(json!({ "op": "more", "next": next, "have": have }))
+    ask(json!({ "op": "more", "next": next, "have": have }), read_found)
 }
 
-fn find(req: Value) -> Result<Found, Trouble> {
-    let read = |n: Node<'_>| Some(Found {
-        songs: list(n.get("songs")?, Song::read),
-        next: n.get("next").and_then(|t| t.as_str()).map(str::to_owned),
-    });
+fn ask<T>(req: Value, read: impl FnOnce(Node<'_>) -> Option<T>) -> Result<T, Trouble> {
     #[cfg(feature = "dev")]
     if let Some(reply) = crate::scenes::saved_reply(&req) { return answer(&reply, read) }
     offline()?;

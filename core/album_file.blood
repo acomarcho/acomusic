@@ -35,9 +35,10 @@ pub fn export_albums(s: State, ids: Vec<u64>) -> str fails { ApiError } {
     std.json.encode_pretty(AlbumFile { format: FORMAT, version: VERSION, albums })
 }
 
-/// Adds the albums of a file. One whose songs are all in an album of that name already is left alone, so
-/// importing a file twice changes nothing. Another gives its songs to an album of that name, but not to
-/// one that stands for a different album of the file. Without such an album it becomes a new one.
+/// Adds the albums of a file. One whose songs are all in the same album here is left alone, so importing a file twice
+/// changes nothing. Another gives its songs to the same album here, but not to one that stands for a different album of
+/// the file. Without such an album it becomes a new one. The same is one of that name, or for a list saved from YouTube
+/// the one saved from there, whatever it is called now.
 pub fn import_albums(mut s: State, text: str) fails { ApiError } {
     let file = try { std.json.decode<AlbumFile>(text)? } catch { std.json.Bad { .. } => fail .BadFile }
     if file.format != FORMAT || file.version != VERSION { fail .BadFile }
@@ -48,7 +49,7 @@ pub fn import_albums(mut s: State, text: str) fails { ApiError } {
     let open = [x.clone() for x in s.albums if !file.albums.any({ a => holds(x, a) })]
     for a in missing {
         let new = s.next_id
-        let album = take(mut open, a.title) ?? new
+        let album = take(mut open, a) ?? new
         if album == new {
             let _ = apply(mut s, .CreateAlbum { title: a.title.clone() })?
             let last = s.albums.len() - 1
@@ -63,14 +64,16 @@ pub fn import_albums(mut s: State, text: str) fails { ApiError } {
 }
 
 fn holds(here: Album, a: FileAlbum) -> bool {
-    here.title == a.title && !a.songs.any({ x => !here.songs.any({ y => y.id == x.id }) })
+    same(here, a) && !a.songs.any({ x => !here.songs.any({ y => y.id == x.id }) })
 }
 
-/// Takes the first album of this name out of `open` and answers its id.
-fn take(mut open: Vec<Album>, title: str) -> Option<u64> {
-    let i = open.find_index({ x => x.title == title }) ?? return .None
-    let a = open.remove(i) ?? return .None
-    .Some(a.id)
+fn same(here: Album, a: FileAlbum) -> bool { here.from == a.from && (!a.from.is_empty() || here.title == a.title) }
+
+/// Takes the first album that is the same as `a` out of `open` and answers its id.
+fn take(mut open: Vec<Album>, a: FileAlbum) -> Option<u64> {
+    let i = open.find_index({ x => same(x, a) }) ?? return .None
+    let found = open.remove(i) ?? return .None
+    .Some(found.id)
 }
 
 fn too_many(albums: Vec<FileAlbum>) -> bool {

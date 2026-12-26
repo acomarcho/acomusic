@@ -15,7 +15,7 @@ fn stocked(size: (f32, f32), count: usize) -> (App, Alone) {
     app.library.albums = (0..count).map(|i| {
         let mut x = song.clone();
         (x.id, x.art) = (format!("song{i}"), format!("https://127.0.0.1:1/{i:04}=w544-h544-l90-rj"));
-        Album { id: i as _, title: format!("Album {i}"), songs: vec![x] }
+        Album { id: i as _, title: format!("Album {i}"), songs: vec![x], ..Default::default() }
     }).collect();
     app.page = Page::Library;
     (app, one)
