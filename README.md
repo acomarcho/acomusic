@@ -1,6 +1,6 @@
 # acomusic
 
-A small YouTube Music player for macOS and Android. No account, no ads.
+A small YouTube Music player for macOS, Windows and Android. No account, no ads.
 
 Search songs without an end to the list, keep them in albums, play an album through, repeat all, one or nothing, follow synced lyrics, and look back through everything you played.
 
@@ -24,6 +24,10 @@ Changing phones? Export albums from the library, one, some or all, into a small 
 | ![](docs/shots/mac-offline-light.webp) | ![](docs/shots/mac-offline-dark.webp) |
 | ![](docs/shots/mac-tune-light.webp) | ![](docs/shots/mac-tune-dark.webp) |
 
+| Windows |
+|---|
+| ![](docs/shots/windows-now-dark.webp) |
+
 ## Size
 
 What someone downloads, and what it is made of.
@@ -31,6 +35,7 @@ What someone downloads, and what it is made of.
 | | Download | Rust + Rune | Blood |
 |---|---|---|---|
 | Mac | 9.48 MB (`.app` unpacked: 15.18 MB) | one binary, 15.15 MB | inside it |
+| Windows | 10.35 MB (`.zip`) | one `.exe`, 18.55 MB unpacked | 1.92 MB unpacked, a `.dll` next to it |
 | Android APK | 9.03 MB | 14.11 MB unpacked | 1.48 MB unpacked |
 
 Most of it is Rune's own runtime. The Blood half, with its own HTTPS client, is about 1.4 MB.
@@ -40,10 +45,10 @@ Most of it is Rune's own runtime. The Blood half, with its own HTTPS client, is 
 | Part | Language | What it does |
 |---|---|---|
 | `core/` | [Blood](https://github.com/anomalyco/blood) | Talks to YouTube, fetches songs into files, decides what plays next, keeps albums and history |
-| `app/` | Rust + [Rune](https://github.com/anomalyco/rune) | Draws the screens and lets the system's player read the song file while it grows |
-| `app/stretch/` | Rust | Changes the pitch and speed of the music, only used when one of them isn't normal |
+| `app/` | Rust + [Rune](https://github.com/anomalyco/rune) | Draws the screens and lets the system's player read the song file while it grows. Windows' can't read YouTube's files, so there the app plays them itself |
+| `app/stretch/` | Rust | Changes the pitch and speed of the music, only used when one of them isn't normal, and for every song on Windows |
 
-Both apps share all of it. The two halves meet in three C functions, described in [docs/CONTRACT.md](docs/CONTRACT.md).
+All apps share all of it. The two halves meet in three C functions, described in [docs/CONTRACT.md](docs/CONTRACT.md).
 
 There is no server and no yt-dlp. The app asks YouTube directly, or [LRCLIB](https://lrclib.net) for lyrics YouTube doesn't have, and everything it saves stays in its own data folder: small JSON files, and one `.m4a` per song. Covers it has shown are kept in the system's cache folder, at most 1,000 of them or 32 MB.
 
@@ -58,6 +63,7 @@ cargo run --manifest-path app/Cargo.toml     # run it here
 scripts/build-mac.sh                         # acomusic.app
 scripts/mac-sizes.py LINK_MAP                # what fills it, see the top of the file
 scripts/build-android.sh                     # signed arm64 APK
+scripts/build-windows.sh                     # zip for 64-bit Windows, made on Linux, see the top of the file
 ```
 
 ## Test
