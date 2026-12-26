@@ -10,10 +10,11 @@ fn post(url: str, fields: str, client: str, ask: str) -> std.json.Value needs { 
 }
 
 /// Someone is waiting, so give up soon when nothing comes. A slow line that keeps going gets its minute.
-const WAIT: http.ClientTimeout = http.ClientTimeout { connect_ms: 3000, headers_ms: 12_000, idle_ms: 10_000 }
+/// The connect time is shared by all of a server's addresses. YouTube has 8, so 5 s leaves about 600 ms each. With 3 s
+/// it was 375 ms, too short for a very slow phone network.
+const WAIT: http.ClientTimeout = http.ClientTimeout { connect_ms: 5000, headers_ms: 12_000, idle_ms: 10_000 }
 
-/// The connect time is shared by all of a server's addresses. YouTube has 8, which leaves 375 ms each, too
-/// short for a slow phone network. The second try gives each a second.
+/// The second try gives each address a second.
 const WAIT_AGAIN: http.ClientTimeout = http.ClientTimeout { connect_ms: 8000, headers_ms: 12_000, idle_ms: 10_000 }
 
 /// Sends as a browser and follows redirects, which audio links sometimes need. `range` can be "".
