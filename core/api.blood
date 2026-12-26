@@ -36,8 +36,8 @@ pub enum Request {
     ForgetSearch { query: str }
     /// The next page of a search, without the songs whose ids are in `have`.
     More { next: str, have: Vec<str> }
-    /// Gets the next piece of a song. The app reads the file itself.
-    Fetch { id: str }
+    /// Gets the next piece of a song, a small one when someone waits for sound. The app reads the file itself.
+    Fetch { id: str, soon: bool = false }
     /// Someone pressed play, so YouTube may be asked at once even if it turned this network away.
     AskAgain
     /// Songs to have offline, and songs not to.
@@ -118,7 +118,7 @@ fn handle(dir: str, move req: Request) -> str needs { std.sys.Fs, std.sys.Clock,
         .Export { albums } => return std.json.encode(export_albums(stored(try load_state(dir))?, albums)?)
         .Search { query } => return std.json.encode(online(try acomusic.yt.search(query))?)
         .More { next, have } => return std.json.encode(online(try acomusic.yt.more(next, have))?)
-        .Fetch { id } => return std.json.encode(got(try fetch(dir, id))?)
+        .Fetch { id, soon } => return std.json.encode(got(try fetch(dir, id, soon))?)
         .Save { song } => return std.json.encode(got(try save_song(dir, song))?)
         .Lyrics { song } => return std.json.encode(online(try lyrics(dir, song))?)
         _ => {}

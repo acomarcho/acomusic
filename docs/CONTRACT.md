@@ -44,6 +44,8 @@ Files live in `dir/songs`: `ID.part` while a song grows, `ID.m4a` when it is who
 
 `"refused":true` on an error means YouTube won't play the song at all, `"full":true` that the disk is full.
 
+`"soon":true` on a `fetch` asks for a small piece, for when someone waits for sound.
+
 YouTube part, namespace `acomusic.yt` in `core/yt/`:
 
 | Function | Returns |
