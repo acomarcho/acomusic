@@ -123,6 +123,7 @@ test "a small piece that arrives cut short is a lost network, and changes nothin
         ahead(1048576)?
         provide { CutShort } { assert call("d", SOON) == "{\"err\":\"can't reach YouTube\"}" }
         assert std.sys.Fs.stat("d/songs/$ID.part")?.len == 1048576 && links_asked() == 1
-        assert fetch("d", ID, true)?.have == 1048576 + 262144
+        // As the app asks for it.
+        assert call("d", SOON).contains("\"have\":1310720,")
     }
 }

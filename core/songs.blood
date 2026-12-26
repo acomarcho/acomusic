@@ -10,6 +10,7 @@ namespace acomusic
 
 /// The first piece is small so sound starts soon. After that a piece is as long as what is there
 /// already, up to 1 MB, so it always has as long to arrive as the music before it lasts.
+/// Someone who waits for sound gets a small one, wherever the file ends.
 const PIECE_MIN: u64 = 262_144
 const PIECE_MAX: u64 = 1_048_576
 /// About 80 songs.
