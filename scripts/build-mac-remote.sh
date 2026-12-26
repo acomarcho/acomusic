@@ -21,7 +21,7 @@ nice cargo +1.99.1 rustc --locked --release --no-default-features --bin acomusic
 [[ $pipestatus[1] == 0 ]]
 
 app=$out/acomusic.app
-rm -rf $app $app.zip
+rm -rf $app $app.zip $out/acomusic.dmg
 mkdir -p $app/Contents/{MacOS,Resources}
 cp $CARGO_TARGET_DIR/$triple/release/acomusic $app/Contents/MacOS/acomusic
 set=$out/icon.iconset; mkdir -p $set
@@ -49,7 +49,13 @@ cat > $app/Contents/Info.plist <<PLIST
 PLIST
 codesign --force --sign - $app
 codesign --verify --strict $app
-ditto -c -k --keepParent $app $app.zip
+# A disk image with the app next to a link to Applications, so it can be dragged over.
+disk=$out/disk
+rm -rf $disk; mkdir $disk
+ditto $app $disk/acomusic.app
+ln -s /Applications $disk/Applications
+hdiutil create -quiet -ov -volname acomusic -fs HFS+ -format ULMO -srcfolder $disk $out/acomusic.dmg
+rm -rf $disk
 echo "binary            $(stat -f %z $app/Contents/MacOS/acomusic)"
 echo "acomusic.app      $(find $app -type f -exec stat -f %z {} + | awk '{s+=$1} END {print s}')"
-echo "acomusic.app.zip $(stat -f %z $app.zip)"
+echo "acomusic.dmg      $(stat -f %z $out/acomusic.dmg)"

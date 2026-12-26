@@ -1,6 +1,8 @@
 # acomusic
 
-A small YouTube Music player for macOS, Windows and Android. No account, no ads.
+A small YouTube Music player for Mac, Windows, Linux and Android. No account, no ads.
+
+**[Download it](https://github.com/acomarcho/acomusic/releases/latest)**
 
 Search songs without an end to the list, keep them in albums, play an album through, repeat all, one or nothing, follow synced lyrics, and look back through everything you played.
 
@@ -71,11 +73,11 @@ Needs Rust 1.99.1 and Blood 0.0.21 (`blood toolchain install 0.0.21`). The build
 
 ```sh
 cargo run --manifest-path app/Cargo.toml     # run it here
-scripts/build-mac.sh                         # acomusic.app
-scripts/mac-sizes.py LINK_MAP                # what fills it, see the top of the file
-scripts/build-android.sh                     # signed arm64 APK
-scripts/build-windows.sh                     # one .exe for 64-bit Windows, made on Linux, see the top of the file
+scripts/setup.sh linux                       # get what a build needs: linux, windows, android or mac
+scripts/release.sh linux                     # make the download, into dist/
 ```
+
+One tag builds all of them on GitHub. That and the rest: [docs/RELEASING.md](docs/RELEASING.md).
 
 ## Test
 

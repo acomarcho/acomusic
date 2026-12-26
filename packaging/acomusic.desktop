@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=acomusic
+Comment=Play music from YouTube Music
+Exec=acomusic
+Icon=acomusic
+Categories=AudioVideo;Audio;Player;
+StartupWMClass=acomusic
