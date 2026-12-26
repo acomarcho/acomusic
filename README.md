@@ -10,23 +10,32 @@ Press the arrow on a song or a whole album to have it offline, with its cover an
 
 Changing phones? Export albums from the library, one, some or all, into a small JSON file, and import it on the other device. Albums that are there already are not doubled.
 
-![Now playing with lyrics on the Mac](docs/shots/mac-lyrics-dark.webp)
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/shots/mac-lyrics-dark.webp"><img src="docs/shots/mac-lyrics-light.webp" alt="Lyrics that follow the song, on a Mac" width="100%"></picture>
 
-| | Search | Library | Offline | Album | Now playing | Lyrics | Pitch and speed |
-|---|---|---|---|---|---|---|---|
-| Android | ![](docs/shots/android-search-light.webp) | ![](docs/shots/android-library-light.webp) | ![](docs/shots/android-offline-light.webp) | ![](docs/shots/android-album-light.webp) | ![](docs/shots/android-now-playing-light.webp) | ![](docs/shots/android-lyrics-light.webp) | ![](docs/shots/android-tune-light.webp) |
-| | ![](docs/shots/android-search-dark.webp) | ![](docs/shots/android-library-dark.webp) | ![](docs/shots/android-offline-dark.webp) | ![](docs/shots/android-album-dark.webp) | ![](docs/shots/android-now-playing-dark.webp) | ![](docs/shots/android-lyrics-dark.webp) | ![](docs/shots/android-tune-dark.webp) |
+### Desktop
 
-| Mac, light | Mac, dark |
+| | |
 |---|---|
-| ![](docs/shots/mac-results-light.webp) | ![](docs/shots/mac-library-dark.webp) |
-| ![](docs/shots/mac-album-light.webp) | ![](docs/shots/mac-now-dark.webp) |
-| ![](docs/shots/mac-offline-light.webp) | ![](docs/shots/mac-offline-dark.webp) |
-| ![](docs/shots/mac-tune-light.webp) | ![](docs/shots/mac-tune-dark.webp) |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/shots/mac-results-dark.webp"><img src="docs/shots/mac-results-light.webp" alt="Search" width="420"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/shots/mac-library-dark.webp"><img src="docs/shots/mac-library-light.webp" alt="Library" width="420"></picture> |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/shots/mac-album-dark.webp"><img src="docs/shots/mac-album-light.webp" alt="An album" width="420"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/shots/mac-tune-dark.webp"><img src="docs/shots/mac-tune-light.webp" alt="Pitch and speed" width="420"></picture> |
 
-| Windows |
-|---|
-| ![](docs/shots/windows-now-dark.webp) |
+<details><summary>Windows</summary>
+
+<img src="docs/shots/windows-now-dark.webp" alt="Now playing on Windows" width="640">
+
+</details>
+
+### Phone
+
+| Now playing | Lyrics | Library | Album |
+|---|---|---|---|
+| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/shots/android-now-playing-dark.webp"><img src="docs/shots/android-now-playing-light.webp" alt="Now playing" width="210"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/shots/android-lyrics-dark.webp"><img src="docs/shots/android-lyrics-light.webp" alt="Lyrics" width="210"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/shots/android-library-dark.webp"><img src="docs/shots/android-library-light.webp" alt="Library" width="210"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/shots/android-album-dark.webp"><img src="docs/shots/android-album-light.webp" alt="An album" width="210"></picture> |
+
+| Search | Offline | Pitch and speed |
+|---|---|---|
+| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/shots/android-search-dark.webp"><img src="docs/shots/android-search-light.webp" alt="Search" width="210"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/shots/android-offline-dark.webp"><img src="docs/shots/android-offline-light.webp" alt="Offline" width="210"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/shots/android-tune-dark.webp"><img src="docs/shots/android-tune-light.webp" alt="Pitch and speed" width="210"></picture> |
+
+All pictures are the real app, on a Mac, a Windows laptop and the Android emulator. They follow your light or dark theme.
 
 ## Size
 
@@ -87,4 +96,4 @@ Please don't run live searches in a loop. YouTube blocks the whole network addre
 
 What was tried, what worked and what didn't: [docs/LOGBOOK.md](docs/LOGBOOK.md).
 
-Icons are from [Lucide](https://lucide.dev) (ISC). Not affiliated with YouTube or Google.
+MIT, see [LICENSE](LICENSE). Icons are from [Lucide](https://lucide.dev) (ISC). Not affiliated with YouTube or Google.

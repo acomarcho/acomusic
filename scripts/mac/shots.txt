@@ -25,4 +25,9 @@ until lyrics
 seek 60
 wait 2.5
 shot lyrics-THEME.png
+side tune
+tune 3 125
+wait 3
+shot tune-THEME.png
+tune 0 100
 quit
