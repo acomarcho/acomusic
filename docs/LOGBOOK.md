@@ -698,7 +698,7 @@ The same app on Windows, built on Linux and tried on a real laptop.
 
 ## Decisions
 - Built on Linux with `lld-link` and Microsoft's libraries from `xwin` (`scripts/build-windows.sh`), so the laptop needs no tools.
-- Blood has no static library for Windows, so its half is `acomusic_core.dll` next to the exe. Both need Microsoft's `VCRUNTIME140.dll`, which most computers have.
+- The app is one `.exe` that needs nothing installed. Blood has no static library for Windows, only a DLL. But it hands clang a list of its compiled parts for that, so `app/build.rs` takes them from there (`BLOOD_CC`) and links them into the exe. Microsoft's runtime is inside too (`crt-static`). Before, there was an `acomusic_core.dll` next to it, and `VCRUNTIME140.dll` had to be on the computer. The core isn't optimised at link time this way, which costs about 0.1 MB.
 - Windows draws its three buttons over the top right corner of the page. The pages leave room there, and a test looks at every scene for something under them.
 - Our own player plays every song, not only those with another pitch or speed.
 
@@ -714,6 +714,7 @@ Windows' media reader says "end of file" at the first read when a file comes in 
 |---|---|
 | Level at the speaker, volume 0.002 | 0.002 from the first second, 0.000 with the system's player |
 | Rust tests on the laptop | 54 of 54, 49 s |
+| The one-file `.exe` on the laptop, with no DLL next to it | starts; 58 of 58 tests and the scripted `play` pass with a test build made the same way |
 | Blood core on the laptop | 97 of 97 |
 | Scripted: pause, seek, next, end of a song and of the queue, search, album, lyrics, pitch and speed, export and import | pass |
 | Start, idle, memory | window after 0.1 s, 0 % of the processor, about 100 MB |

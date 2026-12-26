@@ -34,9 +34,9 @@ What someone downloads, and what it is made of.
 
 | | Download | Rust + Rune | Blood |
 |---|---|---|---|
-| Mac | 9.48 MB (`.app` unpacked: 15.18 MB) | one binary, 15.15 MB | inside it |
-| Windows | 10.35 MB (`.zip`) | one `.exe`, 18.55 MB unpacked | 1.92 MB unpacked, a `.dll` next to it |
-| Android APK | 9.03 MB | 14.11 MB unpacked | 1.48 MB unpacked |
+| Mac | 9.54 MB (`.app` unpacked: 15.29 MB) | one binary, 15.26 MB | inside it |
+| Windows | 20.76 MB (one `.exe`, nothing to install) | the `.exe` | inside it |
+| Android APK | 9.13 MB | 14.11 MB unpacked | 1.48 MB unpacked |
 
 Most of it is Rune's own runtime. The Blood half, with its own HTTPS client, is about 1.4 MB.
 
@@ -65,7 +65,7 @@ cargo run --manifest-path app/Cargo.toml     # run it here
 scripts/build-mac.sh                         # acomusic.app
 scripts/mac-sizes.py LINK_MAP                # what fills it, see the top of the file
 scripts/build-android.sh                     # signed arm64 APK
-scripts/build-windows.sh                     # zip for 64-bit Windows, made on Linux, see the top of the file
+scripts/build-windows.sh                     # one .exe for 64-bit Windows, made on Linux, see the top of the file
 ```
 
 ## Test
