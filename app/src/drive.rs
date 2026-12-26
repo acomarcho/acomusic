@@ -22,6 +22,10 @@ fn arg(name: &str) -> Option<String> {
     args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned()
 }
 
+/// Silent, unless `--loud` says something else. Rune's Windows player doesn't open the speaker for a silent song, so tests
+/// of that need a little: 0.002 can be measured but not heard.
+pub fn loud() -> f32 { arg("--loud").map_or(0.0, |n| n.parse().expect("a number")) }
+
 pub fn attach(app: rune::App<App>, handle: AppHandle<App>) -> rune::App<App> {
     let Some(script) = arg("--drive") else { return app };
     let script = std::fs::read_to_string(script).expect("read the script");
@@ -29,7 +33,7 @@ pub fn attach(app: rune::App<App>, handle: AppHandle<App>) -> rune::App<App> {
     let mut started = false;
     app.on_ready(move |window| {
         if std::mem::replace(&mut started, true) { return }
-        let (script, log, handle, window) = (script.clone(), log.clone(), handle.clone(), window.window_number());
+        let (script, log, handle, window) = (script.clone(), log.clone(), handle.clone(), if cfg!(windows) { crate::shot::number() } else { window.window_number() });
         let began = Instant::now();
         let note = move |what: &str| {
             writeln!(log.lock().unwrap(), "{:>6.2} {what}", began.elapsed().as_secs_f64()).ok();
@@ -220,6 +224,7 @@ fn act(s: &mut App, tx: &mut Tx, app: &AppHandle<App>, window: Option<u32>, cmd:
             s.change(Change::Tune(core::Tune { semitones: semitones.parse().expect("a number"), percent: percent.parse().expect("a number") }));
         }
         // What macOS's own panel was last told.
+        #[cfg(target_os = "macos")]
         "panel" => {
             let right = s.told.as_ref().zip(s.song()).is_some_and(|(told, song)| told.0 == song.id && told.3 == s.playback.speed());
             note(if right { "the panel shows this song" } else { "WRONG: the panel shows something else" });

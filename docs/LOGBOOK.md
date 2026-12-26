@@ -690,3 +690,32 @@ With the change from "Only what changes is animated" merged in.
 | The new Android case with the app from before | fails when a song is picked on the Offline page, as reported |
 
 Not tried: a real phone, and a real pause key on the Mac.
+
+# Windows (2026-12-26)
+
+## Goal
+The same app on Windows, built on Linux and tried on a real laptop.
+
+## Decisions
+- Built on Linux with `lld-link` and Microsoft's libraries from `xwin` (`scripts/build-windows.sh`), so the laptop needs no tools.
+- Blood has no static library for Windows, so its half is `acomusic_core.dll` next to the exe. Both need Microsoft's `VCRUNTIME140.dll`, which most computers have.
+- Windows draws its three buttons over the top right corner of the page. The pages leave room there, and a test looks at every scene for something under them.
+- Our own player plays every song, not only those with another pitch or speed.
+
+## No sound
+The first build played in silence: the time ran, nothing was heard, no error. The scripted runs had passed, because they play at volume 0, where Rune doesn't even open the speaker.
+
+Windows' media reader says "end of file" at the first read when a file comes in fragments, has an edit list with a length, and has no index of the fragments (`mfra`). YouTube's files are like that. With any one of these three changed it plays. `fixtures/stairs.m4a` fails the same way: it has that index, but it points to the wrong places. Reported as rune#12158. Rune's Windows player also jumps back when it is paused (rune#12159), which no longer matters here.
+
+`--loud 0.002` lets a scripted run play too quietly to hear but loud enough for Windows' own meter.
+
+## Results
+| Check | Result |
+|---|---|
+| Level at the speaker, volume 0.002 | 0.002 from the first second, 0.000 with the system's player |
+| Rust tests on the laptop | 54 of 54, 49 s |
+| Blood core on the laptop | 97 of 97 |
+| Scripted: pause, seek, next, end of a song and of the queue, search, album, lyrics, pitch and speed, export and import | pass |
+| Start, idle, memory | window after 0.1 s, 0 % of the processor, about 100 MB |
+
+Not tried: media keys, an ARM computer, a second screen, changing the speaker while a song plays.

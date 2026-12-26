@@ -1,7 +1,7 @@
 use super::*;
 use crate::{core, scenes, tests::Alone};
 use rune::{Env, Runtime};
-use std::{fs, os::unix::fs::PermissionsExt};
+use std::fs;
 
 const WINDOW: (f32, f32) = (1080.0, 760.0);
 
@@ -34,12 +34,23 @@ fn presses(rt: &mut Runtime<App>, key: &str, times: usize) {
 fn albums(s: &App) -> Vec<(String, usize)> { s.library.albums.iter().map(|a| (a.title.clone(), a.songs.len())).collect() }
 
 /// While `work` runs, nothing can be saved.
+#[cfg(unix)]
 fn unsaved(work: impl FnOnce()) {
+    use std::os::unix::fs::PermissionsExt;
     let folder = core::cover_file("x").parent().unwrap().parent().unwrap().to_path_buf();
     let may = |mode| fs::set_permissions(&folder, fs::Permissions::from_mode(mode)).unwrap();
     may(0o555);
     work();
     may(0o755);
+}
+
+/// Windows folders have no such switch, but a file held open for one alone can't be replaced.
+#[cfg(windows)]
+fn unsaved(work: impl FnOnce()) {
+    use std::os::windows::fs::OpenOptionsExt;
+    let library = core::cover_file("x").parent().unwrap().parent().unwrap().join("library.json");
+    let _held = fs::File::options().read(true).share_mode(0).open(library).unwrap();
+    work();
 }
 
 #[test]

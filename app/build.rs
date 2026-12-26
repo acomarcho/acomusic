@@ -1,5 +1,5 @@
-//! Builds the Blood core and links it. Blood has no Android static library, so Android gets a
-//! shared one that ships next to this crate's own library in the APK.
+//! Builds the Blood core and links it. Blood has no static library for Android and Windows, so they
+//! get a shared one. It ships next to this crate's own library in the APK, and next to the exe on Windows.
 
 use std::{env, path::Path, process::Command};
 
@@ -14,21 +14,31 @@ fn main() {
         }
     }
     println!("cargo:rerun-if-env-changed=BLOOD");
-    let blood = env::var("BLOOD").unwrap_or_else(|_| format!("{}/.blood/toolchains/v0.0.21/blood", env::var("HOME").unwrap()));
-    let android = env::var("CARGO_CFG_TARGET_OS").unwrap() == "android";
-    let (emit, file, kind) = if android {
-        ("cdylib", "libacomusic_core.so", "dylib")
-    } else {
-        ("staticlib", "libacomusic_core.a", "static")
+    let blood = env::var("BLOOD").unwrap_or_else(|_| env::home_dir().unwrap().join(".blood/toolchains/v0.0.21/blood").display().to_string());
+    let target = env::var("CARGO_CFG_TARGET_OS").unwrap();
+    let (emit, file, kind) = match target.as_str() {
+        "android" => ("cdylib", "libacomusic_core.so", "dylib"),
+        "windows" => ("cdylib", "acomusic_core.dll", "dylib"),
+        _ => ("staticlib", "libacomusic_core.a", "static"),
     };
     // Blood 0.0.21 can't link a link-time optimised core with Apple clang 16: anomalyco/blood#1926.
     let lto = if cfg!(target_os = "macos") { "off" } else { "full" };
     let mut cmd = Command::new(blood);
     cmd.current_dir(&core).args(["build", "acomusic", "--release", "--opt", "z", "--lto", lto, "--emit", emit, "-o"]).arg(Path::new(&out).join(file));
-    if android {
-        cmd.args(["--target", "android-arm64"]);
+    match target.as_str() {
+        "android" => { cmd.args(["--target", "android-arm64"]); }
+        "windows" => { cmd.args(["--target", "x86_64-pc-windows-msvc"]); }
+        _ => {}
     }
     assert!(cmd.status().expect("run blood").success(), "the Blood core did not build");
+    if target == "windows" {
+        println!("cargo:rerun-if-changed=icon.ico");
+        // Number 1 is the icon Explorer shows. `start` in lib.rs gives it to the window too.
+        let (script, icon) = (Path::new(&out).join("icon.rc"), Path::new(&out).join("icon.res"));
+        std::fs::write(&script, "1 ICON \"icon.ico\"").unwrap();
+        assert!(Command::new("llvm-rc").arg("/FO").arg(&icon).arg(&script).status().expect("run llvm-rc").success(), "the icon did not build");
+        println!("cargo:rustc-link-arg-bins={}", icon.display());
+    }
     println!("cargo:rustc-link-search=native={out}");
     println!("cargo:rustc-link-lib={kind}=acomusic_core");
 }

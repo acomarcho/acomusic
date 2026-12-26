@@ -3,7 +3,11 @@
 
 use crate::core::Piece;
 use rune::{ByteStream, MediaSource, MediaStream};
-use std::{fs::File, io, os::unix::fs::FileExt, sync::{Arc, Condvar, Mutex, MutexGuard, atomic::{AtomicBool, Ordering::Relaxed}}};
+use std::{fs::File, io, sync::{Arc, Condvar, Mutex, MutexGuard, atomic::{AtomicBool, Ordering::Relaxed}}};
+#[cfg(unix)]
+use std::os::unix::fs::FileExt;
+#[cfg(windows)]
+use std::os::windows::fs::FileExt;
 
 pub struct Sound {
     file: File,
@@ -76,7 +80,10 @@ impl ByteStream for Reader {
         let have = *self.sound.grew.wait_while(self.sound.have(), missing).unwrap();
         if self.closed.load(Relaxed) { return Err(io::ErrorKind::Interrupted.into()) }
         let room = dst.len().min((have - offset) as usize);
-        self.sound.file.read_at(&mut dst[..room], offset)
+        #[cfg(unix)]
+        return self.sound.file.read_at(&mut dst[..room], offset);
+        #[cfg(windows)]
+        return self.sound.file.seek_read(&mut dst[..room], offset);
     }
 }
 

@@ -1,6 +1,8 @@
 //! Playing. The Blood core fetches a song into a file piece by piece, and the system's own player
 //! reads that file while it grows (see `sound.rs`). A saved song takes the same path with no fetching.
-//! At another pitch or speed our own player takes over (see `tuned.rs`).
+//! At another pitch or speed our own player takes over (see `tuned.rs`). On Windows it always plays: YouTube's
+//! files come in fragments, with an edit list and without an index of the fragments (`mfra`). In those Windows finds no
+//! sound, only the end, and the system's player keeps silent without an error.
 
 use crate::{App, core::{self, Song}, hang::{self, Alarm, Hang}, sound::{Reader, Sound}, tuned::{NORMAL, Tuned}};
 use acomusic_stretch::Tune;
@@ -41,6 +43,12 @@ macro_rules! either {
     (mut $deck:expr, $p:ident => $call:expr) => { match $deck.player { Plain(ref mut $p) => $call, Own(ref mut $p) => $call } };
 }
 
+/// How loud a scripted run plays, out of 1.
+#[cfg(feature = "drive")]
+pub use crate::drive::loud as drive_loud;
+#[cfg(not(feature = "drive"))]
+pub fn drive_loud() -> f32 { 1.0 }
+
 impl Deck {
     fn new(sound: &Arc<Sound>, tuned: bool, news: Arc<dyn Fn() + Send + Sync>) -> Option<Deck> {
         let reader = Reader::new(sound.clone());
@@ -69,7 +77,7 @@ impl Deck {
 
     fn set_volume(&mut self, volume: f32) {
         match &mut self.player {
-            Plain(p) => p.set_volume(if cfg!(feature = "drive") { 0.0 } else { volume }),
+            Plain(p) => p.set_volume(if cfg!(feature = "drive") { volume * drive_loud() } else { volume }),
             Own(p) => p.set_volume(volume),
         }
     }
@@ -263,7 +271,7 @@ impl Playback {
     pub fn tune(&self) -> Tune { self.tune.unwrap_or(NORMAL) }
     /// How fast the place in the song moves on right now.
     pub fn speed(&self) -> f64 { if self.deck.as_ref().is_some_and(|d| !d.is_tuned()) { 1.0 } else { self.tune().speed } }
-    fn wants_tuned(&self) -> bool { self.tune() != NORMAL }
+    fn wants_tuned(&self) -> bool { cfg!(windows) || self.tune() != NORMAL }
 
     /// The player in use can't do what is wanted, or does more than that.
     fn is_misfit(&self) -> bool { self.deck.as_ref().is_some_and(|d| d.is_tuned() != self.wants_tuned()) }
