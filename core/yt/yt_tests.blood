@@ -28,13 +28,7 @@ layer FirstIdIsBad: http.Client needs { http.Client, http.ClientStubCtrl } {
             http.Client.open(req)?
         }
     }
-    fn read_body(mut handle: http.BodyHandle, max_bytes: u64) -> http.ClientBodyChunk fails { http.ClientError } {
-        http.Client.read_body(mut handle, max_bytes)?
-    }
-    fn close_body(move handle: http.BodyHandle) fails { http.ClientError } { http.Client.close_body(move handle)? }
-    fn execute_all(reqs: [http.ClientRequest], max_in_flight: u64) -> Vec<Result<http.ClientResponse, http.ClientError>> {
-        http.Client.execute_all(reqs, max_in_flight)
-    }
+    ..
 }
 
 test "search reads title, artists, album, length and cover" {
@@ -239,13 +233,7 @@ layer FirstHangs: http.Client needs { http.Client, http.ClientStubCtrl } {
         }
         http.Client.open(req)?
     }
-    fn read_body(mut handle: http.BodyHandle, max_bytes: u64) -> http.ClientBodyChunk fails { http.ClientError } {
-        http.Client.read_body(mut handle, max_bytes)?
-    }
-    fn close_body(move handle: http.BodyHandle) fails { http.ClientError } { http.Client.close_body(move handle)? }
-    fn execute_all(reqs: [http.ClientRequest], max_in_flight: u64) -> Vec<Result<http.ClientResponse, http.ClientError>> {
-        http.Client.execute_all(reqs, max_in_flight)
-    }
+    ..
 }
 
 test "a connection that hangs is tried once more" {

@@ -85,18 +85,6 @@ test "only the picked albums are in the file, in the order of the library" {
     }
 }
 
-test "importing albums that are here already changes nothing" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
-        make("d", "Rain", [FEATHER, DEAD])?
-        make("d", "New album", [DEAD])?
-        make("d", "New album", [FEATHER])?
-        let text = export_from("d", "[1,2,3]")?
-        let before = load_state("d")?
-        let _ = import_to("d", text)?
-        assert load_state("d")? == before
-    }
-}
-
 test "an album of the same name gets the songs it misses and keeps its own" {
     provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
         make("old", "Rain", [FEATHER, DEAD])?
@@ -105,17 +93,6 @@ test "an album of the same name gets the songs it misses and keeps its own" {
         let s = load_state("new")?
         assert s.albums.len() == 1
         assert [x.id.clone() for x in s.albums[0].songs] == ["WL4C6Wjoe8Y", "YUyvAefa55o", "0_M2JX-Olv8"]
-    }
-}
-
-test "of two albums with one name, the deleted one comes back" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
-        make("d", "New album", [FEATHER])?
-        make("d", "New album", [DEAD])?
-        let text = export_from("d", "[1,2]")?
-        let _ = ask("d", r#"{"op":"delete_album","id":1}"#)?
-        let _ = import_to("d", text)?
-        assert [[x.id.clone() for x in a.songs] for a in load_state("d")?.albums] == [["YUyvAefa55o"], ["0_M2JX-Olv8"]]
     }
 }
 
@@ -158,6 +135,7 @@ test "whatever changed since the export, an import brings all of it back once" (
         for a in changed { assert once.any({ x => has(x, a) }) }
         assert once.len() <= n
         // A second time changes nothing.
+        let _ = import_to("d", text)?
         assert load_state("d")?.albums == once
     }
 }

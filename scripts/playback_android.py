@@ -27,15 +27,19 @@ def put_in(songs, kept=False):
     t.launch()
 
 
-def play(songs, open_player=False):
-    """Presses play. Returns the time on the emulator's clock, just before."""
-    t.until("the play button", lambda: t.find("Play"))
-    if open_player: t.tap("Now playing"); time.sleep(0.7)
+def name(song):
+    """The title as far as Android's media session tells it."""
+    return song["title"].split(", ")[0]
+
+
+def play(song, open_player=False):
+    """Presses play on this song. Returns the time on the emulator's clock, just before."""
+    if open_player: t.open_player()
     button = t.until("the play button", lambda: t.find("Play"))
-    if open_player: t.BIG.update(t.nodes())
     began = t.text("date '+%m-%d %H:%M:%S.%N'").strip()[:18]
-    t.press(button)
+    t.tap(button)
     t.until("sound", lambda: t.playing(), 20)
+    assert t.playing(name(song)), f"{name(song)} was passed over for {t.session()[2]}"
     return began
 
 
@@ -46,7 +50,7 @@ def changes(since):
     return [(datetime.datetime.strptime("2000-" + at, "%Y-%m-%d %H:%M:%S.%f"), state, int(pos) / 1000, float(speed)) for at, state, pos, speed in seen]
 
 
-def judge(name, since, song, jump, last):
+def judge(what, since, song, jump, last):
     """Whether `song` ran to its end. Prints what the log says."""
     seen = changes(since)
     pressed = datetime.datetime.strptime("2000-" + since[:18], "%Y-%m-%d %H:%M:%S.%f")
@@ -60,7 +64,7 @@ def judge(name, since, song, jump, last):
     waits = [c for c in seen if runs[0][0] < c[0] < end and c[3] == 0]
     here = [c for c in runs if c[0] < end]
     left, ran = song["secs"] - here[-1][2], (end - here[-1][0]).total_seconds()
-    print(f"    {name}: sound after {began:.1f} s, from {here[-1][2]:.1f} s on it had {left:.1f} s left and ran {ran:.1f} s"
+    print(f"    {what}: sound after {began:.1f} s, from {here[-1][2]:.1f} s on it had {left:.1f} s left and ran {ran:.1f} s"
           + (f", waited for bytes {len(waits)} times" if waits else ""))
     # YouTube rounds lengths up, by up to a second.
     assert began < 6, "a slow start"
@@ -71,11 +75,12 @@ def judge(name, since, song, jump, last):
         assert gap and (gap[0] - end).total_seconds() < 1.5, "the next song came late"
 
 
+# Android gets the new title just before the new position, so right after a change the old song's position still shows.
 def whole():
     put_in([SHORT, NORMAL])
-    since = play([SHORT, NORMAL])
+    since = play(SHORT)
     time.sleep(SHORT["secs"] - 5)
-    t.until("the next song", lambda: t.playing(NORMAL["title"].split(", ")[0]) and t.session()[1] > 2, 40)
+    t.until("the next song", lambda: t.playing(name(NORMAL)) and 2 < t.session()[1] < 30, 40)
     judge("streamed whole", since, SHORT, jump=False, last=False)
 
 
@@ -84,15 +89,15 @@ def jumps():
     t.until("both songs saved", lambda: t.folder().count(".lyrics") == 2, 60)
     t.online(False)
     try:
-        since = play([NORMAL, SHORT], open_player=True)
+        since = play(NORMAL, open_player=True)
         time.sleep(4)
         t.seek(0.96)
-        t.until("the next song", lambda: t.playing(SHORT["title"]) and t.session()[1] > 2, 40)
+        t.until("the next song", lambda: t.playing(name(SHORT)) and 2 < t.session()[1] < 30, 40)
         judge("saved, no network", since, NORMAL, jump=True, last=False)
     finally: t.online(True)
     t.key("MEDIA_PAUSE")
     put_in([LONG])
-    since = play([LONG], open_player=True)
+    since = play(LONG, open_player=True)
     time.sleep(2)
     t.seek(0.996)
     t.until("the end", lambda: t.session()[0] == "PAUSED", 90)
@@ -106,10 +111,11 @@ if __name__ == "__main__":
         bad = sum(r.wait() != 0 for r in runs)
     else:
         bad, line = 0, t.connect()
-        t.sh("svc wifi enable; svc data enable")
+        t.online(True)
         for n in names:
             try: globals()[n](); print(f"pass  {n}")
             except AssertionError as e: bad += 1; t.shot(f"fail-{n}"); print(f"FAIL  {n}: {e}")
+        t.sh("svc wifi enable")
         line.terminate()
         sys.exit(bad)
     print(f"{len(names)} parts, {bad} failed, {time.time() - began:.0f} s")

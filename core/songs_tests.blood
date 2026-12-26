@@ -27,13 +27,7 @@ layer OneSong: http.Client needs { http.Client, http.ClientStubCtrl, std.sys.Fs 
         http.ClientStubCtrl.on_bytes(.Get, .Exact { path: path.clone() }, if gone { 403 } else { 200 }, if gone { [] } else { bytes_of(from, to) })
         http.Client.open(http.ClientRequest.get("https://a.test$path"))?
     }
-    fn read_body(mut handle: http.BodyHandle, max_bytes: u64) -> http.ClientBodyChunk fails { http.ClientError } {
-        http.Client.read_body(mut handle, max_bytes)?
-    }
-    fn close_body(move handle: http.BodyHandle) fails { http.ClientError } { http.Client.close_body(move handle)? }
-    fn execute_all(reqs: [http.ClientRequest], max_in_flight: u64) -> Vec<Result<http.ClientResponse, http.ClientError>> {
-        http.Client.execute_all(reqs, max_in_flight)
-    }
+    ..
 }
 
 fn links_asked() -> u64 needs { http.ClientStubCtrl } {

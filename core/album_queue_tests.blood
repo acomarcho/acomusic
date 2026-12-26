@@ -72,18 +72,13 @@ test "a song taken out before or after the current one is not heard again" {
 }
 
 test "the current song plays on when it is taken out, and goes when the music moves on" {
-    for go in ["ended", "next", "prev\",\"position_ms\":\"0", "jump"] {
+    for ask in [r#"{"op":"ended"}"#, r#"{"op":"next"}"#, r#"{"op":"prev","position_ms":0}"#, r#"{"op":"jump","at":2}"#] {
         provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
             playing(["a", "b", "c"], 1)
             repeat("all")
             assert take_from(1, "b").contains("\"start\":false") && queue_now() == "a [b] c"
-            let body = match go {
-                "jump" => r#"{"op":"jump","at":2}"#
-                "ended" | "next" => "{\"op\":\"$go\"}"
-                _ => r#"{"op":"prev","position_ms":0}"#
-            }
-            assert call("d", body).contains("\"start\":true")
-            assert queue_now() == (if go.starts_with("prev") { "[a] c" } else { "a [c]" })
+            assert call("d", ask).contains("\"start\":true")
+            assert queue_now() == (if ask.contains("prev") { "[a] c" } else { "a [c]" })
             assert !heard(6).contains("b")
         }
     }
