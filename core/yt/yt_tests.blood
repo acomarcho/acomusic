@@ -146,13 +146,13 @@ test "a busy server is no reason for another visitor id" {
     }
 }
 
-test "stream gives up when no visitor id is accepted" {
+test "stream soon stops asking when YouTube takes every visitor id for a bot's" {
     provide { http.Client.Stub(.empty()) } {
         http.ClientStubCtrl.on_post("/youtubei/v1/visitor_id", 200, VISITOR)
         http.ClientStubCtrl.on_post("/youtubei/v1/player", 200, PLAYER_BOT)
         let visitor = "old"
-        assert (try stream("9RfVp-GhKfs", mut visitor)).err() == .Some(.Changed { what: "audio links stop early" })
-        assert asked("/player") == VISITOR_TRIES
+        assert (try stream("9RfVp-GhKfs", mut visitor)).err() == .Some(.Away)
+        assert asked("/player") == BOT_TRIES && asked("/visitor_id") == BOT_TRIES - 1
     }
 }
 
@@ -170,7 +170,7 @@ test "a server error and a reply that isn't JSON are told apart" {
         http.ClientStubCtrl.on_post("/youtubei/v1/search", 403, "<html>Sorry...</html>")
         http.ClientStubCtrl.on_post("/youtubei/v1/visitor_id", 200, "<html>")
         assert (try search("a")).err() == .Some(.Network { why: "status 403" })
-        assert (try visitor()).err() == .Some(.Changed { what: "reply" })
+        assert (try visitor()).err() == .Some(.Network { why: "not JSON" })
     }
 }
 

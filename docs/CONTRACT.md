@@ -38,7 +38,7 @@ Import goes by title. An album whose songs are all in one of that name here is l
 
 `searched {query}` puts a search on top of `state.searches`, which keeps the last 6, and `forget_search {query}` takes one out. The app calls the first only for a search that found something.
 
-`fetch {id}` adds the next piece of a song to its file and answers `{"file","have","bytes"}`. Call it until `have` equals `bytes`, or stop at any point: the next call goes on from there, also after a restart. `save {song}` does the same for a song to keep, and with the last piece also saves its cover and lyrics.
+`fetch {id}` adds the next piece of a song to its file and answers `{"file","have","bytes"}`. Call it until `have` equals `bytes`, or stop at any point: the next call goes on from there, also after a restart. `save {song}` does the same for a song to keep, and with the last piece also saves its cover and lyrics. When YouTube takes the network for a bot's five times, both answer with an error without asking it, for 10 minutes at a time. `ask_again`, `play`, `play_list` and `jump` end that.
 
 Files live in `dir/songs`: `ID.part` while a song grows, `ID.m4a` when it is whole, `ID.link` in between, `ID.jpg` and `ID.lyrics` for kept songs. Songs nobody keeps are a cache of at most 256 MB.
 

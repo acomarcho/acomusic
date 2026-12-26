@@ -43,7 +43,8 @@ fn hung(e: http.ClientError) -> bool {
 }
 
 fn parse(r: http.ClientResponse) -> std.json.Value fails { Error } {
-    std.json.Value.parse_bytes(r.body) ?? fail .Changed { what: "reply" }
+    // Cut short, or from something in between, such as the login page of a hotel.
+    std.json.Value.parse_bytes(r.body) ?? fail .Network { why: "not JSON" }
 }
 
 /// The first value named `key` at any depth, so a reply can gain or lose wrappers without breaking us.

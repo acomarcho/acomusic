@@ -500,6 +500,7 @@ impl App {
         if std::mem::take(&mut self.stopped) { self.noted = false }
         if self.playback.has_failed() || self.playback.is_empty() { self.play_from(self.playback.time()) }
         else { self.playback.toggle(&self.handle) }
+        if self.playback.is_on() { core::ask_again() }
     }
 
     /// Moves on when a song ends. The player calls this too, because no frames run while the app is
@@ -812,3 +813,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(all(test, feature = "dev"))]
+mod press_tests;

@@ -1,0 +1,140 @@
+/// Which troubles pass a song over, and which only make it wait. See `"refused"` in [[call]].
+namespace acomusic
+
+const FETCH: str = "{\"op\":\"fetch\",\"id\":\"9RfVp-GhKfs\"}"
+
+test "a song waits when YouTube takes the network for a bot's, and comes later" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        provide { http.Client.Stub(.empty()) } {
+            http.ClientStubCtrl.on_post("/youtubei/v1/visitor_id", 200, acomusic.yt.VISITOR)
+            http.ClientStubCtrl.on_post("/youtubei/v1/player", 200, acomusic.yt.PLAYER_BOT)
+            assert call("d", FETCH) == "{\"err\":\"YouTube is turning this network away, try again later\"}"
+            assert links_asked() == acomusic.yt.BOT_TRIES
+        }
+        // On what the failed try left behind.
+        std.sys.Clock.Test.advance(std.time.seconds(3))
+        provide { http.Client.Stub(.empty()), OneSong } {
+            acomusic.yt.all_well()
+            assert call("d", FETCH).starts_with("{\"ok\":")
+        }
+    }
+}
+
+test "a song waits when a reply arrives cut short or isn't YouTube's" {
+    for reply in ["", acomusic.yt.PLAYER[0..200], "<html>Log in to the hotel's wifi</html>"] {
+        provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
+            http.ClientStubCtrl.on_post("/youtubei/v1/visitor_id", 200, acomusic.yt.VISITOR)
+            http.ClientStubCtrl.on_post("/youtubei/v1/player", 200, reply)
+            assert call("d", FETCH) == "{\"err\":\"can't reach YouTube\"}"
+        }
+    }
+}
+
+test "a song is passed over when YouTube really changed something" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_post("/youtubei/v1/visitor_id", 200, acomusic.yt.VISITOR)
+        http.ClientStubCtrl.on_post("/youtubei/v1/player", 200, "{\"playabilityStatus\":{\"status\":\"OK\"},\"songs\":[]}")
+        assert call("d", FETCH) == "{\"err\":\"YouTube changed something\",\"refused\":true}"
+    }
+    // Links that always stop early.
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_post("/youtubei/v1/visitor_id", 200, acomusic.yt.VISITOR)
+        http.ClientStubCtrl.on_post("/youtubei/v1/player", 200, acomusic.yt.PLAYER)
+        http.ClientStubCtrl.on_get("/videoplayback", 403, "")
+        assert call("d", FETCH) == "{\"err\":\"YouTube changed something\",\"refused\":true}"
+        assert links_asked() == acomusic.yt.VISITOR_TRIES
+    }
+}
+
+/// What the app does in an hour without a song: the player, the song after it and the saver try after 1, 3 and then
+/// 10 seconds, and once a minute after 30 tries. Returns how often YouTube was asked anything.
+fn asked_in_an_hour(first: u64) -> u64 needs { std.sys.Fs, std.sys.Clock, std.sys.Clock.TestControl, http.Client, http.ClientStubCtrl } {
+    let before = http.ClientStubCtrl.request_count()
+    let next: Vec<u64> = [0, 0, 0]
+    let tries: Vec<u64> = [first, first, first]
+    for second in 0..3600 {
+        for i in 0..3 {
+            if next[i] > second { continue }
+            let answer = if i == 2 { call("d", "{\"op\":\"save\",\"song\":${json("YUyvAefa55o")}}") } else { call("d", FETCH) }
+            assert answer == "{\"err\":\"YouTube is turning this network away, try again later\"}"
+            next[i] = second + if tries[i] == 0 { 1 } else if tries[i] == 1 { 3 } else if tries[i] < 30 { 10 } else { 60 }
+            tries[i] += 1
+        }
+        std.sys.Clock.Test.advance(std.time.seconds(1))
+    }
+    http.ClientStubCtrl.request_count() - before
+}
+
+test "a network that is turned away is asked a few times and then every 10 minutes, until someone presses play" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_post("/youtubei/v1/visitor_id", 200, acomusic.yt.VISITOR)
+        http.ClientStubCtrl.on_post("/youtubei/v1/player", 200, acomusic.yt.PLAYER_BOT)
+        // Each time is two questions about the song and two for a visitor id.
+        let hour = asked_in_an_hour(0)
+        assert hour == (AWAY_TIMES + 5) * 4
+        assert asked_in_an_hour(30) == 6 * 4
+        let before = http.ClientStubCtrl.request_count()
+        let _ = call("d", FETCH)
+        assert http.ClientStubCtrl.request_count() == before
+        let _ = call("d", "{\"op\":\"ask_again\"}")
+        let _ = call("d", FETCH)
+        assert http.ClientStubCtrl.request_count() == before + 4
+    }
+}
+
+test "a network that is only gone keeps its usual tries, also after YouTube turned it away" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        provide { http.Client.Stub(.empty()) } {
+            http.ClientStubCtrl.on_post("/youtubei/v1/visitor_id", 200, acomusic.yt.VISITOR)
+            http.ClientStubCtrl.on_post("/youtubei/v1/player", 200, acomusic.yt.PLAYER_BOT)
+            for _ in 0..AWAY_TIMES { let _ = call("d", FETCH); std.sys.Clock.Test.advance(std.time.seconds(10)) }
+            assert links_asked() == AWAY_TIMES * acomusic.yt.BOT_TRIES
+        }
+        std.sys.Clock.Test.advance(std.time.seconds(600))
+        provide { http.Client.Stub(.empty()) } {
+            http.ClientStubCtrl.on_post("/youtubei/v1/visitor_id", 503, "")
+            for _ in 0..4 { assert call("d", FETCH) == "{\"err\":\"can't reach YouTube\"}" }
+        }
+        provide { http.Client.Stub(.empty()), OneSong } {
+            acomusic.yt.all_well()
+            assert call("d", FETCH).starts_with("{\"ok\":") && !std.sys.Fs.exists(away_file("d"))?
+        }
+    }
+}
+
+/// Someone presses play while YouTube is being asked.
+layer PressPlay: http.Client needs { http.Client, std.sys.Fs } {
+    fn open(req: http.ClientRequest) -> http.OpenedResponse fails { http.ClientError } {
+        ask_again("d")
+        http.Client.open(req)?
+    }
+    fn read_body(mut handle: http.BodyHandle, max_bytes: u64) -> http.ClientBodyChunk fails { http.ClientError } {
+        http.Client.read_body(mut handle, max_bytes)?
+    }
+    fn close_body(move handle: http.BodyHandle) fails { http.ClientError } { http.Client.close_body(move handle)? }
+    fn execute_all(reqs: [http.ClientRequest], max_in_flight: u64) -> Vec<Result<http.ClientResponse, http.ClientError>> {
+        http.Client.execute_all(reqs, max_in_flight)
+    }
+}
+
+test "a press of play counts while YouTube is being asked too" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_post("/youtubei/v1/visitor_id", 200, acomusic.yt.VISITOR)
+        http.ClientStubCtrl.on_post("/youtubei/v1/player", 200, acomusic.yt.PLAYER_BOT)
+        for _ in 0..AWAY_TIMES - 1 { let _ = call("d", FETCH); std.sys.Clock.Test.advance(std.time.seconds(10)) }
+        provide { PressPlay } { let _ = call("d", FETCH) }
+        let before = links_asked()
+        let _ = call("d", FETCH)
+        assert links_asked() == before + acomusic.yt.BOT_TRIES
+    }
+}
+
+test "a network that is turned away with an error status after the bot answer counts too" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
+        std.sys.Fs.make_dir_all("d")?
+        std.sys.write_text("d/visitor", "known")?
+        http.ClientStubCtrl.on_post("/youtubei/v1/visitor_id", 429, "")
+        http.ClientStubCtrl.on_post("/youtubei/v1/player", 200, acomusic.yt.PLAYER_BOT)
+        assert asked_in_an_hour(0) == (AWAY_TIMES + 5) * 2
+    }
+}
