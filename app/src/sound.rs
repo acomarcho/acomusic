@@ -3,14 +3,11 @@
 
 use crate::core::Piece;
 use rune::{ByteStream, MediaSource, MediaStream};
-use std::{fs::File, io, sync::{Arc, Condvar, Mutex, MutexGuard, atomic::{AtomicBool, Ordering::Relaxed}}};
-#[cfg(unix)]
-use std::os::unix::fs::FileExt;
-#[cfg(windows)]
-use std::os::windows::fs::FileExt;
+use std::{fs::File, io::{self, Read, Seek, SeekFrom}, sync::{Arc, Condvar, Mutex, MutexGuard, atomic::{AtomicBool, Ordering::Relaxed}}};
 
 pub struct Sound {
-    file: File,
+    /// Shared by all that read it, so each read first goes to its own place.
+    file: Mutex<File>,
     bytes: u64,
     have: Mutex<u64>,
     grew: Condvar,
@@ -20,7 +17,7 @@ impl Sound {
     pub fn open(piece: &Piece) -> io::Result<Arc<Sound>> {
         Ok(Arc::new(Sound {
             // Keeps working when the finished file gets its final name.
-            file: File::open(&piece.file)?,
+            file: Mutex::new(File::open(&piece.file)?),
             bytes: piece.bytes,
             have: Mutex::new(piece.have),
             grew: Condvar::new(),
@@ -53,7 +50,6 @@ impl Reader {
         Arc::new(Reader { sound, closed: AtomicBool::new(false) })
     }
 
-    #[cfg_attr(target_os = "macos", allow(dead_code))]
     pub fn source(self: &Arc<Reader>) -> MediaSource {
         MediaSource::Stream(MediaStream::new(self.clone()))
     }
@@ -80,10 +76,9 @@ impl ByteStream for Reader {
         let have = *self.sound.grew.wait_while(self.sound.have(), missing).unwrap();
         if self.closed.load(Relaxed) { return Err(io::ErrorKind::Interrupted.into()) }
         let room = dst.len().min((have - offset) as usize);
-        #[cfg(unix)]
-        return self.sound.file.read_at(&mut dst[..room], offset);
-        #[cfg(windows)]
-        return self.sound.file.seek_read(&mut dst[..room], offset);
+        let mut file = self.sound.file.lock().unwrap();
+        file.seek(SeekFrom::Start(offset))?;
+        file.read(&mut dst[..room])
     }
 }
 

@@ -1,5 +1,5 @@
 //! What scripted Windows runs need from the system: pictures of this app's own window, clicks that only it
-//! hears of, and what it uses. See shot.rs for the Mac. What isn't here yet says so in the log.
+//! hears of, and what it uses. See mac.rs for the Mac. What isn't here yet says so in the log.
 
 use std::ffi::c_void;
 
@@ -57,7 +57,7 @@ pub const MOVE: &[(u32, usize)] = &[(0x200, 0)];
 fn this(number: u32) -> Hwnd { number as usize as Hwnd }
 
 /// This app's window: the largest of the process with a title. A window's handle always fits in 32 bits.
-pub fn number() -> Option<u32> {
+pub fn number(_: &rune::WindowHandle) -> Option<u32> {
     extern "system" fn look(window: Hwnd, with: isize) -> i32 {
         // SAFETY: `best` below, which outlives the call, and documented getters.
         unsafe {
@@ -224,3 +224,6 @@ pub fn window(number: u32, path: &str) -> Result<String, String> {
         Ok(format!("{w}x{h}"))
     }
 }
+
+/// Rune fills Windows' own panel, and there is no way here yet to read it back.
+pub fn panel() -> Option<(String, f64)> { None }

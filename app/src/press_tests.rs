@@ -12,7 +12,7 @@ fn a_press_of_play_asks_youtube_again() {
     s.change(Change::Play { songs, at: 0 });
 
     // After a restart nothing is loaded.
-    let mut s = App::new(s.handle.clone());
+    let mut s = App::new(s.handle.clone(), s.system);
     blocked();
     s.follow_sound();
     assert!(away.exists());

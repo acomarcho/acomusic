@@ -719,3 +719,26 @@ Windows' media reader says "end of file" at the first read when a file comes in 
 | Start, idle, memory | window after 0.1 s, 0 % of the processor, about 100 MB |
 
 Not tried: media keys, an ARM computer, a second screen, changing the speaker while a song plays.
+
+# One place for what differs between systems (2026-12-26)
+
+## Goal
+The code asked "is this Android?" or "is this a Mac?" in about 45 places in 9 files. Now the app is handed the system it runs on.
+
+## Decisions
+- One trait, `Platform`, where every method has a default. Linux changes nothing, Windows two things. A `Playback` or an `App` made with another one behaves like on that system, on any computer.
+- Quirks of a system's player are values with a name (`Habits`): it can't read YouTube's files, it hangs before the end, it stops when the app is hidden, it takes a new volume late. The code that deals with them only knows the quirk, not whose it is.
+- Every player, the system's or ours, is a `Player`.
+- The checks left are the list at the top of `platform.rs`, the same for the scripted runs in `drive.rs`, and one helper of a test.
+- The Mac's panel now hears of a change by the same rule as Android's lock screen. Before, it had its own.
+
+## Results
+| Check | Result |
+|---|---|
+| Rust tests on Linux, and on the Windows laptop | 58 of 58 each. 4 are new and run the app on made-up systems |
+| Button tests, headless | 47 of 47 |
+| Windows laptop, scripted `play` | pass |
+| Mac, `mac-drive.sh` play, change and tune, and `playback_mac.py` | pass |
+| Android emulator, the 8 cases about sound, lock screen, network and saving | 8 of 8, 116 s |
+
+Not tried: a real phone.

@@ -1,9 +1,5 @@
 //! acomusic: a small YouTube Music client. Blood does the thinking, Rune does the drawing.
 
-#[cfg(target_os = "macos")]
-mod apple;
-#[cfg(any(target_os = "macos", test))]
-mod certs;
 mod core;
 mod covers;
 #[cfg(feature = "drive")]
@@ -12,19 +8,11 @@ mod hang;
 mod icons;
 mod index;
 mod music;
-#[cfg(target_os = "macos")]
-mod nowplaying;
-#[cfg(target_os = "android")]
-mod phone;
+mod platform;
 mod player;
-#[cfg(any(target_os = "macos", test))]
-mod playlist;
 mod saver;
 #[cfg(any(feature = "dev", feature = "drive"))]
 mod scenes;
-#[cfg(feature = "drive")]
-#[cfg_attr(windows, path = "shot_windows.rs")]
-mod shot;
 mod sound;
 mod tune;
 mod tuned;
@@ -33,6 +21,7 @@ mod view;
 mod words;
 
 use crate::core::{Change, Found, Library, Lyrics, Play, Repeat, Song};
+use platform::{Playing, System};
 use player::Playback;
 use saver::Saver;
 use words::Words;
@@ -83,6 +72,7 @@ pub enum Side {
 
 pub struct App {
     pub handle: AppHandle<App>,
+    system: System,
     pub library: Library,
     pub page: Page,
     pub query: TextEdit,
@@ -130,26 +120,19 @@ pub struct App {
     drawn: RefCell<HashSet<(String, u32)>>,
     pub search_id: u64,
     tick: (u64, Option<usize>),
-    /// What macOS was last told: song, playing, length, speed, position, and when.
-    #[cfg(target_os = "macos")]
-    told: Option<(String, bool, f64, f64, f64, Instant)>,
     /// The history search last run, so typing filters as you go.
     history_seen: String,
 }
 
 impl App {
-    fn new(handle: AppHandle<App>) -> App {
-        // Ready before the first song is asked for.
-        #[cfg(target_os = "macos")]
-        core::CERTS.refresh();
+    fn new(handle: AppHandle<App>, system: System) -> App {
         let dirs = rune::dirs::AppDirs::new("dev.acomusic.app");
-        core::set_data_dir(dirs.as_ref().map(|d| d.data().to_path_buf()).unwrap_or_else(|| ".".into()));
+        core::begin(dirs.as_ref().map(|d| d.data().to_path_buf()).unwrap_or_else(|| ".".into()), system);
         let (wake, look) = (handle.clone(), handle.clone());
-        #[cfg(target_os = "android")]
-        phone::attach(handle.clone());
         let mut app = App {
             covers: covers::open(dirs.as_ref().map(|d| d.cache()), move || wake.update_if(|_, _| true)),
             handle,
+            system,
             library: Library::default(),
             page: Page::default(),
             query: TextEdit::new(""),
@@ -167,7 +150,7 @@ impl App {
             words: Words::new(Arc::new(move || look.wake())),
             noted: true,
             stopped: true,
-            playback: Playback::default(),
+            playback: Playback::new(system),
             saver: Saver::default(),
             drag: None,
             notice: None,
@@ -180,8 +163,6 @@ impl App {
             drawn: RefCell::default(),
             search_id: 0,
             tick: (0, None),
-            #[cfg(target_os = "macos")]
-            told: None,
             history_seen: String::new(),
         };
         app.change(Change::Load);
@@ -402,8 +383,7 @@ impl App {
         if self.saver.full { return }
         let missing = |x: &&Song| !self.library.saved.contains(&x.id) && !self.saver.refused.contains(&x.id);
         let todo: Vec<Song> = self.library.kept.iter().filter(missing).cloned().collect();
-        #[cfg(target_os = "android")]
-        phone::tell_saving(todo.len());
+        self.system.show_saving(todo.len());
         self.saver.follow(todo, &self.handle);
     }
 
@@ -426,8 +406,7 @@ impl App {
             self.save_songs();
         } else {
             self.saver.full = true;
-            #[cfg(target_os = "android")]
-            phone::tell_saving(0);
+            self.system.show_saving(0);
         }
         self.say(format!("{}: {}", song.title, trouble.why));
     }
@@ -521,9 +500,18 @@ impl App {
         self.playback.keep_on(&self.handle);
         self.playback.watch(&self.handle);
         let news = self.playback.changed();
-        #[cfg(target_os = "android")]
-        if news { phone::tell(self) }
+        if news { self.tell_system() }
         news
+    }
+
+    /// Shows the song outside of the window too.
+    fn tell_system(&self) {
+        let Some(song) = self.song() else { return };
+        let p = &self.playback;
+        let cover = if self.library.saved.contains(&song.id) { format!("file://{}", core::cover_file(&song.id).display()) } else { song.art.clone() };
+        self.system.show_playing(&Playing {
+            song, cover, loaded: !p.is_empty(), on: p.is_on(), loading: p.is_loading(), at: p.time(), length: p.duration(), speed: p.speed(),
+        });
     }
 
     pub fn show(&mut self, side: Side) { self.side = if self.side == side { Side::Cover } else { side } }
@@ -644,8 +632,6 @@ fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
     if s.playback.is_playing() {
         tx.wake_after(Duration::from_millis(if s.shows_lyrics() { 100 } else { 250 }));
     }
-    #[cfg(target_os = "macos")]
-    s.tell_system();
     // Only while the lyrics show, so opening them counts as a new line and scrolls there.
     let line = if s.shows_lyrics() { s.line() } else { None };
     let tick = (s.playback.time() as u64, line);
@@ -684,22 +670,6 @@ impl App {
         true
     }
 
-    /// Updates the Now Playing panel after a new song, play, pause or a seek.
-    #[cfg(target_os = "macos")]
-    fn tell_system(&mut self) {
-        let Some(song) = self.song() else { return };
-        if self.playback.is_empty() { return }
-        let playing = self.playback.is_playing() && !self.playback.is_loading();
-        let (at, length, speed) = (self.playback.time(), self.playback.duration(), self.playback.speed());
-        let known = self.told.as_ref().is_some_and(|(id, was, len, pace, then, when)| {
-            let expected = then + if playing { when.elapsed().as_secs_f64() * speed } else { 0.0 };
-            *id == song.id && *was == playing && *len == length && *pace == speed && (expected - at).abs() < 1.5
-        });
-        if known { return }
-        nowplaying::show(song, at, length, playing, speed);
-        self.told = Some((song.id.clone(), playing, length, speed, at, Instant::now()));
-    }
-
     pub fn previous(&mut self) {
         // What counts is how long ago the song began, at any speed.
         self.change(Change::Prev { position_ms: (self.playback.time() / self.playback.speed() * 1000.0) as u64 });
@@ -707,8 +677,6 @@ impl App {
 }
 
 pub fn start() {
-    #[cfg(windows)]
-    rune::set_app_icon_resource(1);
     let spec = AppSpec {
         poll: Some(poll),
         on_key: Some(on_key),
@@ -719,17 +687,11 @@ pub fn start() {
     };
     let app = rune::App::new(spec).titlebar(Titlebar::new(ui::TITLEBAR));
     let handle = app.handle();
-    // On macOS the system hands over media keys itself, so taking them here too would act twice.
-    #[cfg(target_os = "macos")]
-    nowplaying::listen(&handle);
-    // Closing the window leaves the music on. A Dock click brings it back, Cmd+Q quits.
-    #[cfg(target_os = "macos")]
-    let app = app.keep_running();
-    #[cfg(not(target_os = "macos"))]
-    let app = app.media_keys();
+    let system = System::default();
+    let app = system.attach(app, &handle);
     #[cfg(feature = "drive")]
     let app = drive::attach(app, handle.clone());
-    app.init(move || App::new(handle)).run();
+    app.init(move || App::new(handle, system)).run();
 }
 
 rune::android_main!(start);
@@ -751,7 +713,9 @@ mod tests {
     }
 
     /// An app with its own data folder and no network.
-    pub fn app(size: (f32, f32)) -> (App, Alone) {
+    pub fn app(size: (f32, f32)) -> (App, Alone) { app_on(System::default(), size) }
+
+    pub fn app_on(system: System, size: (f32, f32)) -> (App, Alone) {
         static ONE: Mutex<()> = Mutex::new(());
         let one = ONE.lock().unwrap_or_else(|broken| broken.into_inner());
         let data = std::env::temp_dir().join(format!("acomusic-test-{}", std::process::id()));
@@ -760,7 +724,7 @@ mod tests {
             std::env::set_var("RUNE_DIRS_ROOT", &data);
             std::env::set_var("ACOMUSIC_OFFLINE", "1");
         }
-        (App::new(rune::App::new(AppSpec::without_init("acomusic", size, view::root)).handle()), Alone(data, one))
+        (App::new(rune::App::new(AppSpec::without_init("acomusic", size, view::root)).handle(), system), Alone(data, one))
     }
 
     /// Waits for the lyrics in view, which no frame asks for here.
@@ -775,13 +739,18 @@ mod tests {
     }
 
     fn stocked() -> (App, Alone) {
-        let (mut s, one) = app((1080.0, 760.0));
+        stocked_on(System::default())
+    }
+
+    /// The same on a made-up system.
+    pub fn stocked_on(system: System) -> (App, Alone) {
+        let (mut s, one) = app_on(system, (1080.0, 760.0));
         scenes::ALL.iter().find(|(name, _)| *name == "playing").unwrap().1(&mut s);
         (s, one)
     }
 
     /// The song's first piece arrived. Paused, because tests make no sound.
-    fn arrives(s: &mut App) -> String {
+    pub fn arrives(s: &mut App) -> String {
         s.playback.on = false;
         s.play_sound(stairs(|all| all).0);
         s.playback.by()
@@ -801,7 +770,7 @@ mod tests {
             // Nothing comes, so the song that is on this device plays instead.
             Change::Missing,
         ];
-        let normal = if cfg!(windows) { "  ours" } else { "  system" };
+        let normal = if s.system.habits().reads_youtube { "  system" } else { "  ours" };
         for (semitones, percent, player) in [(3, 125, "  ours"), (0, 150, "  ours"), (-2, 100, "  ours"), (0, 100, normal)] {
             s.change(Change::Tune(Tune { semitones, percent }));
             for way in ways() {
@@ -843,6 +812,9 @@ mod tests {
         }
     }
 }
+
+#[cfg(all(test, feature = "dev"))]
+mod player_tests;
 
 #[cfg(all(test, feature = "dev"))]
 mod press_tests;

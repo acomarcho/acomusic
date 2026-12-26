@@ -7,7 +7,7 @@ import android.os.Looper
 import dev.rune.RuneActivity
 import kotlin.concurrent.thread
 
-/** What is playing, as `phone.rs` writes it. */
+/** What is playing, as `platform/android.rs` writes it. */
 class Now(line: String) {
     private val parts = line.split("\n")
     val on = parts[0] == "true"
