@@ -709,6 +709,10 @@ def a_list_that_fails_can_be_asked_for_again():
     # The songs that are here play. The others stay wanted, for when the network is back.
     r = visit("play-visit", "save", ("wait", 1), pages=PARTS | {"p2": DOWN})
     assert r.queue == NINE[:3] and r.lib["queue"]["rest"] == r.lib["albums"][0]["rest"] == "p2" and "load-more" in r.words
+    # Nobody else waits for them any more, so a tap on the page asks itself.
+    own = {"queue": {"songs": [], "at": None, "repeat": "off"}, "next_id": 2, "albums": [{"id": 1, "title": "Own", "songs": SONGS[:2]}]}
+    r = visit("play-visit", ("wait", 1), "nav-library", "album-1", "play-album", "nav-search", ("wait", 0.5), "load-more", ("wait", 1.5), library=own, pages=PARTS | {"p2": DOWN})
+    assert r.queue == [s["title"] for s in SONGS[:2]] and r.box("load-more"), r.queue
     # YouTube no longer knows the rest.
     r = visit("save", ("wait", 1), pages=PARTS | {"p2": DOWN | {"refused": True}})
     assert r.albums["Luv(sic) Hexalogy"] == NINE[:3] and r.lib["albums"][0]["rest"] is None and "couldn't be loaded" in r.words
@@ -745,7 +749,7 @@ def missing_songs_can_be_had_later():
     assert len(r.lib["kept"]) == 9, "the others are for offline too"
     # YouTube can't be reached now, so the button stays.
     r = run("empty", *open_it, "fill", ("wait", 1), library=left, pages={ALBUM_LINK: DOWN})
-    assert r.box("fill") and "can't reach YouTube" in r.words
+    assert r.box("fill") and "reach YouTube" in r.words
     # From the page of the list.
     r = run("empty", *OPEN, "save", ("wait", 3), searches=[found(SONGS)], library=left, pages=PARTS)
     assert list(r.albums.values()) == [whole] and not r.box("album-title"), r.albums

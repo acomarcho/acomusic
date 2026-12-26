@@ -270,6 +270,16 @@ test "a list that broke off gives its missing songs later, but none that were ta
         let s = load_state("d")?
         assert songs_of(s.albums[0].songs) == "a d e f" && queue_now() == "[a] d e f"
         assert songs_of(s.kept).ends_with("e f") && !s.albums[0].cut && s.albums[0].gone.is_empty()
+        // The same for music that was started from the page of the list.
+        save_found("a b", "", false)
+        let _ = call("d", r#"{"op":"delete_album","id":1}"#)
+        save_found("a", "2", false)
+        play_found("a", "2", 0)
+        let _ = call("d", r#"{"op":"cut_off","at":"2"}"#)
+        save_found("a", "3", false)
+        arrived_at("3", "b", "")
+        assert queue_now() == "[a] b"
+        let s = load_state("d")?
         // Whole now, so saving it again changes nothing.
         save_found("a b c", "8", false)
         assert load_state("d")? == s

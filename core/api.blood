@@ -212,16 +212,16 @@ fn apply(mut s: State, move req: Request) -> bool fails { ApiError } {
             let i = s.albums.find_index({ a => a.from == list.id }) ?? {
                 let id = s.next_id
                 s.next_id += 1
-                // What plays is in the library now, so it follows what is done to it there.
-                if s.queue.source == .Some(.YouTube { id: list.id.clone() }) { s.queue.source = .Some(.Album { id }) }
                 s.albums.push(Album { id, title: list.title.clone(), songs: songs.clone(), from: list.id.clone(), by: list.by.clone(), art: list.art.clone(), rest: next.clone() })
                 s.albums.len() - 1
             }
+            // What plays is in the library now, so it follows what is done to it there.
+            let album = Source.Album { id: s.albums[i].id }
+            if s.queue.source == .Some(.YouTube { id: list.id.clone() }) { s.queue.source = .Some(album.clone()) }
             if s.albums[i].cut {
-                let list = Source.Album { id: s.albums[i].id }
                 s.albums[i].cut = false
                 s.grow(i, songs, next.clone())
-                if s.queue.source == .Some(list) { s.queue.arrive([x.clone() for x in s.albums[i].songs], move next) }
+                if s.queue.source == .Some(album) { s.queue.arrive([x.clone() for x in s.albums[i].songs], move next) }
             }
             if keep { s.keep_album(i) }
             false

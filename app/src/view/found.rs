@@ -235,7 +235,7 @@ fn buttons(s: &App, f: &Frame, v: &Visit, open: Option<&Opened>) -> El {
     } else {
         let album = s.saved_as();
         let save = match album {
-            Some(a) if a.cut => fill_button(f, "save", s.filling).on_press(|s: &mut App| s.save_visit(false)),
+            Some(a) if a.cut => { let id = a.id; fill_button(f, "save", s.filling).on_press(move |s: &mut App| s.fill(id)) }
             Some(_) => button(f.t, "save", "Open in library", &icons::CHECK, true)
                 // The second half of a double press on the plus that was here.
                 .on_press(|s: &mut App, tx: &mut Tx| if tx.press_clicks() < 2 { s.open_saved() }),
@@ -247,9 +247,13 @@ fn buttons(s: &App, f: &Frame, v: &Visit, open: Option<&Opened>) -> El {
             (None, None) => (&[][..], true),
         };
         let on = !rest && !songs.is_empty() && songs.iter().all(|x| s.is_kept(&x.id));
-        let id = album.map(|a| a.id);
+        let (id, cut) = (album.map(|a| a.id), album.is_some_and(|a| a.cut));
         let keep = keep_toggle(s, f, "keep-visit", songs, on).on_press(move |s: &mut App| match id {
             Some(id) if on => s.keep_album(id, false),
+            Some(id) if cut => {
+                s.keep_album(id, true);
+                s.fill(id);
+            }
             None if on => if let Some(open) = s.opened() { s.keep(open.songs.clone()) },
             // Without a network only the library opens, so it goes there too.
             _ => s.save_visit(true),

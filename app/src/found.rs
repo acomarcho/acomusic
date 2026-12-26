@@ -186,8 +186,8 @@ impl App {
         let Some(visit) = self.visits.last_mut() else { return };
         if matches!(visit.more, Load::Busy) { return }
         visit.more = Load::Busy;
-        // It comes for the queue or an album already, but after a failure that takes its time.
-        if self.loading.as_ref() == Some(&next) && !self.late.contains_key(&next) { return }
+        // It is on its way already, for the queue or an album.
+        if self.loading.as_ref() == Some(&next) && !self.resting { return }
         let handle = self.handle.clone();
         std::thread::spawn(move || {
             let page = core::rest(&next);
@@ -204,14 +204,15 @@ impl App {
         let lists: Vec<&String> = playing.into_iter().chain(self.library.albums.iter().filter_map(|a| a.rest.as_ref())).collect();
         self.late.retain(|at, _| lists.contains(&at));
         if self.loading.is_some() {
-            // Music that someone just started needn't sit out the wait of another list.
-            let new = playing.is_some_and(|at| !self.late.contains_key(at));
+            // A new list needn't sit out the wait of another one, nor count its tries.
+            let new = lists.iter().any(|at| !self.late.contains_key(*at) && self.loading.as_ref() != Some(*at));
             if !self.resting || !new { return }
+            self.tries = 0;
         }
         let now = Instant::now();
         let tries = |at: &String| self.late.get(at).map_or(0, |x| x.0);
         let due = |at: &&&String| self.late.get(**at).is_none_or(|x| x.1 <= now);
-        // The music goes first, but not twice in a row while others wait. After that, one that keeps failing goes last.
+        // The music goes first, unless it was what just failed. After that, one that keeps failing goes last.
         let next = playing.filter(|at| due(&at) && last.as_ref() != Some(*at)).or_else(|| lists.iter().filter(due).min_by_key(|at| tries(at)).copied()).cloned();
         self.turn += 1;
         let Some(next) = next else {
@@ -312,7 +313,8 @@ impl App {
         if keep && new && self.saved_as().is_some() { self.say("Added to your library".into()) }
     }
 
-    /// Gets the songs that an album was cut off from, by asking for its list from the start.
+    /// Gets the songs that an album was cut off from, by asking for its list from the start. An open page of it may only
+    /// know how to ask for the ones that are gone.
     pub fn fill(&mut self, id: u64) {
         let Some(a) = self.library.albums.iter().find(|a| a.id == id && !self.filling) else { return };
         let (list, handle) = (Link { id: a.from.clone(), ..Default::default() }, self.handle.clone());

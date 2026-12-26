@@ -815,8 +815,9 @@ Not tried: a real phone, a list of thousands of songs on the real YouTube.
 
 ## Decisions
 - **Only adding asks for room.** The library and the queue may each be 6 MB. Both can be full at once, such as the Offline page playing from a full library, so the app now reads 16 MB instead of 8.
-- **Lists take turns.** Each one that failed has a time for its next try, and healthy ones go on meanwhile. The playing list goes first, but not twice in a row. While nothing works, there is one request per pause in all, as before, not one per list.
+- **Lists take turns.** Each one that failed has a time for its next try, and healthy ones go on meanwhile. The playing list goes first, unless it just failed. While nothing works, there is one request per pause in all, as before, not one per list.
 - **An album knows that songs are missing.** It says "Incomplete" and has a button that asks for the list from the start. Songs that someone took out meanwhile are remembered, so they don't come back.
 - **The maker under the title** in the library, the add sheet and the export page. A longer title such as "Nujabes, Top songs" would be cut off on a phone.
+- Known and left: after getting missing songs, one that was taken out of the queue only, not out of the album, is in the queue again.
 - The tabs, also those of the app itself, tell a screen reader which one is open.
 - Private people's names don't belong in recorded replies. A profile's handle, id and picture were in one, and three lesser known artists were in the other.
