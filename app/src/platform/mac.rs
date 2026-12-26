@@ -6,7 +6,7 @@ mod panel;
 mod player;
 
 use super::{Answer, News, Platform, Player, Playing, certs::Certs, playlist};
-use crate::{App, core, sound::Reader};
+use crate::{App, core, sound::Reader, tray};
 use rune::AppHandle;
 use std::sync::Arc;
 
@@ -27,7 +27,8 @@ impl Platform for Mac {
         CERTS.refresh();
         // The system hands over media keys itself, so taking Rune's too would act twice.
         panel::listen(handle);
-        // Closing the window leaves the music on. A Dock click brings it back, Cmd+Q quits.
+        tray::start(handle);
+        // Closing the window leaves the music on. A Dock click or the icon in the menu bar brings it back, Cmd+Q quits.
         app.keep_running()
     }
 

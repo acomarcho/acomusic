@@ -15,6 +15,8 @@ mod saver;
 #[cfg(any(feature = "dev", feature = "drive"))]
 mod scenes;
 mod sound;
+#[cfg(tray)]
+mod tray;
 mod tune;
 mod tuned;
 mod ui;
@@ -152,6 +154,8 @@ pub struct App {
     tick: (u64, Option<usize>),
     /// The history search last run, so typing filters as you go.
     history_seen: String,
+    #[cfg(tray)]
+    pub tray: tray::Tray,
 }
 
 impl App {
@@ -210,6 +214,8 @@ impl App {
             search_id: 0,
             tick: (0, None),
             history_seen: String::new(),
+            #[cfg(tray)]
+            tray: tray::Tray::default(),
         };
         app.change(Change::Load);
         app
@@ -248,9 +254,25 @@ impl App {
         Ok(())
     }
 
-    pub fn say(&mut self, what: String) {
+    pub fn say(&mut self, what: String) { self.say_as_is(ui::sentence(&what)) }
+
+    /// For what starts with a title, which keeps its small letter.
+    fn say_as_is(&mut self, what: String) {
         self.notice = Some((what, Instant::now()));
         self.handle.wake();
+    }
+
+    /// Takes the message away when its time is over. True when it did.
+    fn end_notice(&mut self, tx: &mut Tx) -> bool {
+        let Some((_, since)) = &self.notice else { return false };
+        if let Some(left) = NOTICE.checked_sub(since.elapsed()) {
+            tx.wake_after(left);
+            return false;
+        }
+        self.notice = None;
+        // It went by itself, which is no press.
+        self.layers = self.layers.saturating_sub(1);
+        true
     }
 
     /// A song didn't start. One that YouTube refuses is passed over so the rest of an album plays on.
@@ -402,7 +424,7 @@ impl App {
             self.saver.full = true;
             self.system.show_saving(0);
         }
-        self.say(format!("{}: {}", song.title, trouble.why));
+        self.say_as_is(format!("{}: {}", song.title, trouble.why));
     }
 
     /// Asks where to save the ticked albums, and writes them there.
@@ -482,6 +504,19 @@ impl App {
     /// Someone wants to hear music, also while the rest of its list is still on its way.
     pub fn is_on(&self) -> bool { self.playback.is_on() || self.waiting }
 
+    /// A media key, however the system hands it over. False for one that does nothing here.
+    pub fn media_key(&mut self, key: MediaKey) -> bool {
+        match key {
+            MediaKey::PlayPause => self.toggle(),
+            MediaKey::Play => if !self.is_on() { self.toggle() },
+            MediaKey::Pause => self.pause(),
+            MediaKey::Next => self.change(Change::Next),
+            MediaKey::Previous => self.previous(),
+            _ => return false,
+        }
+        true
+    }
+
     /// What a headset, a call or the lock screen asks for.
     pub fn pause(&mut self) {
         if self.playback.is_on() { self.toggle() }
@@ -518,7 +553,7 @@ impl App {
         let p = &self.playback;
         let cover = if self.library.saved.contains(&song.id) { format!("file://{}", core::cover_file(&song.id).display()) } else { song.art.clone() };
         self.system.show_playing(&Playing {
-            song, cover, loaded: !p.is_empty(), on: self.is_on(), loading: p.is_loading() || !p.is_on() && self.waiting, at: p.time(), length: p.duration(), speed: p.speed(),
+            song, cover, loaded: !p.is_empty() || self.waiting, on: self.is_on(), loading: p.is_loading() || !p.is_on() && self.waiting, at: p.time(), length: p.duration(), speed: p.speed(),
         });
     }
 
@@ -634,15 +669,7 @@ fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
         }
     }
     news |= s.follow_typing();
-    if let Some((_, since)) = &s.notice {
-        match NOTICE.checked_sub(since.elapsed()) {
-            Some(left) => tx.wake_after(left),
-            None => {
-                s.notice = None;
-                news = true;
-            }
-        }
-    }
+    news |= s.end_notice(tx);
     if let Some(since) = s.clearing {
         match NOTICE.checked_sub(since.elapsed()) {
             Some(left) => tx.wake_after(left),
@@ -662,18 +689,13 @@ fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
     // Before the first line is sung, the song was started again.
     if tick.1 != s.tick.1 { tx.scroll_center(format!("line-{}", line.unwrap_or(0))) }
     s.tick = tick;
-    // After a message ran out by itself, which is no press.
     s.layers = s.layers();
     news || moved
 }
 
 fn on_key(s: &mut App, e: &KeyEvent, _: &mut Tx) -> bool {
     match &e.key {
-        Key::Media(MediaKey::PlayPause) => s.toggle(),
-        Key::Media(MediaKey::Play) => if !s.is_on() { s.toggle() },
-        Key::Media(MediaKey::Pause) => s.pause(),
-        Key::Media(MediaKey::Next) => s.change(Change::Next),
-        Key::Media(MediaKey::Previous) => s.previous(),
+        Key::Media(key) => return s.media_key(*key),
         Key::Text(t) if t == " " => s.toggle(),
         Key::Escape => return s.back(),
         _ => return false,
@@ -709,6 +731,9 @@ impl App {
 }
 
 pub fn start() {
+    // Started again while the window is closed, the app that is running opens it. A Mac takes care of this by itself.
+    #[cfg(windows)]
+    if !rune::is_headless() && !rune::single_instance(if cfg!(feature = "drive") { "dev.acomusic.app.drive" } else { "dev.acomusic.app" }) { return }
     let spec = AppSpec {
         poll: Some(poll),
         on_key: Some(on_key),
@@ -847,6 +872,17 @@ mod tests {
         assert!(matches!(read(&mut s), Some(Err(_))), "asked again by itself");
         arrives(&mut s);
         assert!(matches!(read(&mut s), Some(Ok(_))));
+    }
+
+    #[test]
+    fn a_message_starts_with_a_capital_but_a_title_stays_as_it_is() {
+        let (mut s, _one) = stocked();
+        let words = |s: &App| s.notice.as_ref().unwrap().0.clone();
+        s.stuck("can't reach YouTube".into());
+        assert_eq!(words(&s), "Can't reach YouTube");
+        let song = Song { title: "iPhone".into(), ..s.library.queue[0].clone() };
+        s.not_saved(&song, "can't reach YouTube".into());
+        assert_eq!(words(&s), "iPhone: can't reach YouTube");
     }
 
     #[test]

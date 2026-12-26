@@ -35,7 +35,7 @@ VIAddVersionKey "LegalCopyright" "MIT license"
   ClearErrors
   FileOpen $0 "$INSTDIR\acomusic.exe" a
   IfErrors 0 free
-  MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "acomusic is open. Close it and try again." /SD IDCANCEL IDRETRY again
+  MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "acomusic is running. Right-click its icon in the taskbar, choose Quit acomusic, and try again." /SD IDCANCEL IDRETRY again
   SetErrorLevel 2
   Quit
   free:

@@ -20,7 +20,7 @@ pub static CUT: AtomicBool = AtomicBool::new(false);
 
 /// What the script's thread needs to know about the app.
 #[derive(Default, Clone)]
-struct Seen { at: Option<usize>, playing: bool, loading: bool, over: bool, pos: f64, lyrics: bool, found: bool, opened: bool, saved: bool }
+struct Seen { at: Option<usize>, playing: bool, loading: bool, waiting: bool, over: bool, pos: f64, lyrics: bool, found: bool, opened: bool, saved: bool }
 
 fn arg(name: &str) -> Option<String> {
     let args = rune::extra_args();
@@ -33,6 +33,8 @@ pub fn loud() -> f32 { arg("--loud").map_or(0.0, |n| n.parse().expect("a number"
 
 pub fn attach(app: rune::App<App>, handle: AppHandle<App>) -> rune::App<App> {
     let Some(script) = arg("--drive") else { return app };
+    // A script plays, skips and saves. Never with the library of whoever uses this computer.
+    assert!(std::env::var_os("RUNE_DIRS_ROOT").is_some_and(|root| !root.is_empty()), "set RUNE_DIRS_ROOT to a folder for this run");
     let script = std::fs::read_to_string(script).expect("read the script");
     let log = Arc::new(Mutex::new(File::create(arg("--log").expect("--log")).expect("create the log")));
     let mut started = false;
@@ -87,7 +89,7 @@ pub fn attach(app: rune::App<App>, handle: AppHandle<App>) -> rune::App<App> {
 fn look(s: &App) -> Seen {
     let p = &s.playback;
     Seen {
-        at: s.library.at, playing: p.is_playing() && !p.is_loading(), loading: p.is_loading(),
+        at: s.library.at, playing: p.is_playing() && !p.is_loading(), loading: p.is_loading(), waiting: s.waiting,
         pos: p.time(), lyrics: matches!(s.lyrics(), Some(Ok(_))),
         found: matches!(&s.results(s.tab).found, Load::Ready(r) if !r.songs.is_empty() || !r.links.is_empty()),
         opened: s.opened().is_some_and(|x| !x.songs.is_empty()),
@@ -106,7 +108,7 @@ fn watch(handle: AppHandle<App>, seen: Arc<Mutex<Seen>>, note: impl Fn(&str) + C
         handle.update_if(move |s, _| {
             let (p, now) = (&s.playback, look(s));
             if i % 5 == 0 {
-                let state = if p.has_failed() { "failed" } else if now.loading { "loading" } else if now.playing { "playing" } else { "still" };
+                let state = if s.waiting { "waiting" } else if p.has_failed() { "failed" } else if now.loading { "loading" } else if now.playing { "playing" } else { "still" };
                 let line = match (s.lyrics(), s.line()) {
                     (Some(Ok(l)), Some(n)) => format!("  line {n} due {:.1}s", l.lines[n].0 as f64 / 1000.0),
                     _ => String::new(),
@@ -121,7 +123,7 @@ fn watch(handle: AppHandle<App>, seen: Arc<Mutex<Seen>>, note: impl Fn(&str) + C
     });
 }
 
-/// `playing N`: song N plays and its position moves. `still`: nothing plays. `lyrics`, `found`: they
+/// `playing N`: song N plays and its position moves. `still`: nothing plays. `waiting`: for more of a list. `lyrics`, `found`: they
 /// arrived. `opened`: so did the songs of the page in view. `saved`: every song to keep is there. `over`: the queue played to its end.
 fn until(seen: &Mutex<Seen>, what: &str) -> Option<String> {
     let began = Instant::now();
@@ -130,6 +132,7 @@ fn until(seen: &Mutex<Seen>, what: &str) -> Option<String> {
         let s = seen.lock().unwrap().clone();
         let done = match what.split_once(' ') {
             Some(("playing", n)) => s.playing && s.pos > 0.2 && s.at == Some(n.parse().expect("a number")),
+            _ if what == "waiting" => s.waiting,
             _ if what == "still" => !s.playing && !s.loading,
             _ if what == "found" => s.found,
             _ if what == "opened" => s.opened,
@@ -163,9 +166,49 @@ fn usage(secs: u64) -> String {
 
 fn act(s: &mut App, tx: &mut Tx, app: &AppHandle<App>, window: Option<u32>, cmd: &str, rest: &str, note: &dyn Fn(&str)) {
     let n = || rest.parse::<usize>().expect("a number");
+    // After `aim panel`, clicks and pictures are of the small panel, until `aim window`.
+    let main = window;
+    static PANEL: AtomicBool = AtomicBool::new(false);
+    let window = if PANEL.load(Relaxed) { crate::tray::panel(s).and_then(shot::number) } else { window };
     match cmd {
+        "aim" => PANEL.store(match rest { "panel" => true, "window" => false, _ => unknown(rest) }, Relaxed),
+        // A press on the icon in the menu bar or the taskbar, through the system's own way in.
+        "icon" => shot::icon(match rest { "left" => false, "right" => true, _ => unknown(rest) }),
+        #[cfg(target_os = "macos")]
+        "icon-shot" => note(&format!("shot {:?}", shot::icon_window(rest))),
+        "place" => note(&format!("icon at {:?}, panel {}", crate::tray::place(s), crate::tray::panel(s).and_then(shot::number).map_or("closed".into(), |w| shot::frame(w).1))),
+        // `expect panel open`, `expect window closed`.
+        "expect" => {
+            let (what, how) = rest.split_once(' ').expect("two words");
+            let of = match what { "panel" => crate::tray::panel(s).and_then(shot::number), "window" => main, _ => unknown(what) };
+            let is = if of.is_some_and(|w| !shot::frame(w).1.contains("closed")) { "open" } else { "closed" };
+            note(&format!("{}the {what} is {is}", if is == how { "" } else { "WRONG: " }));
+        }
+        // Pictures of the screen around the icon, `area FILE LEFT BELOW WIDTH HEIGHT AFTER`: from so many points left of the icon and
+        // above or below it, after so many seconds, so that a menu can open meanwhile.
+        "area" => {
+            let all: Vec<&str> = rest.split(' ').collect();
+            let n: Vec<f64> = all[1..].iter().map(|n| n.parse().expect("a number")).collect();
+            let Some(icon) = crate::tray::place(s) else { return note("no icon") };
+            let path = all[0].to_owned();
+            std::thread::spawn(move || {
+                sleep(Duration::from_secs_f64(n[4]));
+                if let Err(why) = shot::area(icon, [n[0], n[1], n[2], n[3]], &path) { eprintln!("WRONG: no picture, {why}") }
+                shot::end_menu();
+            });
+        }
+        // `pick quit`: chooses that from the icon's menu a second later, when the next command has opened it.
+        "pick" => {
+            let which = match rest { "open" => 0, "quit" => 1, _ => unknown(rest) };
+            std::thread::spawn(move || { sleep(Duration::from_secs(1)); shot::pick(which) });
+        }
         // The same calls the buttons make.
         "album" => s.change(Change::PlayList(Source::Album(s.library.albums[0].id), n())),
+        // The song alone, as the first of a made-up list. After `network off` the rest never comes.
+        "unfinished" => {
+            let songs = s.library.queue[..1].to_vec();
+            s.change(Change::PlayFound { id: "VLx".into(), songs, next: Some("x".into()), at: 0, mix: false });
+        }
         "toggle" => s.toggle(),
         // The queue from the prepared library.
         "play" => s.change(Change::Jump(0)),
@@ -248,6 +291,8 @@ fn act(s: &mut App, tx: &mut Tx, app: &AppHandle<App>, window: Option<u32>, cmd:
         "close" => tx.close_window(),
         "menu" => note(&shot::menu().join(", ")),
         "hide" => app.hide(),
+        // Brings the window to the front, as a second start does.
+        "front" => app.open(),
         // `click X Y`, in points from the window's top left, and `wheel X Y BY`, where less than zero goes down a list.
         "click" | "double-click" | "right-click" | "move" | "wheel" => if let Some(w) = window {
             use shot::{CLICK, DOUBLE, MOVE, RIGHT};
@@ -278,6 +323,11 @@ fn act(s: &mut App, tx: &mut Tx, app: &AppHandle<App>, window: Option<u32>, cmd:
         // Answers the system's file window with a file.
         "choose" => shot::choose(rest),
         "albums" => note(&format!("albums {:?}", s.library.albums.iter().map(|a| (a.title.as_str(), a.songs.len())).collect::<Vec<_>>())),
+        // As when someone presses the panel, or something else.
+        #[cfg(windows)]
+        "focus" => if let Some(w) = window { shot::focus(w, match rest { "on" => true, "off" => false, _ => unknown(rest) }) },
+        #[cfg(windows)]
+        "system" => shot::system(rest),
         "key" => shot::media_key(match rest { "play" => 0, "pause" => 1, "toggle" => 2, "next" => 4, "prev" => 5, _ => unknown(rest) }),
         "cmd" => note(&format!("menu took it: {}", shot::cmd(rest))),
         "quit" => tx.quit(),

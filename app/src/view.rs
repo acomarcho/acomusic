@@ -344,10 +344,7 @@ fn bar(f: &Frame, w: f32) -> El { el().h(S + 2.0).w(w).radius(S / 2.0).fill(f.t.
 
 /// Something didn't come back: why, and a button to ask again.
 fn retry(f: &Frame, i: &'static Icon, why: &str, again: fn(&mut App)) -> El {
-    // The core's reasons start small, because they also follow a song's title.
-    let mut rest = why.chars();
-    let why = rest.next().map_or(String::new(), |first| first.to_uppercase().to_string()) + rest.as_str();
-    blank(f.t, i, &why, "", Some(action(f.t, "retry", "Try again", &icons::RETRY).on_press(again)))
+    blank(f.t, i, &sentence(why), "", Some(action(f.t, "retry", "Try again", &icons::RETRY).on_press(again)))
 }
 
 /// The side of a square in the grid of albums.
@@ -539,10 +536,13 @@ fn ago(at_ms: u64) -> String {
 }
 
 pub fn play_icon(s: &App) -> (&'static str, &'static Icon) {
-    if s.playback.has_failed() { ("Try again", &icons::RETRY) }
+    if s.playback.has_failed() && !s.waiting { ("Try again", &icons::RETRY) }
     else if s.is_on() { ("Pause", &icons::PAUSE) }
     else { ("Play", &icons::PLAY) }
 }
+
+/// How bright the play button is. Dimmed until there is sound, so a slow start doesn't look like silence.
+pub fn play_light(s: &App) -> f32 { if s.playback.is_loading() || s.waiting { 0.5 } else { 1.0 } }
 
 fn transport(s: &App, f: &Frame, prefix: &str) -> El {
     let (label, i) = play_icon(s);
@@ -556,8 +556,7 @@ fn transport(s: &App, f: &Frame, prefix: &str) -> El {
         .child(toggle(f.t, &k("repeat"), "Repeat", r_icon, s.library.repeat != Repeat::Off)
             .on_press(move |s: &mut App| s.change(Change::Repeat(r_next))))
         .child(button(f.t, &k("prev"), "Previous", &icons::PREV, true).on_press(|s: &mut App| s.previous()))
-        // Dimmed until there is sound, so a slow start doesn't look like silence.
-        .child(primary(f.t, &k("play"), label, i).opacity(if s.playback.is_loading() || s.waiting { 0.5 } else { 1.0 }).on_press(|s: &mut App| s.toggle()))
+        .child(primary(f.t, &k("play"), label, i).opacity(play_light(s)).on_press(|s: &mut App| s.toggle()))
         .child(button(f.t, &k("next"), "Next", &icons::NEXT, true).on_press(|s: &mut App| s.change(Change::Next)))
         .child(toggle(f.t, &k("lyrics"), "Lyrics", &icons::LYRICS, s.shows_lyrics()).on_press(|s: &mut App| {
             if s.open { s.show(Side::Lyrics) } else { (s.open, s.side) = (true, Side::Lyrics) }
@@ -572,12 +571,12 @@ fn tune_button(s: &App, f: &Frame, key: &str) -> El {
 }
 
 /// Where the song is, or where it would jump to while the line is being dragged.
-fn position(s: &App) -> f64 {
+pub fn position(s: &App) -> f64 {
     s.drag.unwrap_or_else(|| s.playback.time())
 }
 
 /// A draggable line. Fills whatever width it is given.
-fn scrubber(s: &App, f: &Frame, key: &str) -> El {
+pub fn scrubber(s: &App, t: Theme, key: &str) -> El {
     let (now, all) = (position(s), s.playback.duration());
     let part = if all > 0.0 { (now / all).clamp(0.0, 1.0) as f32 } else { 0.0 };
     el().key(key.to_owned()).role("slider").label("Position").range_value(now, 0.0, all.max(1.0))
@@ -590,7 +589,7 @@ fn scrubber(s: &App, f: &Frame, key: &str) -> El {
             if d.phase == Phase::Up && !d.cancelled() { s.seek(to) }
             tx.instant();
         })
-        .child(track(f.t).child(el().h(LINE).w_frac(part).radius(LINE / 2.0).fill(f.t.text)))
+        .child(track(t).child(el().h(LINE).w_frac(part).radius(LINE / 2.0).fill(t.text)))
 }
 
 fn bar_wide(s: &App, f: &Frame) -> El {
@@ -602,7 +601,7 @@ fn bar_wide(s: &App, f: &Frame) -> El {
         .on_press(|s: &mut App| s.open = !s.open);
     let clock = |secs: f64| text(time(secs as u64)).font(SMALL).color(f.t.dim);
     let middle = row().grow(1.0).min_w(0.0).gap(M).center_y()
-        .child(clock(position(s))).child(scrubber(s, f, "bar-seek").shrink().min_w(0.0)).child(clock(s.playback.duration().ceil()));
+        .child(clock(position(s))).child(scrubber(s, f.t, "bar-seek").shrink().min_w(0.0)).child(clock(s.playback.duration().ceil()));
     row().key("bar").w_full().h(BAR).px(L).gap(XL).center_y().border_sides([1.0, 0.0, 0.0, 0.0], f.t.line)
         .child(left).child(transport(s, f, "bar")).child(middle.child(tune_button(s, f, "bar-tune").mr(-EDGE).on_press(|s: &mut App| {
             s.side = Side::Tune;
@@ -649,7 +648,7 @@ fn now_playing(s: &App, f: &Frame) -> El {
     let controls = col().w_full().max_w(CARD).gap(M)
         .child(names_and(f.t, &song.title, &song.artist, changed).grow(0.0).w_full())
         .child(col().w_full()
-            .child(scrubber(s, f, "seek"))
+            .child(scrubber(s, f.t, "seek"))
             .child(row().w_full().justify_between().child(clock(position(s))).child(clock(s.playback.duration().ceil()))))
         .child(transport(s, f, "now").w_full().justify_between());
     // What the header, controls and gaps leave for the cover.

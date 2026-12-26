@@ -167,6 +167,7 @@ pub fn frame(number: u32) -> (u32, String) {
         let style: NSUInteger = msg_send![window, styleMask];
         let state = if from_objc_bool(msg_send![window, isMiniaturized]) { " minimized" } else if !from_objc_bool(msg_send![window, isVisible]) { " closed" } else if style & (1 << 14) != 0 { " full screen" }
             else if from_objc_bool(msg_send![window, isZoomed]) { " zoomed" } else { "" };
+        let state = format!("{state}{}", if from_objc_bool(msg_send![window, isKeyWindow]) { " focused" } else { "" });
         (MOVES.take(), format!("{}x{} at {},{}{state}", f.size.width, f.size.height, f.origin.x, f.origin.y))
     }
 }
@@ -371,12 +372,16 @@ pub fn window(number: u32, path: &str) -> Result<String, String> {
     const ONLY_THIS_WINDOW: u32 = 1 << 3;
     const NO_SHADOW: u32 = 1;
     let null = CGRect { origin: CGPoint { x: f64::INFINITY, y: f64::INFINITY }, size: CGSize { width: 0.0, height: 0.0 } };
+    save(null, ONLY_THIS_WINDOW, number, NO_SHADOW, path)
+}
+
+fn save(place: CGRect, list: u32, number: u32, how: u32, path: &str) -> Result<String, String> {
     let url = CFURL::from_file_system_representation(path.as_bytes(), false).ok_or("bad path")?;
     let kind = CFString::from_str("public.png");
     // SAFETY: plain CoreGraphics calls with live arguments; null results are checked. The image is
     // never released: a scripted run ends soon.
     unsafe {
-        let image = CGWindowListCreateImage(null, ONLY_THIS_WINDOW, number, NO_SHADOW);
+        let image = CGWindowListCreateImage(place, list, number, how);
         if image.is_null() {
             return Err("macOS gave no image of the window".into());
         }
@@ -390,4 +395,78 @@ pub fn window(number: u32, path: &str) -> Result<String, String> {
         }
         Ok(format!("{}x{}", CGImageGetWidth(image), CGImageGetHeight(image)))
     }
+}
+
+/// The window of the icon in the menu bar.
+fn bar() -> Option<Id> {
+    // SAFETY: documented AppKit getters on the main thread.
+    unsafe {
+        let app: Id = msg_send![class!(NSApplication), sharedApplication];
+        let windows: Id = msg_send![app, windows];
+        let count: NSUInteger = msg_send![windows, count];
+        (0..count).map(|i| -> Id { msg_send![windows, objectAtIndex: i] }).find(|w| text(msg_send![*w, className]).contains("StatusBar"))
+    }
+}
+
+/// Presses the icon in the menu bar. The app hears of it from its event queue, as it would from a mouse.
+pub fn icon(right: bool) {
+    let Some(bar) = bar() else { return eprintln!("WRONG: no window of the icon") };
+    // SAFETY: documented AppKit calls on the main thread. The kinds are a button going down and up.
+    unsafe {
+        let app: Id = msg_send![class!(NSApplication), sharedApplication];
+        let (number, frame): (NSInteger, CGRect) = (msg_send![bar, windowNumber], msg_send![bar, frame]);
+        for kind in if right { [3, 4] } else { [1, 2] } {
+            let event: Id = msg_send![class!(NSEvent), mouseEventWithType: kind as NSUInteger, location: CGPoint { x: frame.size.width / 2.0, y: frame.size.height / 2.0 },
+                modifierFlags: 0 as NSUInteger, timestamp: mach_absolute_time() as f64 / 24e6, windowNumber: number, context: std::ptr::null::<AnyObject>(),
+                eventNumber: 0 as NSInteger, clickCount: 1 as NSInteger, pressure: 1.0f32];
+            let _: () = msg_send![app, postEvent: event, atStart: BOOL::default()];
+        }
+    }
+}
+
+/// A picture of the icon as macOS draws it, without the bar around it, which belongs to another app.
+pub fn icon_window(path: &str) -> Result<String, String> {
+    // SAFETY: documented AppKit calls on the main thread. 4 is PNG.
+    unsafe {
+        let view: Id = msg_send![bar().ok_or("no icon")?, contentView];
+        let area: CGRect = msg_send![view, bounds];
+        let bits: Id = msg_send![view, bitmapImageRepForCachingDisplayInRect: area];
+        let _: () = msg_send![view, cacheDisplayInRect: area, toBitmapImageRep: bits];
+        let none: Id = msg_send![class!(NSDictionary), dictionary];
+        let png: Id = msg_send![bits, representationUsingType: 4 as NSUInteger, properties: none];
+        let path = NSString::from_str(path);
+        let done: BOOL = msg_send![png, writeToFile: path.as_objc_ptr(), atomically: BOOL::default()];
+        Ok(format!("{}x{} {}", area.size.width, area.size.height, from_objc_bool(done)))
+    }
+}
+
+/// Closes the icon's menu if it is open. Not from the main thread, which the menu keeps to itself.
+pub fn end_menu() { in_menu(NONE) }
+
+/// Chooses the first or the second thing in it.
+pub fn pick(which: usize) { in_menu(which * 2) }
+
+const NONE: usize = usize::MAX;
+
+fn in_menu(item: usize) {
+    extern "C" fn act(item: *mut c_void) {
+        // SAFETY: on the main thread. The icon has its menu only while that is open. Asking the main menu instead loses the next press.
+        unsafe {
+            let Some(bar) = bar() else { return };
+            let key = NSString::from_str("statusItem");
+            let icon: Id = msg_send![bar, valueForKey: key.as_objc_ptr()];
+            let menu: Id = msg_send![icon, menu];
+            let _: () = msg_send![menu, cancelTracking];
+            if item as usize != NONE { let _: () = msg_send![menu, performActionForItemAtIndex: item as NSInteger]; }
+        }
+    }
+    // SAFETY: the main queue lives as long as the process.
+    unsafe { dispatch_async_f(&raw const _dispatch_main_q, item as *mut c_void, act) }
+}
+
+/// What macOS lets this app see of the screen: its own windows and the bare desktop.
+pub fn area(icon: [i32; 4], [left, below, w, h]: [f64; 4], path: &str) -> Result<String, String> {
+    let scale = 2.0;
+    let (x, y) = (f64::from(icon[0]) / scale - left, f64::from(icon[1]) / scale + below);
+    save(CGRect { origin: CGPoint { x, y }, size: CGSize { width: w, height: h } }, 1, 0, 0, path)
 }

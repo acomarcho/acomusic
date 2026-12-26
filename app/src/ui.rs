@@ -142,6 +142,12 @@ pub fn tick(t: Theme, on: bool) -> El {
     if on { ring.fill(t.text).child(icon(&icons::CHECK, M).color(t.bg)) } else { ring.fill(t.bg).border(1.0, t.dim) }
 }
 
+/// With a capital. The core's reasons start small, because they also follow a song's title.
+pub fn sentence(words: &str) -> String {
+    let mut rest = words.chars();
+    rest.next().map_or(String::new(), |first| first.to_uppercase().to_string()) + rest.as_str()
+}
+
 /// Title over a dimmer second line, both cut to one line.
 pub fn names(t: Theme, title: &str, under: &str) -> El { names_and(t, title, under, None) }
 
