@@ -757,4 +757,6 @@ Anyone can make all downloads, without the computers they were first made on.
 
 ## Lessons
 - `yes | sdkmanager` fails with `pipefail` after everything went well, because `yes` is cut off.
+- The `rune` command builds with the default Rust, whatever that is. On GitHub it was another version, without the Android parts. The build scripts now set the version for everything they start.
+- Rune refuses a signing key without its name. We sign the APK ourselves at the end, so only that step gets the key.
 - A fresh computer needs `blood pkg fetch` before the core builds. Here it had been done long ago.

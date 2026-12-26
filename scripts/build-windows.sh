@@ -18,7 +18,7 @@ export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=lld-link
 export RUSTFLAGS="-C target-feature=+crt-static $(short_paths)"
 
 (cd core && blood pkg fetch)
-cargo +1.99.1 rustc --locked --release --no-default-features --bin acomusic --target $triple --manifest-path app/Cargo.toml "$@"
+cargo rustc --locked --release --no-default-features --bin acomusic --target $triple --manifest-path app/Cargo.toml "$@"
 name=dist/acomusic-$version-windows
 cp "$CARGO_TARGET_DIR/$triple/release/acomusic.exe" "$name-portable.exe"
 if command -v makensis > /dev/null; then
