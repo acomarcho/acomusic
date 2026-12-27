@@ -26,6 +26,15 @@ pub fn Tune.within(t: Tune) -> Tune {
     Tune { semitones: std.num.clamp(t.semitones, -7, 7), percent: std.num.clamp(t.percent, 50, 200) }
 }
 
+/// How loud the user wants it, from 0 to 100. Muting keeps the level.
+@derive(std.Json, Copy, Eq, Show)
+pub struct Volume {
+    pub level: i64 = 100
+    pub muted: bool = false
+}
+
+pub fn Volume.within(v: Volume) -> Volume { Volume { level: std.num.clamp(v.level, 0, 100), muted: v.muted } }
+
 @derive(std.Json, Eq, Show)
 pub struct Album {
     pub id: u64

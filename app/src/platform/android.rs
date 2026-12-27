@@ -22,6 +22,8 @@ impl Platform for Android {
         app.media_keys()
     }
 
+    fn has_volume(&self) -> bool { false }
+
     /// Rune's player fills its buffer in bursts, about every 0.12 s, and its position goes in such steps too. Right after
     /// a step it is right, which is when it is furthest ahead.
     fn habits(&self) -> Habits {

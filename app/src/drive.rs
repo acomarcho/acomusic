@@ -311,6 +311,8 @@ fn act(s: &mut App, tx: &mut Tx, app: &AppHandle<App>, window: Option<u32>, cmd:
             let (semitones, percent) = rest.split_once(' ').expect("two numbers");
             s.change(Change::Tune(core::Tune { semitones: semitones.parse().expect("a number"), percent: percent.parse().expect("a number") }));
         }
+        // `loop 62 83.4`, `loop 62 end` or `loop off`.
+        "loop" => s.set_loop(rest.split_once(' ').map(|(from, to)| crate::ab::Loop { from: from.parse().expect("seconds"), to: (to != "end").then(|| to.parse().expect("seconds")) })),
         // What the system's own panel says.
         "panel" => {
             let right = shot::panel().zip(s.song()).is_some_and(|((title, speed), song)| title == song.title && speed == s.playback.speed());

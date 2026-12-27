@@ -1,0 +1,31 @@
+# The speaker button of the bar and of the open player, with real clicks and the wheel. Silent, as every run.
+peek
+scene playing
+wait 1
+album 0
+until playing 0
+move 984 720
+wait 0.5
+shot 1-bar.png
+move 400 300
+wait 2
+shot 2-gone.png
+wheel 984 720 -90
+wait 0.5
+shot 3-quieter.png
+click 984 720
+wait 0.5
+shot 4-muted.png
+next
+until playing 1
+open
+move 926 62
+wait 0.5
+shot 5-player.png
+# Saved, though it quits right after. library.json has 40 then on a Mac, where 90 points of a trackpad are 30 hundredths, and 93 on Windows, where it is 3/4 of a notch.
+click 926 62
+# Windows overlooks a made-up move to where the pointer was.
+move 400 300
+wheel 926 62 -90
+wait 0.3
+quit

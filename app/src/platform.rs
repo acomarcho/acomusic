@@ -54,6 +54,9 @@ pub trait Platform: Sync {
     /// Where that player behaves in its own way.
     fn habits(&self) -> Habits { Habits::default() }
 
+    /// The app has a volume of its own. A phone has buttons for that.
+    fn has_volume(&self) -> bool { true }
+
     /// Seconds between the place that player tells and the one that is heard.
     fn lag(&self) -> f64 { 0.0 }
 
@@ -134,6 +137,8 @@ pub struct Playing<'a> {
     /// There is a song to skip to.
     pub next: bool,
     pub repeat: Repeat,
+    /// A part of it goes around, so its end never comes.
+    pub loops: bool,
 }
 
 impl Playing<'_> {

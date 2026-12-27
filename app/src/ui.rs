@@ -91,19 +91,44 @@ pub fn track(t: Theme) -> El { row().w_full().h(LINE).radius(LINE / 2.0).fill(t.
 /// `long` says so. From `rest`, the value that changes nothing, to the needle at `at` they are lit. Both go from 0 to 1.
 pub fn scale(t: Theme, marks: usize, long: impl Fn(usize) -> bool, rest: f32, at: f32) -> El {
     let (low, high) = (rest.min(at) - 0.001, rest.max(at) + 0.001);
-    let layer = || row().absolute(0.0, 0.0).w_full().h(HIT).center_y();
+    let part = |i: usize| i as f32 / (marks - 1) as f32;
+    el().w_full().h(HIT).hover_group()
+        .child(notches(t, marks, long, |i| rest != at && (low..=high).contains(&part(i)))).child(needle(at, LINE, t.text))
+}
+
+/// The same for a part of a song that is `secs` long: a mark every few seconds, a needle at both ends of the part, and a
+/// thin one where the music is. The part is lit once it is `on`.
+pub fn ruler(t: Theme, secs: f32, (from, to): (f32, f32), on: bool, now: f32) -> El {
+    // As many as can be told apart on a phone.
+    let (step, every) = [(5.0, 6), (10.0, 6), (30.0, 10), (60.0, 5), (300.0, 6)].into_iter().find(|(step, _)| secs / step <= 32.0).unwrap_or(((secs / 32.0).max(1.0), 6));
+    let count = (secs / step) as usize + 1;
+    // The last mark is seldom at the very end.
+    let wide = if secs > 0.0 { (count - 1) as f32 * step / secs } else { 0.0 };
+    let marks = notches(t, count, |i| i % every == 0, |i| on && (from..=to).contains(&(i as f32 * step / secs)));
+    let end = if on { t.text } else { t.dim };
+    el().w_full().h(HIT).hover_group()
+        .child(el().absolute(0.0, 0.0).w_frac(wide).h(HIT).child(marks))
+        .child(needle(now, HAIR, t.dim)).child(needle(from, LINE, end)).child(needle(to, LINE, end))
+}
+
+fn layer() -> El { row().absolute(0.0, 0.0).w_full().h(HIT).center_y() }
+
+fn notches(t: Theme, count: usize, long: impl Fn(usize) -> bool, lit: impl Fn(usize) -> bool) -> El {
     let mark = |i: usize| {
-        let lit = rest != at && (low..=high).contains(&(i as f32 / (marks - 1) as f32));
+        let lit = lit(i);
         el().size(HAIR, if long(i) { M } else { S }).fill(if lit { t.text } else if long(i) { t.dim } else { t.faint }).group_fill(if lit { t.text } else { t.dim })
     };
+    layer().px((LINE - HAIR) / 2.0).justify_between().children((0..count).map(mark))
+}
+
+/// An upright line at this share of the width.
+fn needle(at: f32, wide: f32, color: Color) -> El {
     let gap = |share: f32| el().grow(share).min_w(0.0);
-    el().w_full().h(HIT).hover_group()
-        .child(layer().px((LINE - HAIR) / 2.0).justify_between().children((0..marks).map(mark)))
-        .child(layer().child(gap(at)).child(el().size(LINE, L).radius(LINE / 2.0).fill(t.text)).child(gap(1.0 - at)))
+    layer().child(gap(at)).child(el().size(wide, L).radius(wide / 2.0).fill(color)).child(gap(1.0 - at))
 }
 
 /// The thinnest line.
-const HAIR: f32 = 1.0;
+pub const HAIR: f32 = 1.0;
 
 /// Where on a scale `w` wide a finger at `x` is, from 0 to 1.
 pub fn slid(x: f32, w: f32) -> f32 { ((x - LINE / 2.0) / (w - LINE).max(1.0)).clamp(0.0, 1.0) }
@@ -113,7 +138,7 @@ pub const INNER: f32 = RADIUS - S / 2.0;
 
 /// A thin frame around a value and the buttons at both of its sides. It looks smaller than what a thumb can hit.
 pub fn stepper(t: Theme, less: El, value: El, more: El, typing: bool) -> El {
-    row().h(HIT).center_y()
+    row().shrink().min_w(0.0).h(HIT).center_y()
         .child(col().absolute(0.0, 0.0).w_full().h(HIT).py(S / 2.0)
             .child(el().w_full().grow(1.0).radius(RADIUS).border(1.0, if typing { t.dim } else { t.line })))
         .child(less).child(value).child(more)
@@ -124,6 +149,13 @@ pub fn step(t: Theme, key: &str, label: &str, i: &'static Icon) -> El {
     el().key(key.to_owned()).role("button").label(label.to_owned()).help(label.to_owned()).focusable(true)
         .size(HIT, HIT).center().hover_group()
         .child(el().size(HIT - M, HIT - M).center().radius(INNER).fill(t.hover.alpha(0.0)).group_fill(t.hover).child(icon(i, M).color(t.dim).group_color(t.text)))
+}
+
+/// A small button with a letter for its icon, in a frame of its own.
+pub fn letter(t: Theme, key: &str, label: &str, letter: &'static str) -> El {
+    el().key(key.to_owned()).role("button").label(label.to_owned()).help(label.to_owned()).focusable(true)
+        .size(HIT, HIT).center().hover_group()
+        .child(el().size(HIT - M, HIT - M).center().radius(INNER).border(1.0, t.line).fill(t.hover.alpha(0.0)).group_fill(t.hover).child(text(letter).font(SMALL).color(t.dim).group_color(t.text)))
 }
 
 /// The thin edge keeps a white cover from melting into a white page.

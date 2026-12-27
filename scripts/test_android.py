@@ -490,7 +490,7 @@ def repeat_one_at_another_pitch_and_speed():
     and goes back to normal."""
     fresh("Two", repeat="one")
     open_player()
-    tap("Pitch and speed")
+    tap("Pitch, speed and loop")
     page = see("Speed")
     pitch, speed = (max((b for n, b in page if n.startswith(name)), key=lambda b: b[2] - b[0]) for name in ("Pitch", "Speed"))
     exact = next(b for n, b in page if n.startswith("Speed") and "exact" in n)
@@ -528,6 +528,43 @@ def repeat_one_at_another_pitch_and_speed():
     drag(speed, 1 / 3)
     until("normal speed", lambda: goes(1.0))
     assert library()["tune"] == {"semitones": 0, "percent": 100}
+
+def a_loop_repeats_with_the_screen_off():
+    """Typed on the phone, it takes over from the system's player, goes around with the screen off, and ends with the song."""
+    # A banner of Android's own may lie over the buttons at the top.
+    sh("settings put global heads_up_notifications_enabled 0")
+    fresh("Two")
+    open_player()
+    tap("Pitch, speed and loop"); see("Start here")
+    assert not any("olume" in n or n == "Mute" for n in names()), "a phone has its own volume"
+    tap("Play")
+    until("sound", lambda: playing("dead season"), 20)
+    sh("settings put secure show_ime_with_hard_keyboard 1")
+    for which, at in ("start", "0:20"), ("end", "0:24"):
+        tap(next(n for n in names() if n.startswith(f"Loop {which} ") and "exact" in n)); time.sleep(1.5)
+        sh(f"input text {at}"); key("ENTER"); time.sleep(1)
+    until("the loop", lambda: 20 <= session()[1] < 25, 8)
+    time.sleep(2); shot("28-loop")
+    def around(what):
+        seen = []
+        for _ in range(12): seen.append(session()[1]); time.sleep(1)
+        assert playing("dead season") and all(19.5 <= at <= 25.5 for at in seen), f"{what}: {seen}"
+        assert any(b < a - 1 for a, b in zip(seen, seen[1:])), f"{what}, it never went back: {seen}"
+    # Android's own panel has the place of each turn, and its buttons still work.
+    key("HOME"); time.sleep(1)
+    sh("cmd statusbar expand-notifications")
+    tap_still("Repeat off")
+    until("repeat", lambda: told("mName='Repeat all"))
+    around("behind the panel")
+    shot("28-loop-panel")
+    key("SLEEP")
+    around("with the screen off")
+    # The next song has none. `input` can't press a headset's button while the screen is off.
+    sh("cmd media_session dispatch next")
+    until("the next song", lambda: not playing("dead season") and sounding(), 20)
+    key("WAKEUP"); sh("wm dismiss-keyguard"); launch()
+    see("Start here")
+    assert "Loop off" not in names()
 
 def lyrics_pitch_and_speed_go_along():
     """With the lyrics open and both changed, the song is changed in the player and on a page. The headless tests have
@@ -603,7 +640,7 @@ def nothing_behind_the_player_or_the_sheet_can_be_reached():
         changed = {k: (before.get(k), now.get(k)) for k in {*before, *now} if before.get(k) != now.get(k)}
         assert not changed and plays() == heard and session()[0] != "PLAYING", f"{what} reached the page: {changed or session()}"
     open_player()
-    for side in None, "Lyrics", "Queue", "Pitch and speed":
+    for side in None, "Lyrics", "Queue", "Pitch, speed and loop":
         if side: tap(side); time.sleep(0.5)
         found = see("Close")
         own = [x for x in found if x not in page]
@@ -1040,14 +1077,18 @@ def pictures():
     open_player()
     tap("Play")
     until("sound", lambda: playing("Feather"), 20)
-    tap("Pitch and speed")
+    tap("Pitch, speed and loop"); see("Start here")
+    seek(0.3); time.sleep(1)
+    tap("Start here")
+    seek(0.45); time.sleep(1)
+    tap("End here")
     time.sleep(1.5)
     both("tune")
 
 ASKED = [find_a_song_and_keep_it, a_playlist_and_an_album_of_youtube, pictures, blank_pages, rests_after_a_long_outage, rests_when_the_next_song_never_comes]
 # The long ones first, so neither emulator is left with one at the end. Android's call banner stays for a moment, so that case is last.
 CASES = [keep_songs_while_the_offline_page_plays, network_lost_mid_song, albums_move_to_a_fresh_install, a_folder_on_the_phone_plays_and_shows_new_files, saving_survives_being_let_go_a_kill_a_lost_network_and_home,
-         repeat_one_at_another_pitch_and_speed, an_album_changes_while_it_plays, lyrics_pitch_and_speed_go_along, lyrics_in_latin_letters_with_and_without_a_network, plays_from_the_library_turned_and_from_the_lock_screen,
+         repeat_one_at_another_pitch_and_speed, an_album_changes_while_it_plays, lyrics_pitch_and_speed_go_along, a_loop_repeats_with_the_screen_off, lyrics_in_latin_letters_with_and_without_a_network, plays_from_the_library_turned_and_from_the_lock_screen,
          the_notification_shows_and_does_all_it_can, ends_and_replays, network_lost_and_back, nothing_behind_the_player_or_the_sheet_can_be_reached, next_song_with_the_screen_off, paused_stays_paused,
          back_closes_one_thing_at_a_time, pauses_for_a_phone_call]
 

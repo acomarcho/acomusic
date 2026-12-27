@@ -28,6 +28,7 @@ wait 2.5
 shot lyrics-THEME.png
 side tune
 tune 3 125
+loop 55 79.5
 wait 3
 shot tune-THEME.png
 tune 0 100

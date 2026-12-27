@@ -76,6 +76,21 @@ impl Stretch {
         for b in &mut self.bands { b.fresh = true }
     }
 
+    /// The most samples it reads at once.
+    pub fn longest(&self) -> usize { LONGEST * self.by }
+
+    /// Everything from here on may still be read or heard.
+    pub fn back(&self) -> f64 { self.path.front().map_or(self.at, |at| at.min(self.at)).min(self.at - (self.longest() * 3 / 4) as f64) }
+
+    /// Nothing from here on was read yet.
+    pub fn front(&self) -> f64 { self.at + (self.longest() / 2) as f64 }
+
+    /// The music that is read from now on is the same, `by` samples further along.
+    pub fn renumber(&mut self, by: f64) {
+        self.at += by;
+        for at in &mut self.path { *at += by }
+    }
+
     /// Adds some more sound to `out`. `read` fills a buffer with the music from a sample on, with silence outside of it.
     /// Returns where in the music the new sound ends.
     pub fn next(&mut self, tune: Tune, read: &mut dyn FnMut(i64, &mut [Frame]), out: &mut Vec<Frame>) -> f64 {
@@ -97,7 +112,7 @@ impl Stretch {
 
     /// Adds the frames that are due. No later one touches the first tick of `sum`.
     fn tick(&mut self, tune: Tune, read: &mut dyn FnMut(i64, &mut [Frame])) {
-        let (tick, longest) = (TICK * self.by, LONGEST * self.by);
+        let (tick, longest) = (TICK * self.by, self.longest());
         self.sum.resize(longest + tick, [0.0; 2]);
         let voice = tune.pitch != 1.0;
         // The voice band goes first, for the envelope that all of them use.

@@ -1,5 +1,6 @@
 //! acomusic: a small YouTube Music client. Blood does the thinking, Rune does the drawing.
 
+mod ab;
 mod core;
 mod covers;
 #[cfg(not(target_os = "android"))]
@@ -16,9 +17,11 @@ mod music;
 mod platform;
 mod player;
 mod remote;
+mod roman;
 mod saver;
 #[cfg(any(feature = "dev", feature = "drive"))]
 mod scenes;
+mod seam;
 mod sound;
 mod track;
 #[cfg(tray)]
@@ -27,7 +30,7 @@ mod tune;
 mod tuned;
 mod ui;
 mod view;
-mod roman;
+mod volume;
 mod words;
 
 use crate::core::{Album, Change, Kind, Library, Lyrics, Play, Repeat, Song};
@@ -149,7 +152,12 @@ pub struct App {
     pub drag: Option<f64>,
     /// The exact value being typed, and what it is for.
     pub typed: TextEdit,
-    pub typing: Option<tune::Dial>,
+    pub typing: Option<tune::Field>,
+    /// What the box had in it before anyone typed.
+    pub filled: String,
+    /// The end of the loop that a finger holds, and the loop as it would be.
+    pub pulled: Option<(ab::End, ab::Loop)>,
+    pub volume: volume::Loudness,
     /// A short message that goes away by itself.
     pub notice: Option<(String, Instant)>,
     /// How many things lay over the page in the last frame.
@@ -213,6 +221,9 @@ impl App {
             album_title: TextEdit::new(""),
             typed: TextEdit::new(""),
             typing: None,
+            filled: String::new(),
+            pulled: None,
+            volume: Default::default(),
             picked: vec![],
             sheet: Sheet::None,
             open: false,
@@ -243,6 +254,8 @@ impl App {
             tray: tray::Tray::default(),
         };
         app.change(Change::Load);
+        app.volume.now = app.library.volume;
+        if system.has_volume() { app.playback.set_gain(app.volume.now.gain(), &app.handle) }
         app
     }
 
@@ -259,10 +272,13 @@ impl App {
         // No frames run while the app is hidden, so a song may be skipped before it was noted.
         self.note_play();
         self.stopped |= matches!(change, Change::Ended);
+        let was = self.library.at;
         let (library, start) = core::apply(&change)?;
         // Nothing else can play. Going on would wake the saver before its time, on every try.
         if !start && matches!(change, Change::Missing) { return Ok(()) }
         self.library = library;
+        // Back to the start of the same song keeps its loop.
+        if start && !(matches!(change, Change::Prev { .. }) && self.library.at == was) { self.forget_loop() }
         // Another queue may have songs that do play.
         if matches!(change, Change::Play { .. } | Change::PlayList(..) | Change::Shuffle(_) | Change::PlayFound { .. } | Change::PlayFolder { .. } | Change::Jump(_)) { self.refused = 0 }
         let core::Tune { semitones, percent } = self.library.tune;
@@ -522,7 +538,9 @@ impl App {
     /// Puts the current song in the history once enough of it was heard.
     fn note_play(&mut self) {
         // Before the sound is here, the position is only where someone put the line.
-        if self.noted || !self.playback.has_sound() || self.playback.time() < NOTED * self.playback.speed() { return }
+        if self.noted || !self.playback.has_sound() { return }
+        let usual = NOTED * self.playback.speed();
+        if self.playback.time() < self.playback.looped().map_or(usual, |l| l.noted(usual, self.playback.duration())) { return }
         self.noted = true;
         self.refused = 0;
         if let Err(trouble) = core::played() { return self.say(trouble.why) }
@@ -557,7 +575,11 @@ impl App {
     /// hidden or the screen is off. True when there is something new to draw.
     pub fn follow_sound(&mut self) -> bool {
         self.note_play();
-        if self.playback.ended() || self.playback.hung(self.drag.is_some()) { self.change(Change::Ended) }
+        self.playback.turn_back(&self.handle);
+        if self.playback.ended() || self.playback.hung(self.drag.is_some()) {
+            // A loop has no end, and what comes after the song waits.
+            if let Some(l) = self.playback.looped() { self.playback.on = true; self.seek(l.from) } else { self.change(Change::Ended) }
+        }
         if self.playback.broke_off() {
             if self.playback.is_doubtful() { self.stuck(core::Trouble { refused: true, ..CANT_PLAY.into() }) }
             else { self.play_from(self.playback.time()) }
@@ -580,7 +602,7 @@ impl App {
         let p = &self.playback;
         let now = Playing {
             song, cover, loaded: !p.is_empty() || self.waiting, on: self.is_on(), loading: p.is_loading() || !p.is_on() && self.waiting,
-            at: p.time(), length: p.duration(), speed: p.speed(), next: self.has_next(), repeat: self.library.repeat,
+            at: p.time(), length: p.duration(), speed: p.speed(), next: self.has_next(), repeat: self.library.repeat, loops: p.looped().is_some(),
         };
         self.system.show_playing(&now);
         #[cfg(not(target_os = "android"))]
@@ -713,6 +735,7 @@ fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
     }
     news |= s.follow_typing();
     news |= s.end_notice(tx);
+    news |= s.end_volume(tx);
     if let Some(since) = s.clearing {
         match NOTICE.checked_sub(since.elapsed()) {
             Some(left) => tx.wake_after(left),
@@ -791,7 +814,7 @@ pub fn start() {
     let app = system.attach(app, &handle);
     #[cfg(feature = "drive")]
     let app = drive::attach(app, handle.clone());
-    app.init(move || App::new(handle, system)).run();
+    app.on_quit(|s: &mut App, _| s.save_volume()).init(move || App::new(handle, system)).run();
 }
 
 rune::android_main!(start);

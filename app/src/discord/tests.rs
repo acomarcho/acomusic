@@ -25,7 +25,7 @@ fn song(title: &str) -> Song {
 
 /// The song `at` seconds in, at normal speed and out loud.
 pub fn playing(song: &Song, at: f64) -> Playing<'_> {
-    Playing { song, cover: String::new(), loaded: true, on: true, loading: false, at, length: 175.0, speed: 1.0, next: false, repeat: Default::default() }
+    Playing { song, cover: String::new(), loaded: true, on: true, loading: false, at, length: 175.0, speed: 1.0, next: false, repeat: Default::default(), loops: false }
 }
 
 /// Waits until `right` is true about what Discord saw.
@@ -151,6 +151,35 @@ fn skipping_shows_only_the_last_song_and_keeps_to_the_limit() {
     assert!(seen.updates.len() >= 4);
     for two in seen.updates.windows(2) { assert!(two[1] - two[0] >= Duration::from_millis(4950), "{:?}", two[1] - two[0]) }
 }
+
+/// Twelve seconds of a loop this long, the next song, and there a loop that goes off again. The app tells of every turn,
+/// for the controls of the system.
+fn loops_in(secs: u64) {
+    let (discord, app) = both();
+    let (one, two) = (song("Feather"), song("Luv(sic)"));
+    let has_times = |s: &Seen| s.profile.as_ref().is_some_and(|p| p.contains("timestamps"));
+    app.show(Some(&playing(&one, 60.0)));
+    until(&discord, 3, "a song", has_times);
+    for _ in 0..12 / secs {
+        app.show(Some(&Playing { loops: true, ..playing(&one, 60.0) }));
+        std::thread::sleep(Duration::from_secs(secs));
+    }
+    let seen = discord.seen();
+    assert!(seen.updates.len() == 2 && shows(&seen, "Feather") && !has_times(&seen), "{} updates", seen.updates.len());
+    app.show(Some(&playing(&two, 0.0)));
+    until(&discord, 3, "the next song without a wait", |s| shows(s, "Luv(sic)") && has_times(s));
+    app.show(Some(&Playing { loops: true, ..playing(&two, 60.0) }));
+    until(&discord, 6, "a loop goes on", |s| !has_times(s));
+    app.show(Some(&playing(&two, 60.0)));
+    let seen = until(&discord, 6, "a loop goes off", has_times);
+    assert!(seen.updates.len() == 5 && !seen.too_fast());
+}
+
+#[test]
+fn a_loop_of_one_second_is_one_message() { loops_in(1) }
+
+#[test]
+fn a_loop_of_three_seconds_is_one_message() { loops_in(3) }
 
 #[test]
 fn many_pauses_keep_to_the_limit_and_each_one_counts() {

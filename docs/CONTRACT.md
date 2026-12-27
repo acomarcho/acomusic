@@ -41,6 +41,8 @@ A list of YouTube comes in pages of 100. `next` asks for the page after the song
 `set_discord {on}` remembers whether friends on Discord see what plays, `state.discord`. It starts as false. The app does the talking to Discord, on computers only.
 `set_roman {on}` says whether lyrics are also written in Latin letters, `state.roman`. It stays until the next change too.
 
+`set_volume {volume: {level, muted}}` keeps how loud the user wants it, `state.volume`. The level goes from 0 to 100. What that means for the sound is up to the app.
+
 `missing` says that the current song can't be fetched now. If the Offline page plays and a later song in the queue is on the device, that one becomes current. Otherwise nothing changes, and the app keeps trying.
 
 `export {albums: [ids]}` answers the text of an album file, and `import {text}` adds such a file to the library, answering like any change. The file, `acomusic-albums.json`, is plain JSON:
