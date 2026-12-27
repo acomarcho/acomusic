@@ -32,7 +32,10 @@ fn main() {
     println!("cargo:rerun-if-env-changed=CI");
     let quick = target == "linux" && env::var("PROFILE").as_deref() == Ok("debug") && env::var_os("CARGO_FEATURE_DEV").is_some() && env::var_os("CI").is_none();
     let opt = if quick { "0" } else { "z" };
-    let lto = if quick || cfg!(target_os = "macos") || target == "windows" { "off" } else { "full" };
+    // Quick Android builds are for testing too. They only skip the slow link.
+    println!("cargo:rerun-if-env-changed=ACOMUSIC_QUICK");
+    let quick_android = target == "android" && env::var_os("ACOMUSIC_QUICK").is_some_and(|v| !v.is_empty());
+    let lto = if quick || quick_android || cfg!(target_os = "macos") || target == "windows" { "off" } else { "full" };
     let mut cmd = Command::new(blood);
     cmd.current_dir(&core).args(["build", "acomusic", "--release", "--opt", opt, "--lto", lto, "--emit", emit, "-o"]).arg(Path::new(&out).join(file));
     match target.as_str() {
