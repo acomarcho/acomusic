@@ -1,6 +1,6 @@
 # Runs on the Mac, under zsh. Called by build-mac.sh.
 set -eu
-out=~/acomusic-build/$1; shift
+out=~/acomusic-build/$1 profile=$2; shift 2
 export PATH=$HOME/.blood/toolchains/v0.0.21:$HOME/.cargo/bin:$PATH MACOSX_DEPLOYMENT_TARGET=15.0
 triple=aarch64-apple-darwin
 
@@ -13,17 +13,25 @@ export CARGO_TARGET_DIR=$out/target
 # Size flags from Rune's scripts/build-release-lean.sh.
 export RUSTFLAGS="-C force-unwind-tables=no"
 # Panic messages hold source paths. Cutting them short saves space and keeps the user name out.
-for d in $HOME $HOME/.cargo/registry/src/*(N) $HOME/.cargo/git/checkouts/*/*/crates(N) $out/src; do
+# In a quick build the home prefix already covers the sources. Keep the flags the same across OUT folders.
+source_path=($out/src)
+priority=(nice)
+if [[ $profile == quick ]]; then
+  source_path=()
+  priority=()
+fi
+for d in $HOME $HOME/.cargo/registry/src/*(N) $HOME/.cargo/git/checkouts/*/*/crates(N) $source_path; do
   RUSTFLAGS+=" --remap-path-prefix=$d=."
 done
 link=(-C link-arg=-Wl,-dead_strip -C link-arg=-Wl,-no_exported_symbols -C link-arg=-Wl,-x -C link-arg=-Wl,-map,$out/link.map)
-nice cargo +1.99.1 rustc --locked --release --no-default-features --bin acomusic --target $triple "$@" -- $link 2>&1 | grep -v Compiling
+$priority cargo +1.99.1 rustc --locked --profile $profile --no-default-features --bin acomusic --target $triple "$@" -- $link 2>&1 | grep -v Compiling
 [[ $pipestatus[1] == 0 ]]
 
 app=$out/acomusic.app
-rm -rf $app $app.zip $out/acomusic.dmg
+rm -rf $app
+if [[ $profile == release ]]; then rm -rf $app.zip $out/acomusic.dmg; fi
 mkdir -p $app/Contents/{MacOS,Resources}
-cp $CARGO_TARGET_DIR/$triple/release/acomusic $app/Contents/MacOS/acomusic
+cp $CARGO_TARGET_DIR/$triple/$profile/acomusic $app/Contents/MacOS/acomusic
 set=$out/icon.iconset; mkdir -p $set
 for px in 32 128 256 512; do
   sips -z $px $px icon.png --out $set/icon_${px}x$px.png >/dev/null
@@ -49,6 +57,7 @@ cat > $app/Contents/Info.plist <<PLIST
 PLIST
 codesign --force --sign - $app
 codesign --verify --strict $app
+if [[ $profile == quick ]]; then exit 0; fi
 # A disk image with the app next to a link to Applications, so it can be dragged over.
 disk=$out/disk
 rm -rf $disk; mkdir $disk
