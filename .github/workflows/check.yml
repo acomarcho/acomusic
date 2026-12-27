@@ -1,0 +1,62 @@
+# Every pull request: all checks that need no phone, no Mac and no sound. They run side by side on GitHub's computers,
+# so nobody has to wait for a full run on their own. Playing real songs and the emulator stay by hand, see README.md.
+name: check
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  core:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.blood/toolchains
+          key: blood-${{ hashFiles('scripts/setup.sh') }}
+      - run: sudo apt-get update -q && sudo apt-get install -qy clang lld
+      - run: scripts/setup.sh linux
+      # A type error can make `blood test` run forever, so `blood check` goes first.
+      - run: |
+          export PATH=$HOME/.blood/toolchains/v0.0.21:$PATH
+          cd core && blood pkg fetch && blood check && timeout 300 blood test
+      - run: scripts/test_certs.py
+
+  stretch:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: rustup toolchain install 1.99.1 --profile minimal
+      - run: cargo +1.99.1 test --locked --release --manifest-path app/stretch/Cargo.toml
+
+  app:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: sudo apt-get update -q && sudo apt-get install -qy clang lld
+      # What the app is built from. Its own code, with the Blood core in it, is thrown away below and always built again.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.blood/toolchains
+            ~/.cargo/registry
+            ~/.cargo/git
+            app/target
+          key: app-${{ hashFiles('app/Cargo.lock', 'app/Cargo.toml', 'scripts/setup.sh') }}
+      - run: scripts/setup.sh linux
+      - run: |
+          export PATH=$HOME/.blood/toolchains/v0.0.21:$PATH RUSTUP_TOOLCHAIN=1.99.1
+          (cd core && blood pkg fetch)
+          cargo clean --manifest-path app/Cargo.toml -p acomusic -p acomusic-stretch
+          cargo test --locked --manifest-path app/Cargo.toml
+          cargo build --locked --manifest-path app/Cargo.toml
+      - run: scripts/test_ui.py

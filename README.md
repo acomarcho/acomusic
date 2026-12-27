@@ -99,6 +99,8 @@ scripts/playback_android.py                  # the same in the emulator
 
 Please don't run live searches in a loop. YouTube blocks the whole network address for a while, and it happened to us.
 
+Every pull request runs the first three of these and `cargo test` on GitHub by itself (`.github/workflows/check.yml`), in about 4 minutes. So while coding, run only the cases a change is about, like `scripts/test_ui.py add_to_the_queue`. The emulator, the Mac and real playback stay by hand.
+
 What was tried, what worked and what didn't: [docs/LOGBOOK.md](docs/LOGBOOK.md).
 
 MIT, see [LICENSE](LICENSE). Icons are from [Lucide](https://lucide.dev) (ISC). Not affiliated with YouTube or Google.
