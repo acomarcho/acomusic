@@ -43,7 +43,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: sudo apt-get update -q && sudo apt-get install -qy clang lld
-      # What the app is built from. Its own code is always built again.
+      # What the app is built from. Its own code, with the Blood core in it, is thrown away below and always built again.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -56,6 +56,7 @@ jobs:
       - run: |
           export PATH=$HOME/.blood/toolchains/v0.0.21:$PATH RUSTUP_TOOLCHAIN=1.99.1
           (cd core && blood pkg fetch)
+          cargo clean --manifest-path app/Cargo.toml -p acomusic -p acomusic-stretch
           cargo test --locked --manifest-path app/Cargo.toml
           cargo build --locked --manifest-path app/Cargo.toml
       - run: scripts/test_ui.py
