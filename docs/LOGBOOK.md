@@ -1054,13 +1054,14 @@ Known mistakes: a kanji sung another way than written (宇宙 as "sora"), rare n
 ## Results
 | Check | Result |
 |---|---|
-| Blood core | 139 of 139 |
-| Rust tests, romanizer | 68 of 68, 11 of 11 |
-| Button tests, headless Linux | 69 of 69: 68 in the full run, and one after its scene got more than one song |
-| Mac, `mac-drive.sh roman` in light and dark: Japanese with its dictionary from the network, Korean, Chinese, a kept song without a network. `change` | pass |
-| Android emulator, 16 cases | all pass, but not all in one run. Three failed at first: this had added songs to the test library, which now only the new case gets. One of them, `saving_survives...`, failed once more and then passed |
+| Blood core | 147 of 147 |
+| Rust tests, romanizer | 100 of 100, 11 of 11 |
+| Button tests, headless Linux | 73 of 73 |
+| Mac, `mac-drive.sh roman` in light and dark: Japanese with its dictionary from the network, Korean, Chinese, Russian, a kept song without a network. `change` | pass. After the rebase the dictionary was put in place by hand |
+| Windows 11 laptop, dark and light: the same four scripts, a kept song without a network | pass. All four have proper letters in Windows' own fonts |
+| Android emulator, 16 cases | all pass, but not all in one run. Three failed at first: this had added songs to the test library, which now only the new case gets. One of them, `saving_survives...`, failed once more and then passed. After the rebase only the two lyrics cases ran again, with the dictionary put in place by hand: pass |
 | Android download for arm64, beside a build without this | 8.24 MB, now 8.44 MB |
 
 About `saving_survives...`: when the first piece of a song fails just as someone lets go of it, an empty `.part` file stays, because `save_song` stops before it cleans up. Seen in 1 of 6 tries here and in none of 3 without this change. This change doesn't touch those lines, and it happens before any lyrics are looked up. Not fixed here.
 
-Not tried: the app on Windows, a real phone, and someone who knows the languages. The message about the dictionary was only seen with a made-up slow one.
+Not tried: a real phone, and someone who knows the languages. The message about the dictionary was only seen with a made-up slow one.
