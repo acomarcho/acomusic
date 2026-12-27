@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The short playback check for the Mac, about 2 minutes. Nothing here may take longer than 5.
 
-  OUT=drive scripts/build-mac.sh --features drive; scripts/playback_mac.py
+  ACOMUSIC_QUICK=1 OUT=drive scripts/build-mac.sh --features drive; OUT=drive scripts/playback_mac.py
 
 Three silent copies of the app play side by side, each with its own data folder:
 
@@ -29,7 +29,10 @@ PARTS = {
 
 
 def run():
-    lines = ["set -eu; cd ~/acomusic-build/drive; rm -rf run/playback-*"]
+    out = os.environ.get("OUT", "drive")
+    if not re.fullmatch(r"[a-zA-Z0-9_-][a-zA-Z0-9_.-]*", out):
+        raise ValueError("OUT needs a folder name")
+    lines = [f"set -eu; cd ~/acomusic-build/{out}; rm -rf run/playback-*"]
     for name, (songs, steps) in PARTS.items():
         at, lib = f"run/playback-{name}", {"queue": {"songs": songs, "at": 0, "repeat": "off"}, "albums": [], "next_id": 1}
         lines += [f"mkdir -p {at}/root/data/dev.acomusic.app", f"cat > {at}/root/data/dev.acomusic.app/library.json <<'J'\n{json.dumps(lib)}\nJ"]
