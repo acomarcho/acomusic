@@ -15,16 +15,18 @@ from threading import Semaphore
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 APP = os.environ.get("CARGO_TARGET_DIR", f"{ROOT}/app/target") + "/debug/acomusic"
-WORK = os.environ.get("ACOMUSIC_WORK", os.path.expanduser("~/.cache/acomusic-build")) + "/ui-tests"
+# In memory where that is possible: at most 10 MB, gone after the run. The app waits for the disk each time it saves, and on
+# a disk that others are writing to that took over 2 s, so taps came too late and cases failed at random.
+WORK = f"/dev/shm/acomusic-ui-tests-{os.getuid()}" if os.path.isdir("/dev/shm") else os.environ.get("ACOMUSIC_WORK", os.path.expanduser("~/.cache/acomusic-build")) + "/ui-tests"
 
 SONGS = json.load(open(f"{ROOT}/app/fixtures/songs.json"))
 MORE = json.load(open(f"{ROOT}/app/fixtures/more.json"))
 YOUTUBE = json.load(open(f"{ROOT}/app/fixtures/youtube.json"))
 ROW = 64
-# With a real clock, a busy computer draws too late for the next tap.
-REAL_CLOCKS = Semaphore(10)
-# Cases that run at the same time.
-SIDE = 9
+# Many cases wait on a real clock for saved replies. More at once on computers with more threads, but with a limit, as a busy
+# one draws too late for the next tap.
+SIDE = min(16, max(9, len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count() or 1))
+REAL_CLOCKS = Semaphore(max(10, SIDE))
 
 
 def row(at, title):
@@ -620,9 +622,10 @@ def a_list_plays_on_while_its_songs_arrive():
     r = visit(line(2), "bar-next", ("wait", 5), pages=late)
     assert r.at == 3 and len(r.queue) >= 6, r.at
     # Unless someone paused or went back into the song meanwhile, or closed the app.
-    for step in "bar-play", "bar-prev":
+    def interrupted(step):
         r = visit(line(2), "bar-next", step, ("wait", 5), pages=late)
         assert r.at == (2 if step == "bar-play" else 1) and len(r.queue) >= 6, (step, r.at)
+    together(partial(interrupted, "bar-play"), partial(interrupted, "bar-prev"))
     left = visit(line(2), "bar-next", pages=PARTS | {"p2": DOWN}).lib
     r = run("empty", ("wait", 2.5), library=left, pages=PARTS)
     assert r.at == 2 and r.queue == NINE, (r.at, r.queue)
@@ -659,10 +662,13 @@ def a_list_is_saved_once_and_grows_by_itself():
     r = visit("play-visit", "save", ("wait", 2), "save", "remove-1", pages=PARTS)
     assert r.queue == r.albums["Luv(sic) Hexalogy"] == NINE[:1] + NINE[2:], r.queue
     # Deleting it stops what was still to come.
-    r = visit("save", "save", "delete", ("wait", 0.8), "delete", ("wait", 3), pages=PARTS | {"p2": found(LINES[3:6], "p3", 4500)})
-    assert not r.albums, r.albums
-    r = visit("play-visit", "save", "save", "delete", ("wait", 0.8), "delete", ("wait", 3), pages=PARTS | {"p2": found(LINES[3:6], "p3", 4500)})
-    assert not r.albums and r.queue == NINE[:1], r.queue
+    def delete_saved():
+        r = visit("save", "save", "delete", ("wait", 0.8), "delete", ("wait", 3), pages=PARTS | {"p2": found(LINES[3:6], "p3", 4500)})
+        assert not r.albums, r.albums
+    def delete_playing():
+        r = visit("play-visit", "save", "save", "delete", ("wait", 0.8), "delete", ("wait", 3), pages=PARTS | {"p2": found(LINES[3:6], "p3", 4500)})
+        assert not r.albums and r.queue == NINE[:1], r.queue
+    together(delete_saved, delete_playing)
 
 def a_whole_list_is_kept_offline():
     r = visit("keep-visit", ("wait", 2.5), pages=PARTS)
@@ -887,17 +893,19 @@ def the_place_in_the_song_starts_over():
 
 
 # The long ones first, so none is left running alone at the end.
-CASES = [a_wrong_file_or_none_changes_nothing, the_place_in_the_song_starts_over, nothing_behind_the_sheet_can_be_reached,
-         nothing_behind_the_player_can_be_reached, late_lyrics_never_land_on_the_next_song, importing_again_doubles_nothing,
-         every_kind_has_a_tab_and_is_asked_for_once, the_best_matches_stand_above_the_songs, a_list_plays_on_while_its_songs_arrive, shuffle_plays_every_song_once,
-         something_else_ends_a_list, a_list_is_saved_once_and_grows_by_itself, a_whole_list_is_kept_offline, back_leads_to_the_same_place,
-         an_artist_has_songs_and_shelves_and_a_place_in_the_library, a_list_that_fails_can_be_asked_for_again, a_list_that_is_stuck_does_not_hold_up_the_others, missing_songs_can_be_had_later,
+CASES = [a_list_plays_on_while_its_songs_arrive, a_list_is_saved_once_and_grows_by_itself, an_artist_has_songs_and_shelves_and_a_place_in_the_library,
+         back_leads_to_the_same_place, a_list_that_fails_can_be_asked_for_again, a_whole_list_is_kept_offline, a_wrong_file_or_none_changes_nothing,
+         a_double_press_opens_a_page_and_nothing_on_it, missing_songs_can_be_had_later, every_kind_has_a_tab_and_is_asked_for_once,
+         nothing_behind_the_sheet_can_be_reached,
+         nothing_behind_the_player_can_be_reached, recent_searches_clear_on_a_second_press, something_else_ends_a_list, the_place_in_the_song_starts_over,
+         late_lyrics_never_land_on_the_next_song, importing_again_doubles_nothing, the_best_matches_stand_above_the_songs, shuffle_plays_every_song_once,
+         a_list_that_is_stuck_does_not_hold_up_the_others,
          lists_of_one_name_say_whose_they_are, the_tab_in_view_says_so, a_saved_list_goes_on_after_a_restart,
-         a_double_press_opens_a_page_and_nothing_on_it, the_name_stays_in_sight,
+         the_name_stays_in_sight,
          an_album_has_numbers_instead_of_its_cover, songs_skipped_past_are_never_asked_for_lyrics, lyrics_that_failed_are_asked_for_again, nothing_behind_a_message_can_be_reached,
          lyrics_follow_every_way_to_change_the_song_in_the_player, lyrics_follow_a_song_picked_on_any_page, scrolling_loads_more_before_the_end,
          rows_keep_their_place_when_more_arrive, the_list_ends, a_failed_page_waits_for_a_tap, nothing_new_can_be_asked_again,
-         a_new_search_never_mixes_with_a_late_page, clearing_the_field_starts_over, recent_searches, recent_searches_clear_on_a_second_press, every_blank_page_says_what_to_do, blank_pages_lead_on,
+         a_new_search_never_mixes_with_a_late_page, clearing_the_field_starts_over, recent_searches, every_blank_page_says_what_to_do, blank_pages_lead_on,
          every_icon_button_has_a_tooltip, play_from_search, play_an_album_and_skip, the_small_panel_controls_the_music, repeat_goes_round, add_to_an_album_and_take_out,
          songs_added_while_an_album_plays_join_it, songs_taken_out_while_an_album_plays_leave_it, no_page_can_be_reached_behind_the_player,
          closing_with_a_double_press_reaches_nothing, what_lies_on_top_still_works, add_to_the_queue, take_out_of_the_queue, make_name_and_delete_an_album,
@@ -907,9 +915,10 @@ CASES = [a_wrong_file_or_none_changes_nothing, the_place_in_the_song_starts_over
          small_steps_and_keys, back_to_normal_and_kept_for_the_next_song]
 
 def check(case):
+    began = time.monotonic()
     try:
         case()
-        return f"pass  {case.__name__}", True
+        return f"pass  {case.__name__}  {time.monotonic() - began:.1f}s", True
     except Exception as e:
         return f"FAIL  {case.__name__}: {type(e).__name__} {str(e)[:400]}", False
 

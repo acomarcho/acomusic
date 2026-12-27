@@ -27,9 +27,14 @@ fn main() {
     };
     // Blood 0.0.21 can't link a link-time optimised core with Apple clang 16: anomalyco/blood#1926.
     // For Windows the compiled parts are wanted, and those of a link-time optimised one are no machine code yet.
-    let lto = if cfg!(target_os = "macos") || target == "windows" { "off" } else { "full" };
+    // Skip optimisation only for local Linux tests. Release builds use the same core as before, and so do the checks on
+    // GitHub, which sets CI, so the headless tests still run on the core that ships.
+    println!("cargo:rerun-if-env-changed=CI");
+    let quick = target == "linux" && env::var("PROFILE").as_deref() == Ok("debug") && env::var_os("CARGO_FEATURE_DEV").is_some() && env::var_os("CI").is_none();
+    let opt = if quick { "0" } else { "z" };
+    let lto = if quick || cfg!(target_os = "macos") || target == "windows" { "off" } else { "full" };
     let mut cmd = Command::new(blood);
-    cmd.current_dir(&core).args(["build", "acomusic", "--release", "--opt", "z", "--lto", lto, "--emit", emit, "-o"]).arg(Path::new(&out).join(file));
+    cmd.current_dir(&core).args(["build", "acomusic", "--release", "--opt", opt, "--lto", lto, "--emit", emit, "-o"]).arg(Path::new(&out).join(file));
     match target.as_str() {
         "android" => { cmd.args(["--target", "android-arm64"]); }
         "windows" => {

@@ -84,8 +84,12 @@ One tag builds all of them on GitHub. That and the rest: [docs/RELEASING.md](doc
 
 ## Test
 
+On Linux, `scripts/check.sh` builds the app and runs the Blood, Rust, audio, certificate and headless UI tests together. The UI uses saved replies and each case gets a fresh data folder. Linux debug builds skip Blood optimisation, except on GitHub.
+
+Before the first build in a new Linux checkout, `scripts/seed-linux.sh /path/to/warm/checkout` can copy the dependencies from a trusted build on the same computer. It needs rsync and flock, matching Cargo files and an idle source. Keep a separate target directory in each checkout so one build can't replace another's app.
+
 ```sh
-cd core && blood test                        # queue, albums, history, song files, saved YouTube replies
+(cd core && blood check && blood test)      # queue, albums, history, song files, saved YouTube replies
 cargo build --manifest-path app/Cargo.toml && scripts/test_ui.py    # taps through the real app
 scripts/test_certs.py                        # an https server on this machine, with certificates the app holds
 scripts/shots.sh OUT_DIR 390x844             # a picture of every screen
@@ -99,7 +103,7 @@ scripts/playback_android.py                  # the same in the emulator
 
 Please don't run live searches in a loop. YouTube blocks the whole network address for a while, and it happened to us.
 
-Every pull request runs the first three of these and `cargo test` on GitHub by itself (`.github/workflows/check.yml`), in about 4 minutes. So while coding, run only the cases a change is about, like `scripts/test_ui.py add_to_the_queue`. The emulator, the Mac and real playback stay by hand.
+Every pull request runs what `scripts/check.sh` runs on GitHub by itself (`.github/workflows/check.yml`), in about 4 minutes. So while coding, run only the cases a change is about, like `scripts/test_ui.py add_to_the_queue`. The emulator, the Mac and real playback stay by hand.
 
 What was tried, what worked and what didn't: [docs/LOGBOOK.md](docs/LOGBOOK.md).
 
