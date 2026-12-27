@@ -70,3 +70,11 @@ opt-level = 3
 
 [profile.release.package.rune-audio]
 opt-level = 3
+
+# Desktop test builds. Keep release panic handling, symbol stripping and audio optimisations.
+[profile.quick]
+inherits = "release"
+lto = "off"
+codegen-units = 16
+opt-level = 1
+incremental = true

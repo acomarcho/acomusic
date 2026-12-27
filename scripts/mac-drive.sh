@@ -4,11 +4,32 @@
 # window pictures to SHOTS. Fails when the log says TIMED OUT, WRONG or UNKNOWN COMMAND, when the app
 # didn't get to the end of the script, or when it still runs after LIMIT seconds (70).
 #
-#   OUT=drive scripts/build-mac.sh --features drive
+#   ACOMUSIC_QUICK=1 OUT=drive scripts/build-mac.sh --features drive
 #   scripts/mac-drive.sh play
+#   scripts/mac-drive.sh --parallel play repeat back
 #   SHOTS=~/pictures scripts/mac-drive.sh shots dark
 #   EMPTY=1 SHOTS=~/pictures scripts/mac-drive.sh blank light    starts without a library
 set -euo pipefail
+# These scripts only use their own player and library. Media keys go to whichever player
+# macOS chooses, and two windows at the edge of the screen can stop each other drawing.
+if [ "${1:-}" = --parallel ]; then
+  shift
+  [[ $# = 2 || $# = 3 ]] || { echo "choose two or three playback scripts" >&2; exit 2; }
+  seen=" "
+  for script in "$@"; do
+    case $script in play|repeat|back|keep|queue) ;; *) echo "run $script alone" >&2; exit 2 ;; esac
+    [[ $seen != *" $script "* ]] || { echo "repeated script: $script" >&2; exit 2; }
+    seen+="$script "
+  done
+  jobs=()
+  for script in "$@"; do
+    ( "$0" "$script" | sed "s/^/[$script] /" ) &
+    jobs+=("$!")
+  done
+  bad=0
+  for job in "${jobs[@]}"; do wait "$job" || bad=1; done
+  exit "$bad"
+fi
 cd "$(dirname "$0")/.."
 name=${1:?usage: mac-drive.sh SCRIPT [THEME]} theme=${2:-dark}
 : "${MAC:=macbook}" "${OUT:=drive}"
