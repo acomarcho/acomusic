@@ -15,17 +15,18 @@ from threading import Semaphore
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 APP = os.environ.get("CARGO_TARGET_DIR", f"{ROOT}/app/target") + "/debug/acomusic"
-WORK = os.environ.get("ACOMUSIC_WORK", os.path.expanduser("~/.cache/acomusic-build")) + "/ui-tests"
+# In memory where that is possible: at most 10 MB, gone after the run. The app waits for the disk each time it saves, and on
+# a disk that others are writing to that took over 2 s, so taps came too late and cases failed at random.
+WORK = f"/dev/shm/acomusic-ui-tests-{os.getuid()}" if os.path.isdir("/dev/shm") else os.environ.get("ACOMUSIC_WORK", os.path.expanduser("~/.cache/acomusic-build")) + "/ui-tests"
 
 SONGS = json.load(open(f"{ROOT}/app/fixtures/songs.json"))
 MORE = json.load(open(f"{ROOT}/app/fixtures/more.json"))
 YOUTUBE = json.load(open(f"{ROOT}/app/fixtures/youtube.json"))
 ROW = 64
 READINGS = "japanese-1.bin"
-# Many cases wait on a real clock for saved replies. Keep the old limit on
-# smaller machines and cap the nested lyrics and playlist runs too.
-CPUS = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count() or 1
-SIDE = min(16, max(9, CPUS))
+# Many cases wait on a real clock for saved replies. More at once on computers with more threads, but with a limit, as a busy
+# one draws too late for the next tap.
+SIDE = min(16, max(9, len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count() or 1))
 REAL_CLOCKS = Semaphore(max(10, SIDE))
 
 
