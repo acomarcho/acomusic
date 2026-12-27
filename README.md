@@ -12,6 +12,10 @@ Have music files of your own? Add their folder to the library and play them from
 
 Turn a song up to 7 semitones higher or lower, or play it at half to double speed, each without the other. Voices keep their character. Drag for the usual values, tap a value for an exact one.
 
+Repeat just a part of a song, from one moment to another, for as long as you like. Drag both ends, set them while you listen, or type the exact times.
+
+On a computer, the speaker icon has the volume: point at it, scroll over it, or press it to mute.
+
 Close the window and the music plays on, on a Mac and on Windows. A small icon in the menu bar or the taskbar has the controls, brings the window back, and quits with a right click.
 
 Press the arrow on a song or a whole album to have it offline, with its cover and lyrics. When the network goes away while a song plays, the music waits and goes on from the same spot.
@@ -65,7 +69,7 @@ Most of it is Rune's own runtime. The Blood half, with its own HTTPS client, is 
 | `core/` | [Blood](https://github.com/anomalyco/blood) | Talks to YouTube, fetches songs into files, decides what plays next, keeps albums and history |
 | `app/` | Rust + [Rune](https://github.com/anomalyco/rune) | Draws the screens and lets the system's player read the song file while it grows. The ones of Windows and many Linux systems can't read YouTube's files, so there the app plays them itself |
 | `app/romanize/` | Rust | Writes lyrics in Latin letters, on the device. The first Japanese song needs a file of 3.4 MB, which the app fetches from this repo and keeps |
-| `app/stretch/` | Rust | Changes the pitch and speed of the music, only used when one of them isn't normal, and for every song on Windows and Linux |
+| `app/stretch/` | Rust | Changes the pitch and speed of the music, only used when one of them isn't normal or a part repeats, and for every song on Windows and Linux |
 
 All apps share all of it. The two halves meet in three C functions, described in [docs/CONTRACT.md](docs/CONTRACT.md).
 

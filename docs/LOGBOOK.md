@@ -1067,3 +1067,57 @@ Known mistakes: a kanji sung another way than written (宇宙 as "sora"), rare n
 About `saving_survives...`: when the first piece of a song fails just as someone lets go of it, an empty `.part` file stays, because `save_song` stops before it cleans up. Seen in 1 of 6 tries here and in none of 3 without this change. This change doesn't touch those lines, and it happens before any lyrics are looked up. Not fixed here.
 
 Not tried: a real phone, and someone who knows the languages. The message about the dictionary was only seen with a made-up slow one.
+
+# Volume, and repeating a part of a song (2026-12-27)
+
+## Goal
+A volume on Mac, Windows and Linux, which the app never had. And on every system a loop: a part of the song from one moment to another, again and again, as tight as possible, for practising.
+
+## Decisions
+- One speaker icon, no slider that is always there. Pointing at it brings the slider, which goes 0.9 s after nobody uses it. A press mutes, the wheel and the arrow keys work on the icon itself. In windows narrower than 900 points only the open player has it, because the bar has no room.
+- A phone has its own volume, so Android has none of this (`Platform::has_volume`).
+- What the ear hears is a ratio, so the level is cubed. Half way is 18 dB down.
+- The user's volume and the fades between two players are two numbers that are multiplied at the very end. Neither knows of the other, so no fade can undo a mute.
+- Both players take about 30 ms from one volume to another. Our own does it in the samples, the system's gets it in steps of a tenth. All at once, it clicked in a recording.
+- The loop is the third part of the panel for pitch and speed (`ab.rs`). Each end is dragged, set to what is heard now with A and B, or typed.
+- The end that was set last counts, and the other one makes room: a start after the end moves the end to the song's end, an end before the start moves the start to 0:00, and a loop has at least half a second.
+- Three ways to go back were compared. A jump leaves a hole. Starting the sound anew leaves a dip. So our own player writes the end of the loop over into its start, 12 ms long, in the music itself (`seam.rs`), before pitch and speed are changed. Nobody has to be awake for it but the speaker, so it works with the window closed and the screen off.
+- While a loop is on, our own player plays on every system, as it does for another pitch. The system's player only loops with a jump, until ours has taken over, or if ours can't read the song.
+- Someone who drags the position line past the loop wants to hear that part. The music plays on to the end of the song, and then goes to the loop instead of the next song.
+- The loop belongs to the song that plays. It isn't saved, and off means gone.
+- The system's time line is told of every turn, or it would run away with a short loop. Discord isn't: it takes five messages in 20 s, and the end of the song never comes anyway. So it shows the song without times while a loop is on, which is one message when it goes on and one when it goes off.
+- Files of one's own at 88 to 192 kHz need two or four times the samples, so the seam gets its lengths from the stretcher.
+
+## Lessons
+- Making the seam reads music ahead. When that isn't here yet, the read waits for the network, and the speaker's thread with it. So such a loop waits at its start, and the seam is only made of what is here.
+- The position line of a song tells nothing about a loop under 1.5 s, because the system is only told when the place is that far off. The player has to say that it turned.
+- A muted app must not come back when someone turns the volume down, or when a trackpad says "the fingers are gone" with a distance of zero.
+- Rune's wheel event has the notches in `ticks`, also parts of one. Counting events makes a fine wheel run away.
+- Windows overlooks a made-up move to where the pointer was, and a made-up wheel after it goes nowhere.
+
+## Results
+The sound was recorded from a silent sound card on Linux, with the real app, real clicks and a song whose tone tells the second. The system's player there is GStreamer, in a build that never hands over to ours. A Mac and a phone can't record what they play without asking their owner, so their own players weren't measured.
+
+| Loop from 0:03 to 0:05, six times around | Our player | The system's player |
+|---|---|---|
+| One time around, 2 s is right | 2.0000 s, every time | 2.0032 to 2.0043 s |
+| Silence where it goes back | none | 9 to 19 ms |
+| The same at 1.2 times the speed, 1.6667 s is right | 1.6663 to 1.6666 s | always handed over |
+
+| Volume, 100 to 80 to mute and back, all the way down and up | Our player | The system's player |
+|---|---|---|
+| From the press to the first change, with the recorder's own delay | 135 to 190 ms, of which 100 are our queue | under 40 ms |
+| Mute is done after that in | 32 ms | 26 ms |
+| Biggest leap between two samples when muting. The tone itself has up to 0.05 | 0.02 | 0.05, and 0.24 before it went in steps |
+
+| Check, all with folders, media controls, Discord and lyrics in | Result |
+|---|---|
+| `scripts/check.sh` on Linux: Blood core, Rust, stretcher, `test_ui.py` | all pass, with 148 core tests, 122 Rust tests and 78 UI cases |
+| A loop and the volume in 12 kinds of file, up to 192 kHz | no hole, right tones, right loudness |
+| Discord, with the stand-in: loops of 1 s and 3 s, 12 s long | one message each. The next song shows within 3 s, and off again is one more |
+| `mac-drive.sh loop`, dark and light: at 1x, at +3 and 1.25x, changed, without the window, off again, to the end of the song, the next song. With the system's panel and Discord | pass. The panel has the place of the last turn, Discord got 5 messages in all, the two players are 2 and 4 ms apart when they change |
+| `mac-drive.sh volume`: slider, wheel, mute, both places, the next song, saved when it quits right after a change | pass |
+| Both scripts on the Windows laptop | pass, at next to no volume |
+| Android emulator: a loop behind the notification and with the screen off, repeat one at another pitch, the notification, lyrics at another pitch | pass |
+
+The Mac played without a sound. Nobody has listened yet. Not tried: a real mouse wheel or trackpad, a screen reader, a real phone.

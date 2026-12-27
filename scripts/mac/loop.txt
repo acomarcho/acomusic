@@ -1,0 +1,42 @@
+# A loop while a song plays: handed over by the system's player, by hand, at another speed, with the window closed, and off.
+# The log has the place twice a second. The system's controls get the place of every turn, a stand-in for Discord one message.
+peek
+discord start
+album 0
+until playing 0
+discord on
+until shown
+open
+side tune
+seek 60
+wait 2
+loop 62 66
+wait 6
+knows
+wait 2
+knows
+shot 1-loop.png
+discord log
+tune 3 125
+wait 5
+shot 2-loop-tune.png
+seek 90
+wait 2
+loop 91 93
+wait 3
+close
+wait 5
+reopen
+wait 1
+tune 0 100
+loop off
+wait 5
+# To the end of the song, which then doesn't end.
+seek-end 3
+loop 170 end
+wait 9
+next
+until playing 1
+until shown
+discord log
+quit

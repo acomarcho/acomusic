@@ -45,6 +45,7 @@ pub enum Request {
     SetDiscord { on: bool }
     /// Whether lyrics are also written in Latin letters, for every song from now on.
     SetRoman { on: bool }
+    SetVolume { volume: Volume }
     CreateAlbum { title: str }
     RenameAlbum { id: u64, title: str }
     DeleteAlbum { id: u64 }
@@ -307,6 +308,7 @@ fn apply(mut s: State, move req: Request) -> bool fails { ApiError } {
         .SetTune { tune } => { s.tune = tune.within(); false }
         .SetDiscord { on } => { s.discord = on; false }
         .SetRoman { on } => { s.roman = on; false }
+        .SetVolume { volume } => { s.volume = volume.within(); false }
         .CreateAlbum { title } => {
             s.albums.push(Album { id: s.next_id, title: move title })
             s.next_id += 1

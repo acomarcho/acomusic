@@ -2,7 +2,7 @@
 //! (`music.rs`), changed (the `acomusic-stretch` crate) and sent to the speaker by us. At normal pitch and speed the
 //! system's player does it all, and nothing in here runs, unless that one can't (`Habits::reads_youtube`).
 
-use crate::{music::{File, Music}, platform::{News, Player, System}, sound::Reader};
+use crate::{ab::{Loop, SHORT}, music::{File, Music}, platform::{News, Player, System}, seam::Seam, sound::Reader};
 use acomusic_stretch::{Frame, Stretch, Tune};
 use rune::PlayerState;
 use std::{collections::VecDeque, sync::{Arc, Mutex, MutexGuard}, time::{Duration, Instant}};
@@ -29,12 +29,14 @@ pub struct Tuned {
     at: f64,
     tune: Tune,
     volume: f32,
+    gain: f32,
+    looped: Option<Loop>,
 }
 
 impl Tuned {
     /// `None` if this isn't a kind of file we can decode.
     pub fn new(system: System, reader: &Arc<Reader>, news: News) -> Option<Tuned> {
-        Some(Tuned { system, file: File::read(reader)?, news, run: None, at: 0.0, tune: NORMAL, volume: 1.0 })
+        Some(Tuned { system, file: File::read(reader)?, news, run: None, at: 0.0, tune: NORMAL, volume: 1.0, gain: 1.0, looped: None })
     }
 
     fn run(&self) -> Option<Run> {
@@ -47,11 +49,11 @@ impl Tuned {
             rate,
             news: self.news.clone(),
             talk: Mutex::new(Talk {
-                tune: self.tune, volume: self.volume, stop: false, shift: 0.0,
+                tune: self.tune, volume: self.volume, gain: self.gain, looped: self.looped, stop: false, shift: 0.0,
                 heard: 0, when: Instant::now(), marks: [Mark { frame: 0, at, speed: 0.0, volume: 0.0 }].into(),
-                shifted: 0, waits: false, over: false, broke: false,
+                shifted: 0, waits: false, turned: false, over: false, broke: false,
             }),
-            work: Mutex::new(Work { music, stretch, at, len: self.file.len() as f64, volume: 0.0, ready: VecDeque::new(), fresh: vec![], made: 0, last: None }),
+            work: Mutex::new(Work { music, stretch, at, len: self.file.len() as f64, volume: 0.0, gain: self.gain, looped: None, seam: None, ready: VecDeque::new(), fresh: vec![], made: 0, last: None }),
         })
     }
 
@@ -60,13 +62,28 @@ impl Tuned {
         if let Some(run) = &self.run { run.talk().tune = tune }
     }
 
-    /// How loud it is right now.
+    /// The user's volume. It lies on top of the fades and knows nothing of them.
+    pub fn set_gain(&mut self, gain: f32) {
+        self.gain = gain;
+        if let Some(run) = &self.run { run.talk().gain = gain }
+    }
+
+    /// Repeats this part of the song. When the music is outside of it, it goes to its start.
+    pub fn set_loop(&mut self, looped: Option<Loop>) {
+        self.looped = looped;
+        if let Some(run) = &self.run { run.talk().looped = looped }
+    }
+
+    /// How far a fade is right now, whatever the user's volume.
     pub fn volume(&self) -> f32 { self.run.as_ref().map_or(0.0, |r| r.talk().now(r.rate).1) }
 
     /// Goes ahead by this many seconds, or back. At once while it is silent, else by playing a bit faster or slower.
     pub fn shift(&self, secs: f64) {
         if let Some(run) = &self.run { run.talk().shift = secs * f64::from(run.rate) }
     }
+
+    /// True once after the music went to the start of the loop.
+    pub fn turned(&self) -> bool { self.run.as_ref().is_some_and(|r| std::mem::take(&mut r.talk().turned)) }
 
     /// Sound is coming out, and the latest shift is done.
     pub fn is_steady(&self) -> bool {
@@ -132,6 +149,8 @@ pub struct Run {
 struct Talk {
     tune: Tune,
     volume: f32,
+    gain: f32,
+    looped: Option<Loop>,
     stop: bool,
     /// Samples of music to get ahead by.
     shift: f64,
@@ -144,6 +163,8 @@ struct Talk {
     shifted: u64,
     /// The rest of the song isn't here yet.
     waits: bool,
+    /// The loop went around, and nobody asked yet.
+    turned: bool,
     over: bool,
     broke: bool,
 }
@@ -169,6 +190,10 @@ struct Work {
     at: f64,
     len: f64,
     volume: f32,
+    gain: f32,
+    /// The loop as last seen, and where the music goes back next. From there until all of the end is used up, `at` counts on.
+    looped: Option<Loop>,
+    seam: Option<Seam>,
     ready: VecDeque<Frame>,
     fresh: Vec<Frame>,
     /// Frames made so far, and how many there will be once that is known.
@@ -184,15 +209,28 @@ impl Run {
     pub fn fill(&self, to: &mut [Frame], heard: u64) -> bool {
         let mut work = self.work.lock().unwrap();
         while work.ready.len() < to.len() { work.make(&self.talk) }
+        let mut gain = work.gain;
         let new = work.ready.drain(..to.len());
-        to.iter_mut().zip(new).for_each(|(to, new)| *to = new);
+        let (goal, step) = (self.talk().gain, 1.0 / (FADE * self.rate as f32));
+        for (to, new) in to.iter_mut().zip(new) {
+            gain += (goal - gain).clamp(-step, step);
+            *to = new.map(|x| x * gain);
+        }
+        work.gain = gain;
         let mut t = self.talk();
         (t.heard, t.when) = (heard, Instant::now());
-        while t.marks.get(1).is_some_and(|m| m.frame <= heard) { t.marks.pop_front(); }
+        let mut turned = false;
+        while t.marks.get(1).is_some_and(|m| m.frame <= heard) {
+            let Some(old) = t.marks.pop_front() else { break };
+            // Only a loop makes the music go on somewhere else. A place that changes by less than this is a rounding.
+            let next = old.at + (t.marks[0].frame - old.frame) as f64 * old.speed;
+            turned |= (t.marks[0].at - next).abs() > 0.1 * f64::from(self.rate);
+        }
+        t.turned |= turned;
         let done = work.last.is_some_and(|last| heard >= last);
         t.over = done && !t.stop;
-        let waits = work.waits();
-        let news = t.over || std::mem::replace(&mut t.waits, waits) != waits;
+        let waits = work.volume == 0.0 && work.short();
+        let news = t.over || turned || std::mem::replace(&mut t.waits, waits) != waits;
         drop(t);
         if news { (self.news)() }
         !done
@@ -205,16 +243,54 @@ impl Run {
 }
 
 impl Work {
-    /// What is here of the song is used up.
-    fn waits(&mut self) -> bool { !self.music.has((self.at + MARGIN * f64::from(self.stretch.rate())) as i64) && self.volume == 0.0 }
+    /// What is here of the song is nearly used up, or the music is about to go to a place that isn't here.
+    fn short(&mut self) -> bool {
+        let margin = MARGIN * f64::from(self.stretch.rate());
+        let next = self.at + margin;
+        let Some(seam) = self.seam.as_ref().filter(|s| next >= s.to as f64) else { return !self.music.has(next as i64) };
+        !self.music.has(seam.to - 1) || !self.music.has(seam.from + margin as i64)
+    }
+
+    /// Where the music goes back from now on. A loop that was just changed is entered as soon as possible, but someone who
+    /// jumped past its end wants to hear what is there.
+    fn aim(&mut self, looped: Loop, changed: bool) -> Seam {
+        let rate = f64::from(self.stretch.rate());
+        let to = looped.end(self.len / rate) * rate;
+        let from = (looped.from * rate).min(self.len - SHORT * rate).max(0.0);
+        // The sound has to fade out first when its start isn't here yet.
+        let soon = if self.music.has((from + MARGIN * rate) as i64) { self.soon() } else { self.at + MARGIN * rate };
+        let inside = self.at < to && (self.at >= from || !changed);
+        Seam::new(from, if inside { to.max(soon) } else if changed { soon } else { self.len }, self.stretch.longest())
+    }
+
+    /// The first place where the music can still go back.
+    fn soon(&self) -> f64 { self.stretch.front() + Seam::mix(self.stretch.longest()) as f64 }
+
+    /// Follows a change of the loop, unless the music is on its way back right now.
+    fn follow(&mut self, looped: Option<Loop>) {
+        if looped == self.looped || self.seam.as_ref().is_some_and(|s| self.soon() > s.to as f64) { return }
+        self.looped = looped;
+        self.seam = looped.map(|l| self.aim(l, self.made > 0));
+    }
 
     /// Adds a bit of sound to `ready`.
     fn make(&mut self, talk: &Mutex<Talk>) {
         let rate = self.stretch.rate();
-        let short = !self.music.has((self.at + MARGIN * f64::from(rate)) as i64);
+        let looped = talk.lock().unwrap().looped;
+        self.follow(looped);
+        let mut short = self.short();
+        if short && self.volume == 0.0 && let Some(from) = self.seam.as_ref().filter(|s| self.at + MARGIN * f64::from(rate) >= s.to as f64).map(|s| s.from as f64) {
+            // What comes next isn't here yet, so the wait is over there.
+            self.at = from;
+            self.stretch.seek(from);
+            self.seam = self.looped.map(|l| self.aim(l, false));
+            short = self.short();
+        }
+        // While the end of a loop runs into its start, the place is counted from the start already.
+        let over = self.seam.as_ref().filter(|s| self.at >= s.to as f64).map_or(0.0, Seam::back);
         let mut t = talk.lock().unwrap();
-        if self.at >= self.len || t.stop && self.volume == 0.0 { self.last.get_or_insert(self.made); }
-        let mut mark = Mark { frame: self.made, at: self.at, speed: 0.0, volume: self.volume };
+        if self.seam.is_none() && self.at >= self.len || t.stop && self.volume == 0.0 { self.last.get_or_insert(self.made); }
+        let mut mark = Mark { frame: self.made, at: self.at - over, speed: 0.0, volume: self.volume };
         self.fresh.clear();
         if self.last.is_some() || short && self.volume == 0.0 {
             self.fresh.resize(256, [0.0; 2]);
@@ -233,8 +309,15 @@ impl Work {
             let volume = if t.stop || short { 0.0 } else { t.volume };
             // The app may look at the time while this works.
             drop(t);
-            let music = &mut self.music;
-            self.at = self.stretch.next(tune, &mut |from, to| music.read(from, to), &mut self.fresh);
+            let (music, seam) = (&mut self.music, &mut self.seam);
+            self.at = self.stretch.next(tune, &mut |from, to| match seam { Some(seam) => seam.read(music, from, to), None => music.read(from, to) }, &mut self.fresh);
+            if let Some(back) = self.seam.as_ref().filter(|s| self.stretch.back() >= s.to as f64).map(Seam::back) {
+                self.stretch.renumber(-back);
+                self.at -= back;
+                // The first way in may have been another one than the loop's own end.
+                let next = self.looped.map(|l| self.aim(l, false));
+                if next.as_ref().map(|s| s.to) != self.seam.as_ref().map(|s| s.to) { self.seam = next }
+            }
             for frame in &mut self.fresh {
                 self.volume += (volume - self.volume).clamp(-1.0 / (FADE * rate), 1.0 / (FADE * rate));
                 *frame = frame.map(|x| x * self.volume);
@@ -433,6 +516,214 @@ mod tests {
         assert!(p.is_steady());
         close(p.time(), at + (out.heard() - frames) as f64 / 44100.0 - 0.02, 0.005);
         assert!(out.step() < steepest(NORMAL), "a click of {}", out.step());
+    }
+
+    fn part(from: f64, to: f64) -> Option<Loop> { Some(Loop { from, to: Some(to) }) }
+
+    /// The place of a loop from `from` to `to` after `heard` seconds of music since it began at `from`.
+    fn around(from: f64, to: f64, heard: f64) -> f64 { from + heard % (to - from) }
+
+    #[test]
+    fn a_loop_goes_around_without_a_gap_at_any_pitch_and_speed() {
+        let (sound, _) = stairs(|all| all);
+        for (semitones, speed) in [(0, 1.0), (7, 1.0), (0, 0.5), (-4, 2.0), (3, 1.5)] {
+            let mut p = player(&sound);
+            p.set_tune(tune(semitones, speed));
+            // From the middle of one tone to the middle of the next but one: 420 Hz, 480 Hz, 540 Hz.
+            p.set_loop(part(2.5, 4.5));
+            p.seek(2.5);
+            let mut out = Speaker::new(&mut p);
+            let mut clicks = 0.0f32;
+            for around_now in 0..6 {
+                for (at, hz) in [(0.25, 420.0), (1.0, 480.0), (1.75, 540.0)] {
+                    let at = (f64::from(around_now) * 2.0 + at) / speed;
+                    out.listen(at + 0.2 / speed + 0.1 - out.sound.len() as f64 / 44100.0);
+                    close(out.tone(at - 0.12 / speed, at + 0.12 / speed), hz * tune(semitones, 1.0).pitch, 1.5);
+                    close(p.time(), around(2.5, 4.5, out.heard() as f64 / 44100.0 * speed), 0.08 * speed);
+                    // Told once each time around, for the time line of the system.
+                    assert_eq!((p.turned(), p.turned()), (around_now > 0 && hz == 420.0, false), "time {around_now} around at {hz} Hz, {semitones} {speed}");
+                }
+                assert_eq!(p.state(), PlayerState::Playing);
+                if around_now == 0 { continue }
+                // No hole and no click where the end meets the start.
+                let turn = (f64::from(around_now) * 2.0 / speed * 44100.0) as usize;
+                let seam = &out.sound[turn - 2000..turn + 2000];
+                assert!(seam.chunks(400).all(|w| w.iter().any(|f| f[0].abs() > 0.1)), "a hole at {semitones} {speed}");
+                clicks = clicks.max(step(seam));
+            }
+            assert!(clicks < steepest(tune(semitones, 1.0)) * 1.3, "a click of {clicks} at {semitones} {speed}");
+        }
+    }
+
+    /// Tones of a second each, as in the fixtures, at a rate only studios use.
+    fn studio() -> std::fs::File {
+        use std::io::{Seek, Write};
+        let rate = 192_000u32;
+        let sound: Vec<u8> = (0..rate * 4).flat_map(|i| {
+            let hz = f64::from(300 + 60 * (i / rate));
+            (((f64::from(i) / f64::from(rate) * hz * std::f64::consts::TAU).sin() * 16000.0) as i16).to_le_bytes()
+        }).collect();
+        let path = std::env::temp_dir().join(format!("acomusic-studio-{}.wav", std::process::id()));
+        let mut file = std::fs::File::options().read(true).write(true).create(true).truncate(true).open(&path).unwrap();
+        // It lives on until it is closed.
+        std::fs::remove_file(path).ok();
+        file.write_all(&[b"RIFF", &(sound.len() as u32 + 36).to_le_bytes()[..], b"WAVEfmt ", &16u32.to_le_bytes(), &[1, 0, 1, 0], &rate.to_le_bytes(), &(rate * 2).to_le_bytes(), &[2, 0, 16, 0], b"data", &(sound.len() as u32).to_le_bytes(), &sound].concat()).unwrap();
+        file.rewind().unwrap();
+        file
+    }
+
+    #[test]
+    fn a_loop_and_the_volume_work_in_every_kind_of_file() {
+        let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/folder");
+        let mut files: Vec<_> = ["1 cbr.mp3", "2 vbr.mp3", "10 bare.mp3", "Disc/aac.m4a", "Disc/adts.aac", "Disc/flac.flac", "Disc/vorbis.ogg", "Disc/opus.opus", "Disc/deep/16.wav", "Disc/deep/float.wav", "Disc/deep/24.aiff"]
+            .into_iter().map(|name| (name, std::fs::File::open(format!("{folder}/{name}")).unwrap())).collect();
+        files.push(("192 kHz.wav", studio()));
+        for (name, file) in files {
+            let mut p = player(&Sound::local(file, name, None).unwrap());
+            let rate = f64::from(p.file.rate());
+            p.set_gain(0.25);
+            p.set_loop(part(1.5, 2.5));
+            p.seek(1.5);
+            let run = p.run().unwrap();
+            let mut sound: Vec<Frame> = vec![];
+            while sound.len() < (5.0 * rate) as usize {
+                let mut new = [[0.0; 2]; 512];
+                assert!(run.fill(&mut new, sound.len() as u64), "{name} ended");
+                sound.extend(new);
+            }
+            for round in 0..4 {
+                for (at, hz) in [(0.25, 360.0), (0.75, 420.0)] {
+                    let at = f64::from(round) + at;
+                    let sound = &sound[((at - 0.1) * rate) as usize..((at + 0.1) * rate) as usize];
+                    close(tone(sound, rate), hz, 2.0);
+                    let loud = sound.iter().fold(0.0f32, |a, f| a.max(f[0].abs()));
+                    assert!((0.1..0.2).contains(&loud), "{name} is {loud} loud");
+                }
+                // No hole where it goes back.
+                let turn = (f64::from(round + 1) * rate) as usize;
+                let near = (0.05 * rate) as usize;
+                assert!(sound[turn - near..turn + near].chunks(near / 5).all(|w| w.iter().any(|f| f[0].abs() > 0.04)), "a hole in {name}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_loop_to_the_end_of_the_song_never_ends_until_it_is_off() {
+        let (sound, _) = stairs(|all| all);
+        let mut p = player(&sound);
+        p.set_loop(Some(Loop { from: 8.0, to: None }));
+        p.seek(8.5);
+        let mut out = Speaker::new(&mut p);
+        out.listen(4.7);
+        assert!(!out.over && p.state() == PlayerState::Playing);
+        close(p.time(), 8.1, 0.06);
+        p.set_loop(None);
+        out.listen(20.0);
+        assert!(out.over && p.state() == PlayerState::Ended);
+        close(out.heard() as f64 / 44100.0, 5.5, 0.05);
+    }
+
+    #[test]
+    fn a_changed_loop_is_entered_at_once_but_a_jump_past_it_is_respected() {
+        let (sound, _) = stairs(|all| all);
+        // Set while the music is behind it, before it, right at its end, and in it.
+        for (at, from, to, soon) in [(6.0, 1.0, 3.0, true), (0.2, 4.0, 6.0, true), (3.0, 1.0, 3.45, true), (3.0, 4.0, 6.0, true), (2.0, 1.0, 4.0, false)] {
+            let mut p = player(&sound);
+            p.seek(at);
+            let mut out = Speaker::new(&mut p);
+            out.listen(0.5);
+            p.set_loop(part(from, to));
+            out.listen(0.5);
+            let there = p.time();
+            assert_eq!((from..from + 0.6).contains(&there), soon, "set at {at}: {there}");
+            // The system's time line would be wrong from there on.
+            assert_eq!(p.turned(), soon, "set at {at}");
+            assert!((from..to).contains(&there) && out.step() < steepest(NORMAL) * 1.3, "{there}, a step of {}", out.step());
+            out.listen(3.0);
+            assert!((from..to).contains(&p.time()), "{}", p.time());
+        }
+        // Behind it because someone went there: that is heard, and then the loop.
+        let mut p = player(&sound);
+        p.set_loop(part(1.0, 3.0));
+        p.seek(7.0);
+        let mut out = Speaker::new(&mut p);
+        out.listen(1.5);
+        close(p.time(), 8.4, 0.06);
+        out.listen(1.6);
+        assert!((1.0..3.0).contains(&p.time()), "{}", p.time());
+        // Before it: the music runs into it.
+        p.seek(0.0);
+        let mut out = Speaker::new(&mut p);
+        out.listen(3.5);
+        close(p.time(), 1.4, 0.06);
+    }
+
+    #[test]
+    fn pitch_and_speed_change_in_the_middle_of_a_loop() {
+        let (sound, _) = stairs(|all| all);
+        let mut p = player(&sound);
+        p.set_loop(part(2.0, 2.5));
+        p.seek(2.0);
+        let mut out = Speaker::new(&mut p);
+        for i in 0..80 {
+            p.set_tune(tune(i % 15 - 7, 1.0 + f64::from(i % 15 - 7) / 14.0));
+            out.listen(0.07);
+            let at = p.time();
+            assert!((1.95..2.65).contains(&at), "{at}");
+        }
+        assert!(out.sound[4410..].chunks(882).all(|w| w.iter().any(|f| f[0].abs() > 0.05)), "a hole");
+        assert!(out.step() < steepest(tune(7, 1.0)) * 1.3, "a click of {}", out.step());
+    }
+
+    #[test]
+    fn a_loop_that_isnt_here_yet_waits_at_its_start() {
+        let (sound, piece) = stairs(|all| all / 2);
+        let mut p = player(&sound);
+        let mut out = Speaker::new(&mut p);
+        out.listen(0.5);
+        p.set_loop(part(7.0, 8.0));
+        out.listen(1.0);
+        assert_eq!((p.state(), p.time()), (PlayerState::Loading, 7.0));
+        assert!(sound.grow(&Piece { have: piece.bytes, ..piece }));
+        out.listen(2.6);
+        assert_eq!(p.state(), PlayerState::Playing);
+        close(p.time(), 7.5, 0.06);
+        // A loop in what is here needs nothing of what isn't.
+        let (sound, _) = stairs(|all| all / 2);
+        let mut p = player(&sound);
+        p.set_loop(part(1.0, 2.0));
+        let mut out = Speaker::new(&mut p);
+        out.listen(5.1);
+        assert_eq!(p.state(), PlayerState::Playing);
+        close(p.time(), 2.0, 1.0);
+    }
+
+    #[test]
+    fn the_volume_lies_on_top_of_the_fades() {
+        let (sound, _) = stairs(|all| all);
+        let mut p = player(&sound);
+        p.set_gain(0.25);
+        let mut out = Speaker::new(&mut p);
+        out.listen(0.5);
+        let loud = |out: &Speaker| out.sound[out.sound.len() - 4410..].iter().fold(0.0f32, |a, f| a.max(f[0].abs()));
+        let quiet = loud(&out);
+        // A fade between players ends where the volume is, and tells of itself alone.
+        p.set_volume(0.0);
+        out.listen(0.4);
+        assert_eq!((loud(&out), p.volume()), (0.0, 0.0));
+        p.set_volume(1.0);
+        out.listen(0.4);
+        assert!((loud(&out) - quiet).abs() < 0.02 && p.volume() == 1.0);
+        p.set_gain(1.0);
+        out.listen(0.4);
+        assert!((loud(&out) - quiet * 4.0).abs() < 0.06, "{} and {quiet}", loud(&out));
+        assert!(out.step() < steepest(NORMAL), "a click of {}", out.step());
+        // It holds after a jump too, from the first sample on.
+        p.set_gain(0.0);
+        p.seek(3.0);
+        let mut out = Speaker::new(&mut p);
+        out.listen(0.5);
+        assert_eq!(loud(&out), 0.0);
     }
 
     #[test]

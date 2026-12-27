@@ -199,6 +199,12 @@ fn files() -> Vec<Song> {
     songs
 }
 
+/// A loop around where the music is.
+fn looped(s: &mut App, semitones: i64, percent: i64) {
+    tune(s, semitones, percent);
+    s.set_loop(Some(crate::ab::Loop { from: 62.0, to: Some(83.4) }));
+}
+
 const DOWN: &str = "can't reach YouTube";
 
 pub const ALL: &[(&str, fn(&mut App))] = &[
@@ -291,7 +297,7 @@ pub const ALL: &[(&str, fn(&mut App))] = &[
     ("tune-on", |s| tune(s, 3, 125)),
     ("tune-type", |s| {
         tune(s, -3, 85);
-        crate::tune::type_in(s, crate::tune::Dial::Speed);
+        crate::tune::type_in(s, crate::tune::Field::Dial(crate::tune::Dial::Speed));
     }),
     ("tune-cover", |s| {
         tune(s, 3, 125);
@@ -299,6 +305,20 @@ pub const ALL: &[(&str, fn(&mut App))] = &[
     }),
     ("tune-bar", |s| {
         tune(s, 3, 125);
+        s.open = false;
+    }),
+    ("loop", |s| looped(s, 0, 100)),
+    ("loop-tune", |s| looped(s, 3, 125)),
+    ("loop-type", |s| {
+        looped(s, 0, 100);
+        crate::tune::type_in(s, crate::tune::Field::Loop(crate::ab::End::To));
+    }),
+    ("loop-cover", |s| {
+        looped(s, 3, 125);
+        s.side = Side::Cover;
+    }),
+    ("loop-bar", |s| {
+        looped(s, 0, 100);
         s.open = false;
     }),
     ("queue", |s| {

@@ -49,6 +49,17 @@ impl Default for Tune {
     fn default() -> Tune { Tune { semitones: 0, percent: 100 } }
 }
 
+/// How loud the user wants it, from 0 to 100. Muting keeps the level.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Volume {
+    pub level: i64,
+    pub muted: bool,
+}
+
+impl Default for Volume {
+    fn default() -> Volume { Volume { level: 100, muted: false } }
+}
+
 #[derive(Clone, Default)]
 pub struct Album {
     pub id: u64,
@@ -156,6 +167,7 @@ pub struct Library {
     pub discord: bool,
     /// Lyrics are also written in Latin letters.
     pub roman: bool,
+    pub volume: Volume,
 }
 
 #[derive(Clone, Default)]
@@ -407,6 +419,7 @@ pub enum Change {
     Discord(bool),
     /// Whether lyrics are also written in Latin letters.
     Roman(bool),
+    Volume(Volume),
     CreateAlbum(String),
     RenameAlbum(u64, String),
     DeleteAlbum(u64),
@@ -469,6 +482,7 @@ impl Change {
             Change::Tune(t) => json!({ "op": "set_tune", "tune": json!({ "semitones": t.semitones, "percent": t.percent }) }),
             Change::Discord(on) => json!({ "op": "set_discord", "on": *on }),
             Change::Roman(on) => json!({ "op": "set_roman", "on": *on }),
+            Change::Volume(v) => json!({ "op": "set_volume", "volume": json!({ "level": v.level, "muted": v.muted }) }),
             Change::CreateAlbum(title) => json!({ "op": "create_album", "title": title.as_str() }),
             Change::RenameAlbum(id, title) => json!({ "op": "rename_album", "id": *id, "title": title.as_str() }),
             Change::DeleteAlbum(id) => json!({ "op": "delete_album", "id": *id }),
@@ -519,6 +533,7 @@ pub fn apply(change: &Change) -> Result<(Library, bool), Trouble> {
                 cut: yes(a, "cut"),
             })),
             searches: list(state.get("searches")?, |q| Some(q.as_str()?.to_owned())),
+            volume: { let v = state.get("volume")?; Volume { level: v.get("level")?.as_i64()?, muted: yes(v, "muted") } },
             tune: { let t = state.get("tune")?; Tune { semitones: t.get("semitones")?.as_i64()?, percent: t.get("percent")?.as_i64()? } },
             discord: yes(state, "discord"),
             roman: yes(state, "roman"),

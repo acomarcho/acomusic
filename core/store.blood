@@ -20,6 +20,7 @@ pub struct State {
     pub discord: bool = false
     /// Lyrics are also written in Latin letters.
     pub roman: bool = false
+    pub volume: Volume = Volume {}
 }
 
 const SEARCHES_MAX: u64 = 6

@@ -1,9 +1,9 @@
 //! The screens. One layout that adapts: icons run down the side on wide windows and along the
 //! bottom on phones.
 
-use crate::core::{Album, Change, Repeat, Song, Source, Tune};
+use crate::core::{Album, Change, Repeat, Song, Source};
 use crate::ui::*;
-use crate::{App, Load, Page, Sheet, Side, albums, icons, local, tune};
+use crate::{App, Load, Page, Sheet, Side, ab, albums, icons, local, tune, volume};
 use rune::{BackGestureEvent, Cx, Drag, El, GrowthSpec, Icon, Phase, ScrollSpec, Tx, col, el, icon, row, text};
 
 mod found;
@@ -78,6 +78,7 @@ pub fn root(s: &App, cx: &mut Cx<App>) -> El {
         .children(handle(&f))
         .child(body.pt(f.safe[0]).pr(f.safe[1]).pb(f.safe[2]).pl(f.safe[3]));
     if s.open && playing { root = root.child(now_playing(s, &f)) }
+    if s.sheet == Sheet::None { root = root.children(volume::slider(s, f.t)) }
     if let Sheet::AddTo(song) = &s.sheet { root = root.child(add_to(s, &f, song)) }
     if let Some((words, _)) = &s.notice { root = root.child(notice(&f, words, playing, s.open)) }
     if s.closing.is_some() {
@@ -617,10 +618,9 @@ fn transport(s: &App, f: &Frame, prefix: &str) -> El {
         }))
 }
 
-/// Has its dot whenever the music doesn't play as it was made.
 fn tune_button(s: &App, f: &Frame, key: &str) -> El {
-    let on = s.library.tune != Tune::default();
-    let button = button(f.t, key, "Pitch and speed", &icons::TUNE, on || s.open && s.side == Side::Tune);
+    let on = tune::is_changed(s);
+    let button = button(f.t, key, "Pitch, speed and loop", &icons::TUNE, on || s.open && s.side == Side::Tune);
     if on { button.child(dot(f.t)) } else { button }
 }
 
@@ -633,6 +633,13 @@ pub fn position(s: &App) -> f64 {
 pub fn scrubber(s: &App, t: Theme, key: &str) -> El {
     let (now, all) = (position(s), s.playback.duration());
     let part = if all > 0.0 { (now / all).clamp(0.0, 1.0) as f32 } else { 0.0 };
+    // The part that repeats is a bit brighter, with a thin line at both ends that also shows where the music has been.
+    let mark = ab::shown(s).filter(|_| all > 0.0).map(|l| {
+        let (from, to) = ((l.from / all).min(1.0) as f32, (l.end(all) / all) as f32);
+        let end = || el().size(HAIR, M).fill(t.dim);
+        row().absolute(0.0, (LINE - M) / 2.0).w_full().h(M).center_y().child(el().w_frac(from))
+            .child(row().h(M).w_frac(to - from).center_y().child(end()).child(el().h(LINE).grow(1.0).min_w(0.0).fill(t.faint)).child(end()))
+    });
     el().key(key.to_owned()).role("slider").label("Position").range_value(now, 0.0, all.max(1.0))
         .w_full().h(L).center_y()
         .on_drag(|s: &mut App, d: &mut Drag, tx: &mut Tx| {
@@ -643,7 +650,7 @@ pub fn scrubber(s: &App, t: Theme, key: &str) -> El {
             if d.phase == Phase::Up && !d.cancelled() { s.seek(to) }
             tx.instant();
         })
-        .child(track(t).child(el().h(LINE).w_frac(part).radius(LINE / 2.0).fill(t.text)))
+        .child(track(t).children(mark).child(el().h(LINE).w_frac(part).radius(LINE / 2.0).fill(t.text)))
 }
 
 fn bar_wide(s: &App, f: &Frame) -> El {
@@ -657,7 +664,7 @@ fn bar_wide(s: &App, f: &Frame) -> El {
     let middle = row().grow(1.0).min_w(0.0).gap(M).center_y()
         .child(clock(position(s))).child(scrubber(s, f.t, "bar-seek").shrink().min_w(0.0)).child(clock(s.playback.duration().ceil()));
     row().key("bar").w_full().h(BAR).px(L).gap(XL).center_y().border_sides([1.0, 0.0, 0.0, 0.0], f.t.line)
-        .child(left).child(transport(s, f, "bar")).child(middle.child(tune_button(s, f, "bar-tune").mr(-EDGE).on_press(|s: &mut App| {
+        .child(left).child(transport(s, f, "bar")).child(middle.children((f.width >= SPACIOUS).then(|| volume::button(s, f.t, volume::BAR)).flatten()).child(tune_button(s, f, "bar-tune").mr(-EDGE).on_press(|s: &mut App| {
             s.side = Side::Tune;
             s.open = true;
         })))
@@ -671,16 +678,18 @@ fn bar_small(s: &App, f: &Frame) -> El {
         row().key("bar").w_full().h(ROW).pl(S).pr(S).gap(M).center_y().radius(RADIUS).fill(f.t.raised)
             .role("button").label("Now playing")
             .child(cover(f.t, art.as_ref(), COVER)).child(names(f.t, &song.title, &song.artist))
-            .children((s.library.tune != Tune::default()).then(|| icon(&icons::TUNE, M).color(f.t.dim)))
+            .children(tune::is_changed(s).then(|| icon(&icons::TUNE, M).color(f.t.dim)))
             .child(button(f.t, "bar-play", label, i, !s.playback.is_loading()).on_press(|s: &mut App| s.toggle()))
             .on_press(|s: &mut App| s.open = true),
     )
 }
 
-/// Lower than any window on a Mac.
-const LOW: f32 = 560.0;
+/// Where the bar has room for the volume beside a position line one can still aim at. The open player always has it.
+const SPACIOUS: f32 = 900.0;
+/// What a window needs to show the whole panel beside the cover.
+const LOW: f32 = 620.0;
 /// Where a phone has room to spare around the sliders.
-const TALL: f32 = 800.0;
+const TALL: f32 = 880.0;
 
 fn now_playing(s: &App, f: &Frame) -> El {
     let Some(song) = s.song() else { return el() };
@@ -690,6 +699,7 @@ fn now_playing(s: &App, f: &Frame) -> El {
         .child(row().gap(S)
             .child(toggle(f.t, "queue", "Queue", &icons::QUEUE, s.side == Side::Queue).on_press(|s: &mut App| s.show(Side::Queue)))
             .child(tune_button(s, f, "tune").on_press(|s: &mut App| s.show(Side::Tune)))
+            .children(volume::button(s, f.t, volume::OPEN))
             // A file of the user's own is on this device already.
             .children((!local::is_local(&song.id)).then(|| {
                 let (song, on) = (song.clone(), s.is_kept(&song.id));
@@ -709,7 +719,7 @@ fn now_playing(s: &App, f: &Frame) -> El {
     // What the header, controls and gaps leave for the cover.
     let free = (f.height - f.safe[0] - f.safe[2] - 320.0).clamp(120.0, CARD);
     // Beside the cover the panel is short, so it starts level with it. A phone on its side is too low for that.
-    let level = f.wide && s.side == Side::Tune && f.height >= LOW;
+    let level = f.wide && s.side == Side::Tune && f.height - f.safe[0] - f.safe[2] >= LOW;
     // Beside the cover a view starts at the column's edge. On a phone it lines up with the controls below.
     let edge = if f.wide { 0.0 } else { side };
     // Each view has its own key, so one fades into the other. Everything around it keeps its place in the tree in every
@@ -861,7 +871,7 @@ mod tests {
         // A text may end somewhere else once something appears beside it, so only where it begins counts.
         let find = |all: &[ElementInfo], part: &str| all.iter().filter_map(|e| match (&e.key, &e.text) {
             (Some(key), _) if key == part => Some((e.opacity, e.rect)),
-            (None, Some(text)) if text == part && !e.path.contains("/rows/") => Some((e.opacity, [e.rect[0], e.rect[1], 0.0, 0.0])),
+            (None, Some(text)) if text == part && !e.path.contains("/rows/") && !e.path.contains("/loop-") => Some((e.opacity, [e.rect[0], e.rect[1], 0.0, 0.0])),
             _ => None,
         }).collect::<Vec<_>>();
         let all = rt.elements();
@@ -888,7 +898,7 @@ mod tests {
         for size in SIZES {
             for changed in [false, true] {
                 let (mut app, _one) = queued(size);
-                if changed { app.library.tune = Tune { semitones: 3, percent: 100 } }
+                if changed { app.library.tune = crate::core::Tune { semitones: 3, percent: 100 } }
                 app.open = true;
                 let (title, artist) = (app.library.queue[0].title.clone(), app.library.queue[0].artist.clone());
                 let parts = ["close", "queue", "tune", "keep", "add", &*title, &*artist, "seek", "0:00", "now-repeat", "now-prev", "now-play", "now-next", "now-lyrics"];

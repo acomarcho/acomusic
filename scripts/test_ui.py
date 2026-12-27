@@ -69,7 +69,7 @@ class Run:
 
     def controls(self):
         """All that can be pressed, dragged or typed in, as {path: rect}."""
-        return {e["path"]: e["rect"] for e in self.all if e["focusable"] or e.get("role") in ("button", "tab", "checkbox", "slider", "textbox")}
+        return {e["path"]: e["rect"] for e in self.all if e["focusable"] or e.get("role") in ("button", "tab", "checkbox", "slider", "textbox") or e.get("key") == "loop-line"}
 
 
 def words(id, line="line"):
@@ -410,6 +410,93 @@ def back_to_normal_and_kept_for_the_next_song():
     r = run("tune-on", "now-next", "close", "nav-library", "album-3", "play-album")
     assert tune(r) == (3, 125) and r.queue == r.albums["Late night"]
 
+def looped(r):
+    """What the loop's two values and its summary say, or None when it is off."""
+    if not r.box("loop-off"): return None
+    return tuple(next(e["label"].split()[2].rstrip(",") for e in r.all if e.get("key") == f"loop-{end}-value") for end in ("from", "to"))
+
+def a_loop_is_set_by_ear_by_hand_and_by_typing():
+    # The song is 175 s long. Its line has 324 points between the two letters on a desktop.
+    assert looped(run("tune")) is None and "loop-off" not in run("tune").words
+    # By ear: the start where the music is, and then the end, which begins it again.
+    r = run("tune", ("drag", "seek", 40), "loop-from-here", ("drag", "seek", 80), "loop-to-here")
+    start, end = looped(r)
+    assert "0:00" < start < end < "2:56", (start, end)
+    assert start.split(".")[0] in [e.get("text") for e in r.all if "/loop-" not in e["path"]], start
+    # By hand.
+    a, b = looped(run("tune", ("drag", "loop-from-slider", 60)))
+    assert a != "0:00" and b == "2:56", (a, b)
+    a, b = looped(run("loop", ("drag", "loop-to-slider", 60)))
+    assert a == "1:02" and b > "1:30", (a, b)
+    # By typing, in either order.
+    r = run("tune", "loop-from-value", ("type", "1:23"), ("key", "Enter"), "loop-to-value", ("type", "1:40.5"), ("key", "Enter"))
+    assert looped(r) == ("1:23", "1:40.5"), looped(r)
+    # Leaving the box takes the value too, Escape doesn't, and nonsense changes nothing.
+    assert looped(run("loop", "loop-from-value", ("type", "70"), "loop-to-value", ("key", "Escape"))) == ("1:10", "1:23.4")
+    assert looped(run("loop", "loop-to-value", ("type", "2:00"), ("key", "Escape"))) == ("1:02", "1:23.4")
+    for typed in "soon", "-3", "1:2:3:4":
+        assert looped(run("loop", "loop-to-value", ("type", typed), ("key", "Enter"))) == ("1:02", "1:23.4"), typed
+
+def a_loop_always_makes_sense():
+    typed = lambda end, what: looped(run("loop", f"loop-{end}-value", ("type", what), ("key", "Enter")))
+    # A start after the end, an end before the start, too short, and further than the song goes.
+    assert typed("from", "1:50") == ("1:50", "2:56")
+    assert typed("to", "0:30") == ("0:00", "0:30")
+    assert typed("to", "1:02.1") == ("1:01.6", "1:02.1")
+    assert typed("to", "9:00") == ("1:02", "2:56")
+    assert typed("from", "9:00") == ("2:55.5", "2:56")
+    r = run("loop", ("focus", "loop-from-slider"), ("key", "ArrowRight"), ("key", "ArrowRight"), ("focus", "loop-to-slider"), ("key", "ArrowLeft"))
+    assert looped(r) == ("1:04", "1:22.4"), looped(r)
+    r = run("loop", ("focus", "loop-to-slider"), ("key", "Home"))
+    assert looped(r) == ("1:02", "1:02.5"), looped(r)
+
+def a_loop_goes_with_its_song_or_when_it_is_off():
+    assert looped(run("loop", "now-next")) is None
+    assert looped(run("loop", "loop-off")) is None and looped(run("loop", "tune-reset")) is None
+    # Neither pitch nor speed goes with it.
+    r = run("loop-tune", "loop-off")
+    assert looped(r) is None and tune(r) == (3, 125)
+    assert looped(run("loop-tune", "speed-up", ("drag", "seek", 100), "now-play")) == ("1:02", "1:23.4")
+    # It shows beside the artist when the panel is closed.
+    assert "1:02\u20131:23" in run("loop-cover").words and "\u2013" not in run("loop-cover", "tune", "loop-off", "tune").words
+
+def loudness(scene, *steps):
+    """The volume after these steps. It is saved at once when the player opens or closes, which needs no real clock."""
+    r = run(scene, *steps, "bar-song" if scene == "playing" else ("key", "Escape"))
+    return r.lib["volume"]["level"], r.lib["volume"]["muted"]
+
+def the_volume_slider_comes_and_goes():
+    away = {"type": "move", "x": 400, "y": 300}
+    for scene, key in ("playing", "bar-volume"), ("now", "volume"):
+        over = {"type": "move", "key": key}
+        assert not run(scene).box("volume-card")
+        x, y, w, h = run(scene, over).box("volume-card")
+        assert x >= 0 and y >= 0 and x + w <= 1080 and y + h <= 760
+        # Dragged from its middle.
+        assert 25 <= loudness(scene, over, ("drag", "volume-slider", -28))[0] <= 35
+    # From the button onto the slider, and there it stays. Only a real clock takes it away.
+    on = {"type": "move", "key": "bar-volume"}, {"type": "move", "key": "volume-slider"}
+    assert run("playing", *on, ("wait", 2), live=True).box("volume-card")
+    assert not run("playing", *on, away, ("wait", 2), live=True).box("volume-card")
+
+def the_volume_has_a_wheel_keys_and_mute():
+    for scene, key in ("playing", "bar-volume"), ("now", "volume"):
+        after = partial(loudness, scene)
+        wheel = lambda dy: {"type": "wheel", "key": key, "dy": dy}
+        assert after(key) == (100, True) and after(key, key) == (100, False)
+        # Less than one hundredth adds up.
+        assert after(*[wheel(-15)] * 3) == (85, False) and after(*[wheel(-2)] * 3) == (98, False)
+        assert after(("focus", key), ("key", "ArrowDown"), ("key", "ArrowLeft"), ("key", "ArrowUp")) == (95, False)
+        # Muted, only turning it up brings the sound back.
+        muted = ("focus", key), ("key", "ArrowDown"), key
+        assert after(*muted, ("key", "ArrowDown"), wheel(0), wheel(-30)) == (95, True)
+        assert after(*muted, ("key", "ArrowUp")) == (100, False)
+        # A press on nothing brings some back.
+        assert after(("focus", key), ("key", "Home")) == (0, False) and after(("focus", key), ("key", "Home"), key) == (50, False)
+    # The next song is as loud, and it is saved even when the pointer stays.
+    r = run("playing", "bar-next", {"type": "wheel", "key": "bar-volume", "dy": -15}, "bar-volume", ("wait", 2), live=True)
+    assert r.lib["volume"] == {"level": 95, "muted": True}, r.lib["volume"]
+
 WIDE, PHONE = "1080x760", "390x844"
 
 def holes(r, layer):
@@ -631,8 +718,9 @@ def blank_pages_lead_on():
     assert r.asked[0]["query"] == "nujabes" and r.count == 20, r.asked
 
 def every_icon_button_has_a_tooltip():
-    for scene in "recent", "results", "visit", "artist", "library", "export", "album", "folder", "folder-now", "offline", "history", "now", "queue", "roman", "roman-failed", "tune-on", "tune-type":
-        icons = [e for e in json.loads(run(scene).words)["elements"] if e.get("role") == "button" and e["rect"][2:] == [44, 44]]
+    for scene in "recent", "results", "visit", "artist", "library", "export", "album", "folder", "folder-now", "offline", "history", "now", "queue", "roman", "roman-failed", "tune-on", "tune-type", "loop":
+        icons = [e for e in json.loads(run(scene).words)["elements"] if e.get("role") == "button" and e["rect"][2:] == [44, 44] and e["key"] not in ("volume", "bar-volume")]
+        # The volume has its slider instead.
         assert len(icons) > 2 and all(e.get("help") for e in icons), (scene, [e["path"] for e in icons if not e.get("help")])
 
 def together(*jobs):
@@ -1034,6 +1122,8 @@ CASES = [latin_letters_keep_the_place_in_the_song, japanese_waits_for_its_readin
          a_double_tap_removes_no_more_than_one_thing, typing_finds_songs_and_never_reaches_the_player, keep_songs_offline, the_offline_page,
          songs_kept_while_the_offline_page_plays_join_it, export_one_some_or_all_albums, albums_move_to_a_fresh_install,
          sliders_stop_at_semitones_and_twentieths, what_is_changed_shows_beside_the_artist, exact_values_can_be_typed_and_nonsense_changes_nothing,
+         a_loop_is_set_by_ear_by_hand_and_by_typing, a_loop_always_makes_sense, a_loop_goes_with_its_song_or_when_it_is_off,
+         the_volume_slider_comes_and_goes, the_volume_has_a_wheel_keys_and_mute,
          small_steps_and_keys, back_to_normal_and_kept_for_the_next_song, discord_is_off_until_someone_switches_it_on]
 
 def check(case):

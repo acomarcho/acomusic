@@ -38,7 +38,8 @@ const CLOSE: i64 = 1000;
 #[derive(Clone)]
 struct Activity {
     song: Song,
-    /// When the song began and when it will end, in milliseconds since 1970. Nothing while it waits for bytes.
+    /// When the song began and when it will end, in milliseconds since 1970. Nothing while it waits for bytes. Nothing either
+    /// while a part of it repeats, or each turn would be news and use up the few messages Discord takes.
     times: Option<(i64, i64)>,
 }
 
@@ -49,7 +50,7 @@ impl Activity {
         // Friends' clocks run at normal speed, so a faster song is a shorter one.
         let pace = now.pace();
         let ms = |secs: f64| (secs / pace * 1000.0) as i64;
-        Some(Activity { song: now.song.clone(), times: (pace > 0.0 && now.length > 0.0).then(|| (clock - ms(now.at), clock - ms(now.at) + ms(now.length))) })
+        Some(Activity { song: now.song.clone(), times: (pace > 0.0 && now.length > 0.0 && !now.loops).then(|| (clock - ms(now.at), clock - ms(now.at) + ms(now.length))) })
     }
 
     fn is_like(&self, other: &Activity) -> bool {
