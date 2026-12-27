@@ -27,6 +27,7 @@ mod tune;
 mod tuned;
 mod ui;
 mod view;
+mod roman;
 mod words;
 
 use crate::core::{Album, Change, Kind, Library, Lyrics, Play, Repeat, Song};
@@ -34,6 +35,7 @@ use found::{Results, Visit};
 use platform::{Playing, System};
 use player::Playback;
 use saver::Saver;
+use roman::Roman;
 use words::Words;
 use rune::{AppHandle, AppSpec, FileDialogOptions, FileHandle, Image, ImageCache, Key, KeyEvent, TextEdit, Titlebar, Tx};
 use std::{cell::RefCell, collections::{HashMap, HashSet}, io::Read, sync::Arc, time::{Duration, Instant}};
@@ -132,6 +134,7 @@ pub struct App {
     pub open: bool,
     pub side: Side,
     pub words: Words,
+    pub roman: Roman,
     /// This play is in the history already.
     noted: bool,
     /// The app just started or the queue ended, so the next press of play is a new play for the history.
@@ -179,6 +182,7 @@ impl App {
         let dirs = rune::dirs::AppDirs::new("dev.acomusic.app");
         core::begin(dirs.as_ref().map(|d| d.data().to_path_buf()).unwrap_or_else(|| ".".into()), system);
         let (wake, look) = (handle.clone(), handle.clone());
+        let look: rune::Waker = Arc::new(move || look.wake());
         let mut app = App {
             covers: covers::open(dirs.as_ref().map(|d| d.cache()), move || wake.update_if(|_, _| true)),
             handle,
@@ -213,7 +217,8 @@ impl App {
             sheet: Sheet::None,
             open: false,
             side: Side::Cover,
-            words: Words::new(Arc::new(move || look.wake())),
+            words: Words::new(look.clone()),
+            roman: Roman::new(look),
             noted: true,
             stopped: true,
             playback: Playback::new(system),
@@ -386,6 +391,7 @@ impl App {
     pub fn play_sound(&mut self, sound: Arc<sound::Sound>) {
         // The network is back, or was never needed.
         if let Some(Err(_)) = self.lyrics() { self.words.retry() }
+        self.roman.retry();
         self.playback.start(sound, &self.handle);
         // One that may still fail doesn't count, or a queue of those would loop forever.
         if !self.playback.is_doubtful() { self.refused = 0 }
@@ -597,7 +603,9 @@ impl App {
         let song = self.library.at.filter(|_| self.shows_lyrics()).and_then(|at| self.library.queue.get(at));
         let rush = self.playback.rush();
         if song.is_some() && !rush.is_zero() { tx.wake_after(rush) }
-        self.words.follow(song.filter(|_| rush.is_zero()))
+        let news = self.words.follow(song.filter(|_| rush.is_zero()));
+        if news { self.roman.forget() }
+        news
     }
 
     /// The lyrics of the current song, or why there are none. `None` while they are on their way.
@@ -687,7 +695,7 @@ const DOUBLE: f64 = 0.3;
 
 /// Runs before each frame. Redraws once a second while playing.
 fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
-    let mut news = s.follow_sound() | s.follow_lyrics(tx);
+    let mut news = s.follow_sound() | s.follow_lyrics(tx) | s.follow_roman(tx);
     if std::mem::take(&mut s.turned) && let Some(y) = s.scrolled.get(&s.place()) {
         tx.scroll_to_instant(s.viewport(), 0.0, *y);
     }

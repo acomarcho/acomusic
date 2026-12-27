@@ -151,6 +151,27 @@ fn lyrics(s: &mut App, source: fn(&Song) -> Result<core::Lyrics, core::Trouble>)
     s.words.source = source;
 }
 
+/// Made up, in the scripts the app writes in Latin letters, and one line that has nothing to add.
+fn verses(lines: &[&str]) -> Result<core::Lyrics, core::Trouble> {
+    Ok(core::Lyrics { synced: true, source: "LRCLIB".into(), lines: lines.iter().enumerate().map(|(i, l)| (i as u64 * 4000, (*l).into())).collect() })
+}
+
+fn japanese(_: &Song) -> Result<core::Lyrics, core::Trouble> {
+    verses(&["今日は雨が降っている", "駅の前で君を待ってた", "「もうすぐ着くよ」って", "Oh, take your time", "二人で歩いた帰り道を", "まだ覚えているかな", "窓の向こうに光る街", "小さな声で歌おう", "明日になればきっと", "空も晴れるだろう"])
+}
+
+fn roman(s: &mut App, words: fn(&Song) -> Result<core::Lyrics, core::Trouble>, readings: fn() -> Result<acomusic_romanize::Readings, core::Trouble>) {
+    lyrics(s, words);
+    s.change(Change::Play { songs: songs(), at: 0 });
+    s.roman.source = readings;
+    s.roman.patience = std::time::Duration::ZERO;
+    s.change(Change::Roman(true));
+}
+
+fn readings() -> Result<acomusic_romanize::Readings, core::Trouble> {
+    acomusic_romanize::Readings::new(include_bytes!("../romanize/data/japanese-1.bin")).ok_or_else(|| "damaged".into())
+}
+
 fn tune(s: &mut App, semitones: i64, percent: i64) {
     now(s);
     s.side = Side::Tune;
@@ -420,6 +441,12 @@ pub const ALL: &[(&str, fn(&mut App))] = &[
         s.say("YouTube is turning this network away, try again later".into());
         crate::tray::toggle(s);
     }),
+    ("roman-off", |s| lyrics(s, japanese)),
+    ("roman", |s| roman(s, japanese, readings)),
+    ("roman-korean", |s| roman(s, |_| verses(&["오늘은 비가 와요", "창문을 열고 너를 불러", "Baby, 괜찮아", "같이 걸었던 그 길에서", "내일은 맑을 거야"]), readings)),
+    ("roman-chinese", |s| roman(s, |_| verses(&["今天下雨了", "我在車站等你", "你說快到了", "我們一起走回家的路", "明天會是晴天"]), readings)),
+    ("roman-busy", |s| roman(s, japanese, || loop { std::thread::park() })),
+    ("roman-failed", |s| roman(s, japanese, || Err(DOWN.into()))),
     ("lyrics-busy", |s| lyrics(s, |_| loop { std::thread::park() })),
     ("lyrics-none", |s| lyrics(s, |_| Ok(core::Lyrics::default()))),
     ("lyrics-failed", |s| lyrics(s, |_| Err(DOWN.into()))),

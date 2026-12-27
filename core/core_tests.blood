@@ -122,6 +122,29 @@ test "pitch and speed stay in reach, and stay for the next song and the next sta
     }
 }
 
+test "Latin letters under the lyrics stay on until someone turns them off" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
+        std.sys.Fs.make_dir_all("d")?
+        // A library from before there was such a thing.
+        std.sys.write_text("d/library.json", r#"{"queue":{"songs":[],"at":null},"albums":[{"id":1,"title":"Rain"}],"next_id":2}"#)?
+        assert call("d", r#"{"op":"load"}"#).contains("\"roman\":false")
+        assert call("d", r#"{"op":"set_roman","on":true}"#).contains("\"start\":false")
+        let _ = call("d", "{\"op\":\"play\",\"songs\":[$NUJABES,$QUEEN],\"at\":0}")
+        assert call("d", r#"{"op":"load"}"#).contains("\"roman\":true")
+        let _ = call("d", r#"{"op":"set_roman","on":false}"#)
+        assert !load_state("d")?.roman
+    }
+}
+
+test "Discord and Latin letters are both still on after a restart" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
+        std.sys.Fs.make_dir_all("d")?
+        for op in ["set_discord", "set_roman"] { let _ = call("d", "{\"op\":\"$op\",\"on\":true}") }
+        let state = call("d", r#"{"op":"load"}"#)
+        assert state.contains(r#""discord":true"#) && state.contains(r#""roman":true"#)
+    }
+}
+
 test "Discord hears nothing until someone switches it on, and that stays" {
     provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
         std.sys.Fs.make_dir_all("d")?

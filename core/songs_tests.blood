@@ -163,6 +163,46 @@ test "a song without a cover is saved too" {
     }
 }
 
+test "words that used to be saved as synced get their times, or stop saying so" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
+        let ask = "{\"op\":\"lyrics\",\"song\":${json(ID)}}"
+        std.sys.Fs.make_dir_all("d/songs")?
+        std.sys.write_text("d/songs/$ID.lyrics", r#"{"synced":true,"source":"LyricFind","lines":[{"ms":0,"text":"When"},{"ms":0,"text":"you"}]}"#)?
+        assert call("d", ask).contains("\"synced\":false") && call("d", ask).contains("LyricFind")
+        acomusic.yt.all_well()
+        assert call("d", ask).contains("\"synced\":true") && call("d", ask).contains("Musixmatch")
+        assert (std.sys.Fs.read_text("d/songs/$ID.lyrics") ?? "").contains("Musixmatch")
+    }
+}
+
+test "saved words are never lost, and asked about again after LRCLIB said nothing" {
+    let ask = "{\"op\":\"lyrics\",\"song\":${json(ID)}}"
+    let path = "d/songs/$ID.lyrics"
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        std.sys.Fs.make_dir_all("d/songs")?
+        std.sys.write_text(path, r#"{"synced":true,"source":"LyricFind","lines":[{"ms":0,"text":"When"}]}"#)?
+        provide { http.Client.Stub(.empty()) } {
+            acomusic.yt.only_lrclib(404, acomusic.yt.LRCLIB_MISSING)
+            assert call("d", ask).contains("LyricFind")
+            assert std.sys.Fs.read_text(path)?.contains("LyricFind")
+        }
+        // YouTube has the words, and LRCLIB is too busy to say the times.
+        provide { http.Client.Stub(.empty()) } {
+            http.ClientStubCtrl.on_post("/youtubei/v1/next", 200, acomusic.yt.NEXT)
+            http.ClientStubCtrl.on_post("/youtubei/v1/browse", 200, acomusic.yt.without_times(acomusic.yt.LYRICS))
+            http.ClientStubCtrl.on_get("/api/get", 429, "{}")
+            for asks in [1u64, 2] {
+                assert call("d", ask).contains("\"synced\":false")
+                assert http.ClientStubCtrl.requests().filter({ r => r.url.contains("lrclib") }).len() == asks
+            }
+        }
+        provide { http.Client.Stub(.empty()) } {
+            acomusic.yt.all_well()
+            assert call("d", ask).contains("\"synced\":true")
+        }
+    }
+}
+
 test "a kept song without lyrics doesn't need the network to say so" {
     provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
         std.sys.Fs.make_dir_all("d/songs")?

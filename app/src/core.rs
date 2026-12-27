@@ -1,5 +1,6 @@
 //! The bridge to the Blood core. Everything that isn't pixels or sound happens over there.
 
+use acomusic_romanize::Readings;
 use rune_json::{Node, Value, json};
 use crate::platform::{Answer, System};
 use std::{collections::HashSet, path::PathBuf, sync::{OnceLock, RwLock}};
@@ -153,11 +154,15 @@ pub struct Library {
     /// Friends on Discord see what plays.
     #[cfg_attr(target_os = "android", allow(dead_code))]
     pub discord: bool,
+    /// Lyrics are also written in Latin letters.
+    pub roman: bool,
 }
 
 #[derive(Clone, Default)]
 pub struct Lyrics {
     pub synced: bool,
+    /// Who they are from.
+    pub source: String,
     pub lines: Vec<(u64, String)>,
 }
 
@@ -400,6 +405,8 @@ pub enum Change {
     Tune(Tune),
     #[cfg_attr(target_os = "android", allow(dead_code))]
     Discord(bool),
+    /// Whether lyrics are also written in Latin letters.
+    Roman(bool),
     CreateAlbum(String),
     RenameAlbum(u64, String),
     DeleteAlbum(u64),
@@ -461,6 +468,7 @@ impl Change {
             }
             Change::Tune(t) => json!({ "op": "set_tune", "tune": json!({ "semitones": t.semitones, "percent": t.percent }) }),
             Change::Discord(on) => json!({ "op": "set_discord", "on": *on }),
+            Change::Roman(on) => json!({ "op": "set_roman", "on": *on }),
             Change::CreateAlbum(title) => json!({ "op": "create_album", "title": title.as_str() }),
             Change::RenameAlbum(id, title) => json!({ "op": "rename_album", "id": *id, "title": title.as_str() }),
             Change::DeleteAlbum(id) => json!({ "op": "delete_album", "id": *id }),
@@ -513,6 +521,7 @@ pub fn apply(change: &Change) -> Result<(Library, bool), Trouble> {
             searches: list(state.get("searches")?, |q| Some(q.as_str()?.to_owned())),
             tune: { let t = state.get("tune")?; Tune { semitones: t.get("semitones")?.as_i64()?, percent: t.get("percent")?.as_i64()? } },
             discord: yes(state, "discord"),
+            roman: yes(state, "roman"),
         };
         Some((library, start))
     })
@@ -607,6 +616,7 @@ pub fn folder_file(id: u64) -> PathBuf { DIR.get().map(|d| d.join("folders").joi
 pub fn lyrics(song: &Song) -> Result<Lyrics, Trouble> {
     let read = |n: Node<'_>| Some(Lyrics {
         synced: n.get("synced")?.as_bool()?,
+        source: text(n, "source"),
         lines: list(n.get("lines")?, |l| Some((l.get("ms")?.as_u64()?, text(l, "text")))),
     });
     let req = json!({ "op": "lyrics", "song": song.json() });
@@ -617,6 +627,16 @@ pub fn lyrics(song: &Song) -> Result<Lyrics, Trouble> {
     if let Some(reply) = crate::scenes::saved_lyrics(&song.id) { return answer(&reply, read) }
     offline()?;
     call_online(req, read)
+}
+
+/// How Japanese is read. The core gets the file the first time.
+pub fn readings() -> Result<Readings, Trouble> {
+    let file = call_online(json!({ "op": "readings", "get": offline().is_ok() }), |n| Some(PathBuf::from(n.as_str()?)))?;
+    Readings::new(&std::fs::read(&file)?).ok_or_else(|| {
+        // Something happened to it since, so the next try gets a new one.
+        let _ = std::fs::remove_file(&file);
+        "a saved file was damaged".into()
+    })
 }
 
 #[cfg(test)]

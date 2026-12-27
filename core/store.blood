@@ -18,6 +18,8 @@ pub struct State {
     pub tune: Tune = Tune {}
     /// Friends on Discord see what plays.
     pub discord: bool = false
+    /// Lyrics are also written in Latin letters.
+    pub roman: bool = false
 }
 
 const SEARCHES_MAX: u64 = 6

@@ -6,6 +6,7 @@ version = 4
 name = "acomusic"
 version = "0.3.0"
 dependencies = [
+ "acomusic-romanize",
  "acomusic-stretch",
  "lofty",
  "rune",
@@ -14,6 +15,13 @@ dependencies = [
  "rune-dbus",
  "rune-json",
  "rune-objc",
+]
+
+[[package]]
+name = "acomusic-romanize"
+version = "0.1.0"
+dependencies = [
+ "rune-deflate",
 ]
 
 [[package]]

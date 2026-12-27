@@ -36,6 +36,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: rustup toolchain install 1.99.1 --profile minimal
       - run: cargo +1.99.1 test --locked --release --manifest-path app/stretch/Cargo.toml
+      - run: cargo +1.99.1 test --locked --manifest-path app/romanize/Cargo.toml
 
   app:
     runs-on: ubuntu-26.04
@@ -56,7 +57,7 @@ jobs:
       - run: |
           export PATH=$HOME/.blood/toolchains/v0.0.21:$PATH RUSTUP_TOOLCHAIN=1.99.1
           (cd core && blood pkg fetch)
-          cargo clean --manifest-path app/Cargo.toml -p acomusic -p acomusic-stretch
+          cargo clean --manifest-path app/Cargo.toml -p acomusic -p acomusic-stretch -p acomusic-romanize
           cargo test --locked --manifest-path app/Cargo.toml
           cargo build --locked --manifest-path app/Cargo.toml
       - run: scripts/test_ui.py

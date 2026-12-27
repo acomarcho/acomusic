@@ -17,16 +17,23 @@ const WAIT: http.ClientTimeout = http.ClientTimeout { connect_ms: 5000, headers_
 /// The second try gives each address a second.
 const WAIT_AGAIN: http.ClientTimeout = http.ClientTimeout { connect_ms: 8000, headers_ms: 12_000, idle_ms: 10_000 }
 
+/// For something that is nice to have, while something else could be shown already.
+const WAIT_LITTLE: http.ClientTimeout = http.ClientTimeout { connect_ms: 3000, headers_ms: 3000, idle_ms: 3000 }
+
+/// LRCLIB lets apps that say their name ask more often.
+const APP: str = "acomusic (https://github.com/acomarcho/acomusic)"
+
 /// Sends as a browser and follows redirects, which audio links sometimes need. `range` can be "".
-fn send(move req: http.ClientRequest, range: str) -> http.ClientResponse needs { http.Client } fails { Error } {
+fn send(move req: http.ClientRequest, range: str, hurry: bool = false) -> http.ClientResponse needs { http.Client } fails { Error } {
     try {
-        let r = req.with_timeout(WAIT).with_header("user-agent", AGENT)?
+        let agent = if req.url.starts_with(LRCLIB_API) { APP } else { AGENT }
+        let r = req.with_timeout(if hurry { WAIT_LITTLE } else { WAIT }).with_header("user-agent", agent)?
         if !range.is_empty() { r = r.with_header("range", range)? }
         let first = try http.execute_with_redirects(r.clone(), http.RedirectConfig {})
         match move first {
             .Ok(reply) => reply
             // Now and then a connection just hangs. Nothing was sent yet, and a second try gets through.
-            .Err(e) => if hung(e) { http.execute_with_redirects(r.with_timeout(WAIT_AGAIN), http.RedirectConfig {})? } else { fail e }
+            .Err(e) => if hung(e) && !hurry { http.execute_with_redirects(r.with_timeout(WAIT_AGAIN), http.RedirectConfig {})? } else { fail e }
         }
     } catch {
         http.ClientError.Request { kind, .. } => fail .Network { why: "$kind" }

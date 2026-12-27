@@ -1,0 +1,52 @@
+# Lyrics in Japanese, Korean and Chinese, also in Latin letters. The Japanese dictionary comes from
+# the network once. Opening another page closes the player.
+peek
+page search
+results SCRIPTS
+play-result 0
+until playing 0
+open
+side lyrics
+until lyrics
+wait 1
+shot 1-off-THEME.png
+roman on
+until roman
+seek 60
+wait 2
+shot 2-japanese-THEME.png
+heard
+page search
+play-result 1
+until playing 0
+open
+until roman
+seek 40
+wait 2
+shot 3-korean-THEME.png
+page search
+play-result 2
+until playing 0
+open
+until roman
+seek 40
+wait 2
+shot 4-chinese-THEME.png
+page search
+play-result 0
+until playing 0
+open
+until lyrics
+keep
+until saved
+network off
+play-result 1
+open
+wait 1
+play-result 0
+open
+until roman
+seek 60
+wait 2
+shot 5-kept-without-network-THEME.png
+quit

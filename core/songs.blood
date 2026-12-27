@@ -233,14 +233,21 @@ fn save_extras(dir: str, song: Song) needs { std.sys.Fs, http.Client } fails { S
         }
     }
     let found = (try acomusic.yt.lyrics(song)).ok()
+    if found is .Some(l) { bring_readings(dir, l) }
     std.sys.write_text(song_file(dir, song.id, "lyrics"), match found { .Some(l) => std.json.encode(l), .None => "" }) ?? ()
 }
 
 /// Saved lyrics, also when a song is known to have none, or the ones online. Those of a kept song are saved on the way.
 pub fn lyrics(dir: str, song: Song) -> acomusic.yt.Lyrics needs { std.sys.Fs, http.Client } fails { acomusic.yt.Error } {
     let path = song_file(dir, song.id, "lyrics")
-    if (try std.json.decode<acomusic.yt.Lyrics>(std.sys.Fs.read_text(path) ?? "")).ok() is .Some(l) { return l }
-    let found = acomusic.yt.lyrics(song)?
+    let saved = (try std.json.decode<acomusic.yt.Lyrics>(std.sys.Fs.read_text(path) ?? "")).ok()
+    // The app used to save words without times as synced. LRCLIB may have the times.
+    if saved is .Some(l) && !l.again && (!l.synced || acomusic.yt.has_times(l.lines)) { return l.clone() }
+    let found = try acomusic.yt.lyrics(song)
+    if saved is .Some(l) && !l.lines.is_empty() && !(found is .Ok(f) && !f.lines.is_empty()) {
+        return acomusic.yt.Lyrics { synced: false, ..l.clone() }
+    }
+    let found = found?
     if exists(path) { std.sys.write_text(path, std.json.encode(found)) ?? () }
     found
 }

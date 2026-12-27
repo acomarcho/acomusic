@@ -25,6 +25,7 @@ rune-audio = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b34
 acomusic-stretch = { path = "stretch" }
 # Titles, lengths and covers of the user's own files.
 lofty = { version = "0.26.0", default-features = false }
+acomusic-romanize = { path = "romanize" }
 rune-json = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a" }
 
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -66,6 +67,10 @@ strip = true
 
 # Changing the pitch and speed is the only heavy work in here.
 [profile.release.package.acomusic-stretch]
+opt-level = 3
+
+# Unpacks the Japanese dictionary while someone waits.
+[profile.release.package.acomusic-romanize]
 opt-level = 3
 
 [profile.release.package.rune-audio]

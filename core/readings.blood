@@ -1,0 +1,52 @@
+/// How Japanese words are read, for writing lyrics in Latin letters. The app itself does without this file, because it
+/// is a third of its size and most people never need it. It comes once and stays. scripts/make-dictionaries.py makes it.
+namespace acomusic
+
+/// Every app out there asks for this file by this name, so it is never changed or removed. A new one gets the next number.
+const READINGS: str = "japanese-1.bin"
+const READINGS_URL: str = "https://raw.githubusercontent.com/acomarcho/acomusic/main/app/romanize/data/$READINGS"
+const READINGS_SHA256: str = "ca98cb2d81ad92a4435384390f97d6effb493ab2d069234af022fa0affde78c6"
+
+/// Where the file is, after getting it if it isn't there yet and `get` allows that.
+pub fn readings(dir: str, get: bool = true) -> str needs { std.sys.Fs, http.Client } fails { SongError } {
+    let path = std.path.join(dir, READINGS)
+    if !get && !exists(path) { fail .YouTube { why: .Network { why: "offline" } } }
+    file_from(READINGS_URL, READINGS_SHA256, path)?
+}
+
+/// Leaves nothing behind when it was cut short, or is something else, such as the login page of a hotel.
+fn file_from(url: str, sha256: str, path: str) -> str needs { std.sys.Fs, http.Client } fails { SongError } {
+    if exists(path) { return path.clone() }
+    // Someone may skip through songs while it comes, or keep some. Only the first gets it, and the others wait for that.
+    let lock = "$path.lock"
+    try {
+        let turn = std.sys.Fs.open(lock, .ReadWriteCreate)?
+        defer std.sys.Fs.close_quiet(move turn)
+        std.sys.Fs.lock(turn, .Exclusive)?
+        if exists(path) { return path.clone() }
+        std.sys.Fs.write_atomic(path, whole_file(url, sha256)?)?
+    } catch {
+        std.sys.IoError { kind, .. } => fail .Disk { full: kind == .Other { code: 28 } }
+        _ => ?
+    }
+    path.clone()
+}
+
+fn whole_file(url: str, sha256: str) -> Vec<u8> needs { http.Client } fails { SongError } {
+    let got = try { acomusic.yt.send(http.ClientRequest.get(url), "")? } catch { why => fail .YouTube { why } }
+    if !got.is_ok() || std.enc.hex_32(std.crypto.sha256(got.body)) != sha256 { fail .YouTube { why: .Network { why: "not the readings" } } }
+    got.body
+}
+
+/// A song that is kept brings the readings along when it is Japanese, so its lyrics can be written in Latin letters
+/// without a network too. Nothing is lost when they don't come: they are asked for again when they are needed.
+fn bring_readings(dir: str, lyrics: acomusic.yt.Lyrics) needs { std.sys.Fs, http.Client } {
+    if lyrics.lines.any({ l => has_kana(l.text) }) { let _ = try readings(dir) }
+}
+
+/// The letters only Japanese has. In UTF-8 they are E3 81 80 to E3 83 BF, but E3 83 BB is the dot between names, "・".
+fn has_kana(text: str) -> bool {
+    let bytes = std.bytes.of_str(text)
+    for i in 2..bytes.len() { if bytes[i - 2] == 0xe3 && bytes[i - 1] >= 0x81 && bytes[i - 1] <= 0x83 && !(bytes[i - 1] == 0x83 && bytes[i] == 0xbb) { return true } }
+    false
+}

@@ -7,6 +7,7 @@ use crate::{App, Load, Page, Sheet, Side, albums, icons, local, tune};
 use rune::{BackGestureEvent, Cx, Drag, El, GrowthSpec, Icon, Phase, ScrollSpec, Tx, col, el, icon, row, text};
 
 mod found;
+mod lyrics;
 mod settings;
 #[cfg(all(test, feature = "dev"))]
 mod grid_tests;
@@ -717,7 +718,7 @@ fn now_playing(s: &App, f: &Frame) -> El {
     let view = match s.side {
         Side::Cover if f.wide => None,
         Side::Cover => Some(view("cover-view", art(free.min(f.width - side * 2.0))).center()),
-        Side::Lyrics => Some(view("lyrics-view", lyrics(s, f)).px(edge)),
+        Side::Lyrics => Some(view("lyrics-view", lyrics::lyrics(s, f)).px(edge)),
         Side::Tune if level => Some(view("tune-view", tune::panel(s, f.t)).items_center()),
         Side::Tune => Some(view("tune-view", tune::page(s, f.t, f.height >= TALL)).px(edge)),
         Side::Queue => {
@@ -748,24 +749,6 @@ fn now_playing(s: &App, f: &Frame) -> El {
     col().key("now").absolute(0.0, 0.0).w_full().h_full().fill(f.t.bg).items_center().gap(L)
         .pt(f.safe[0] + S).pr(f.safe[1]).pb(f.safe[2] + L).pl(f.safe[3])
         .children(handle(f)).child(head).child(body)
-}
-
-fn lyrics(s: &App, f: &Frame) -> El {
-    let lines = match s.lyrics() {
-        Some(Ok(l)) if !l.lines.is_empty() => l,
-        None => return col().w_full().grow(1.0).min_h(0.0).clip_y().pt(S).gap(L + S)
-            .children((0..8).map(|i| bar(f, 160.0 + (i * 53 % 120) as f32))),
-        Some(Err(t)) => return retry(f, &icons::LYRICS, &t.why, |s| s.words.retry()),
-        Some(Ok(_)) => return blank(f.t, &icons::LYRICS, "No lyrics for this song", "", None),
-    };
-    let now = s.line();
-    // Its own key per song, or the next one's open where this one's were scrolled to.
-    scroll(&format!("lyrics-{}", s.song().map_or("", |x| &x.id))).gap(M).children(lines.lines.iter().enumerate().map(|(i, (ms, words))| {
-            let at = *ms as f64 / 1000.0;
-            let line = text(words.clone()).key(format!("line-{i}")).font(TITLE).wrap().w_full()
-                .color(if !lines.synced || now == Some(i) { f.t.text } else { f.t.faint });
-            if lines.synced { line.on_press(move |s: &mut App| s.seek(at)) } else { line }
-        }))
 }
 
 /// Tap an album to put the song in or take it out. The last row makes a new one.
@@ -852,7 +835,7 @@ mod tests {
         app.results[0].found = Load::Ready(crate::core::Found { songs: songs.clone(), ..Default::default() });
         app.asked = "nujabes".into();
         app.library = crate::core::Library { queue: songs, at: Some(0), ..Default::default() };
-        app.words.source = |_| Ok(crate::core::Lyrics { synced: true, lines: (0..30).map(|i| (i * 4000, format!("Line {i}"))).collect() });
+        app.words.source = |_| Ok(crate::core::Lyrics { synced: true, lines: (0..30).map(|i| (i * 4000, format!("Line {i}"))).collect(), ..Default::default() });
         (app.open, app.side) = (true, Side::Lyrics);
         assert!(crate::tests::read(&mut app).is_some_and(|x| x.is_ok()));
         (app.open, app.side) = (false, Side::Cover);

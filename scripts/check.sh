@@ -24,6 +24,7 @@ core() { cd core && "$blood" check && "$blood" test; }
 start Blood core
 start Certificates scripts/test_certs.py
 start Stretch cargo test --locked --target-dir "$CARGO_TARGET_DIR/stretch" --manifest-path app/stretch/Cargo.toml
+start Romanizer cargo test --locked --target-dir "$CARGO_TARGET_DIR/romanize" --manifest-path app/romanize/Cargo.toml
 
 # Only drive a binary just built from this checkout.
 failed=()

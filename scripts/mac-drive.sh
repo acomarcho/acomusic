@@ -28,7 +28,7 @@ json.dump({"albums": [
 ], "next_id": 3}, open(sys.argv[2], "w"))
 P
 cp -R $out/src/app/fixtures/folder $run/music
-sed -e "s#SONGS#$songs#" -e "s#THEME#$3#g" -e "s#RUN#$run#g" -e "s#^shot #shot $run/#" $out/src/scripts/mac/$2.txt > $run/script.txt
+sed -e "s#SONGS#$songs#" -e "s#SCRIPTS#${songs/songs.json/scripts.json}#" -e "s#THEME#$3#g" -e "s#RUN#$run#g" -e "s#^shot #shot $run/#" $out/src/scripts/mac/$2.txt > $run/script.txt
 # The app follows the system's dark setting; this is Apple's own switch to look light anyway.
 look=(); [[ $3 == light ]] && look=(-NSRequiresAquaSystemAppearance YES)
 open -g -n -W --env RUNE_OPEN_INACTIVE=1 --env RUNE_DIRS_ROOT=$run/root --stderr $run/stderr.txt $out/acomusic.app --args $look --drive $run/script.txt --log $run/log.txt > $run/open.txt 2>&1 &

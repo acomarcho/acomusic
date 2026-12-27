@@ -176,7 +176,7 @@ def seek(part):
     y, x = (y0 + y1) // 2, int(x0 + (x1 - x0) * part)
     sh(f"input swipe {x0 + 20} {y} {x} {y} 250")
 
-def fresh(queue="", at=0, repeat="off", heard=(), kept=(), searches=(), stocked=True, tune=None):
+def fresh(queue="", at=0, repeat="off", heard=(), kept=(), searches=(), stocked=True, tune=None, roman=False):
     """Closes the app, puts the prepared library in and opens it, with that album paused in the player.
 
     `heard` fills the history with these songs, the first on top. `kept` are songs to have offline. Without
@@ -188,10 +188,12 @@ def fresh(queue="", at=0, repeat="off", heard=(), kept=(), searches=(), stocked=
     albums = {t: [s for s in songs if s["album"] in a] for t, a in albums.items()}
     albums["Long"] = [s for s in json.load(open(f"{ROOT}/app/fixtures/marathon.json")) if s["secs"] > 2400]
     albums["Two"] = [next(s for s in songs if s["title"] == t) for t in ("dead season", "nujabes")]
+    # Only for the case about them, so the others keep their albums and songs.
+    if queue == "Scripts": albums[queue] = json.load(open(f"{ROOT}/app/fixtures/scripts.json")); songs += albums[queue]
     plays = [{"song": next(s for s in songs if s["title"] == t), "at_ms": 0} for t in heard]
     if not stocked: albums = {}
     lib = {"queue": {"songs": albums.get(queue, []), "at": at if queue else None, "repeat": repeat, "source": None, "leaving": False}, "next_id": 9,
-           "kept": [s for s in songs if s["title"] in kept], "searches": list(searches),
+           "kept": [s for s in songs if s["title"] in kept], "roman": roman, "searches": list(searches),
            "tune": dict(zip(("semitones", "percent"), tune or map(int, os.environ.get("ACOMUSIC_TUNE", "0,100").split(",")))),
            "albums": [{"id": i + 1, "title": t, "songs": s} for i, (t, s) in enumerate(albums.items())]}
     sh(f"am force-stop {APP}; run-as {APP} mkdir -p {DATA}")
@@ -548,6 +550,33 @@ def lyrics_pitch_and_speed_go_along():
     open_player()
     goes_along("Thank you")
     assert library()["tune"] == {"semitones": 3, "percent": 125}
+
+def lyrics_in_latin_letters_with_and_without_a_network():
+    """A Japanese song, which needs a file from the network the first time, then a Korean one. Kept, the first does
+    without a network, also in an app that was just started."""
+    shows = lambda words: until(f"{words!r} under the lyrics", lambda: any(words in n for n in names()), 20)
+    forget_songs(); sh(f"run-as {APP} rm -f {DATA}/japanese-1.bin")
+    fresh("Scripts")
+    open_player()
+    tap("Lyrics", "Latin letters")
+    shows("yume naraba")
+    shot("latin-japanese")
+    tap("Next")
+    shows("sarang")
+    shot("latin-korean")
+    assert library()["roman"]
+    sh(f"run-as {APP} rm -f {DATA}/japanese-1.bin")
+    fresh("Scripts", kept=["Lemon"], roman=True)
+    until("the song on the phone", lambda: ".lyrics" in folder(), 40)
+    try:
+        online(False)
+        sh(f"am force-stop {APP}")
+        launch()
+        open_player()
+        tap("Lyrics")
+        shows("yume naraba")
+        shot("latin-offline")
+    finally: online(True)
 
 def back_closes_one_thing_at_a_time():
     # The edge swipe sends the same Back. The emulator has the swipe itself switched off.
@@ -1018,7 +1047,7 @@ def pictures():
 ASKED = [find_a_song_and_keep_it, a_playlist_and_an_album_of_youtube, pictures, blank_pages, rests_after_a_long_outage, rests_when_the_next_song_never_comes]
 # The long ones first, so neither emulator is left with one at the end. Android's call banner stays for a moment, so that case is last.
 CASES = [keep_songs_while_the_offline_page_plays, network_lost_mid_song, albums_move_to_a_fresh_install, a_folder_on_the_phone_plays_and_shows_new_files, saving_survives_being_let_go_a_kill_a_lost_network_and_home,
-         repeat_one_at_another_pitch_and_speed, an_album_changes_while_it_plays, lyrics_pitch_and_speed_go_along, plays_from_the_library_turned_and_from_the_lock_screen,
+         repeat_one_at_another_pitch_and_speed, an_album_changes_while_it_plays, lyrics_pitch_and_speed_go_along, lyrics_in_latin_letters_with_and_without_a_network, plays_from_the_library_turned_and_from_the_lock_screen,
          the_notification_shows_and_does_all_it_can, ends_and_replays, network_lost_and_back, nothing_behind_the_player_or_the_sheet_can_be_reached, next_song_with_the_screen_off, paused_stays_paused,
          back_closes_one_thing_at_a_time, pauses_for_a_phone_call]
 
