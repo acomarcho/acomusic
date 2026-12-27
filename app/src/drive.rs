@@ -32,6 +32,12 @@ fn arg(name: &str) -> Option<String> {
 /// of that need a little: 0.002 can be measured but not heard.
 pub fn loud() -> f32 { arg("--loud").map_or(0.0, |n| n.parse().expect("a number")) }
 
+/// `--look light` or `--look dark`, for pictures of both without a change to the computer's own setting.
+pub fn dark() -> Option<bool> {
+    static LOOK: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
+    *LOOK.get_or_init(|| arg("--look").map(|look| look == "dark"))
+}
+
 pub fn attach(app: rune::App<App>, handle: AppHandle<App>) -> rune::App<App> {
     let Some(script) = arg("--drive") else { return app };
     // A script plays, skips and saves. Never with the library of whoever uses this computer.

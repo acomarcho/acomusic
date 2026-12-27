@@ -1,4 +1,4 @@
-# Lyrics in Japanese, Korean and Chinese, also in Latin letters. The Japanese dictionary comes from
+# Lyrics in Japanese, Korean, Chinese and Russian, also in Latin letters. The Japanese dictionary comes from
 # the network once. Opening another page closes the player.
 peek
 page search
@@ -33,6 +33,13 @@ seek 40
 wait 2
 shot 4-chinese-THEME.png
 page search
+play-result 3
+until playing 0
+open
+until roman
+wait 2
+shot 5-russian-THEME.png
+page search
 play-result 0
 until playing 0
 open
@@ -48,5 +55,5 @@ open
 until roman
 seek 60
 wait 2
-shot 5-kept-without-network-THEME.png
+shot 6-kept-without-network-THEME.png
 quit
