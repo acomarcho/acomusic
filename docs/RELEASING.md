@@ -37,3 +37,18 @@ scripts/release.sh                         # everything this computer can make, 
 - To add a system: write `scripts/build-NAME.sh` that puts `acomusic-VERSION-NAME...` in `dist/`, add what it needs to `scripts/setup.sh`, and add a line to `matrix` in the workflow.
 
 The Mac and Windows apps aren't signed by Apple or Microsoft. That needs paid accounts, so both systems ask before the first start.
+
+## Desktop test builds
+
+```sh
+MAC=host ACOMUSIC_QUICK=1 OUT=drive scripts/build-mac.sh --features drive
+MAC=host OUT=drive scripts/mac-drive.sh --parallel play repeat back
+MAC=host OUT=drive scripts/playback_mac.py
+ACOMUSIC_QUICK=1 scripts/build-windows.sh --features drive
+```
+
+The Mac keeps a signed, verified app. Windows gets `dist/acomusic-quick.exe`. These builds skip the disk image and installer. Use a different `OUT` for each concurrent Mac build. On a Mac with APFS, add `WARM_FROM=drive` when building a fresh `OUT` to clone an idle quick build's dependencies. The app, audio stretch code and Blood core build again from the new sources.
+
+Run two or three different scripts from `play`, `repeat`, `back`, `queue` and `keep` together. Run other scripts alone. macOS chooses which player gets media keys, overlapping windows can stop drawing, and another app can take focus from the tray panel.
+
+Use `scripts/release.sh` before shipping and for size, speed, crash reports, installation and updates. Quick builds keep panic handling, symbol stripping and audio optimisation. They skip whole-program optimisation and split compilation across more units. That can hide link failures, bugs in optimised code and timing problems. Scripted builds also have different startup and sound settings.

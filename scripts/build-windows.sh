@@ -4,6 +4,7 @@
 #   acomusic-VERSION-windows-setup.exe      an installer with the same app, when makensis (NSIS) is there
 #
 #   scripts/build-windows.sh [more cargo flags]
+#   ACOMUSIC_QUICK=1 scripts/build-windows.sh --features drive   test only, dist/acomusic-quick.exe
 #
 # `scripts/setup.sh windows` gets what it needs. SDK=folder uses Microsoft's libraries from somewhere else.
 set -euo pipefail
@@ -18,7 +19,14 @@ export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=lld-link
 export RUSTFLAGS="-C target-feature=+crt-static $(short_paths)"
 
 (cd core && blood pkg fetch)
-cargo rustc --locked --release --no-default-features --bin acomusic --target $triple --manifest-path app/Cargo.toml "$@"
+profile=release
+if [ "${ACOMUSIC_QUICK:-}" = 1 ]; then profile=quick; fi
+cargo rustc --locked --profile "$profile" --no-default-features --bin acomusic --target $triple --manifest-path app/Cargo.toml "$@"
+if [ "$profile" = quick ]; then
+  cp "$CARGO_TARGET_DIR/$triple/quick/acomusic.exe" dist/acomusic-quick.exe
+  wc -c dist/acomusic-quick.exe
+  exit 0
+fi
 name=dist/acomusic-$version-windows
 cp "$CARGO_TARGET_DIR/$triple/release/acomusic.exe" "$name-portable.exe"
 if command -v makensis > /dev/null; then
