@@ -45,6 +45,16 @@ pub struct Album {
     pub gone: Vec<str> = []
 }
 
+/// A folder of music files on this device. Only the way to it is saved: the app looks into the folder each time it opens.
+/// `place` is how the system finds it again. Its songs have ids like `file:ID/Artist/Song.mp3`, which mean nothing on
+/// another device, so they are in no album and no exported file.
+@derive(std.Json, Eq, Show)
+pub struct Folder {
+    pub id: u64
+    pub title: str
+    pub place: str
+}
+
 @derive(std.Json, Eq, Show)
 pub struct Play {
     pub song: Song

@@ -884,3 +884,49 @@ All on the real Mac and the real Windows laptop, unless it says something else. 
 After the last change to the playlists, the panel, the hidden window, quitting, the second start, the media keys and the tests ran again. The real focus, `playback_mac.py` and the download sizes are from before it.
 
 Not tried: a real mouse on the icon, a light taskbar, a taskbar at another edge and several screens (both only as tests of the numbers), Explorer starting anew (only its message), a real log-out.
+
+# Folders of your own music (2026-12-27)
+
+## Goal
+Add a folder from the device to the library and play the music files in it. The list is up to date each time the folder opens, and a button looks again. The folder can leave the library, and its files stay. Folders are in no exported file. On Android, Windows, Mac and Linux, with what differs between them behind an adapter.
+
+## Decisions
+- The library only saves the way to a folder. Which files are in it comes from the folder itself, each time it opens. What the files say about themselves is kept in `folders/ID.json`, so only new and changed ones are read again. That list shows at once, and the new one takes its place.
+- Compared: songs of a folder saved in `library.json` like an album (they would be in exports, and count against its 6 MB), watching folders all the time (four systems, four ways, and Android has none), and this. Looking takes 0.03 s for 5,000 songs, so watching gains nothing.
+- `Disk` in `app/src/local.rs` is the adapter: choose, list, open, forget. `Paths` does it for the three desktops, and `platform/android/folders.rs` with `Folders.kt` for Android, through the system's folder access. So the app asks for no permission to read storage. Tests have a made-up one.
+- Compared for playing: the system's player (it can't read all these kinds anywhere, each system knows others, and it knows no pitch), one more library with every decoder (larger), and our own player with the decoders that Rune has already. The last one won. `track.rs` finds the packets in each kind of file. What it can't read goes to the system's player, and what that can't play either is skipped with a message.
+- A file is read into memory as a whole, up to 200 MB. On Android a file can come from an app that only streams it, and there jumping back isn't sure to work.
+- A song is `file:FOLDER/PATH`, and a folder's number comes from its place. So history and the queue still work when a folder leaves and comes back.
+- A folder that plays keeps the queue in step, as an album does.
+- Songs of a folder have no buttons for albums and offline: they are offline already, and an album is there to be exported.
+- Taking a folder out takes two presses, like deleting an album. The message says that the files stay, because that is what one would worry about.
+
+## Lessons
+- A Vorbis page that is decoded right after a jump starts at an unknown place. One packet before it has to be decoded and thrown away.
+- Macs put a hidden twin next to each song on a stick, with the same ending: `._Song.mp3`. Names that start with a dot are left out.
+- The frames of our pitch engine had a fixed number of samples. At 96 kHz half of the loudness was gone at 7 semitones up, and at 192 kHz it crashed. YouTube never sends such songs. The frames now last as long at every rate, and nothing changed for 44.1 and 48 kHz.
+- A file can say that one packet lasts for days. Whoever makes room for it has to check first.
+- The core has to let go of the source of a queue when a folder leaves, or it follows the folder again when that comes back.
+- To test a Windows build with the files of this repo, put them on a drive letter of their own (`subst`) at the path of the build.
+
+## Known limits
+- Apple Lossless, high-efficiency AAC, more than two channels, rates above 192 kHz and files over 200 MB only play where the system's player can.
+- No `folder.jpg` covers, only pictures inside the files.
+- More than about 20,000 songs in one queue are more than a request to the core may have.
+
+## Results
+Files for the tests are made by `scripts/make_sounds.sh`: MP3 (steady, changing rate, without a head), AAC in M4A and alone, FLAC, Vorbis, Opus, WAV, AIFF, one that is no music and one hidden twin.
+
+| Check | Result |
+|---|---|
+| Blood core | 126 of 126 |
+| Rust tests | 80 of 80 on Linux and on the Windows laptop, and 6 of 6 of the pitch engine |
+| `test_ui.py` | 69 of 69, 3 of them new |
+| Mac, `mac-drive.sh folder`: through the system's own window, every kind plays, a new file shows up, the folder leaves | pass. `tune` and `play`, for YouTube's songs, too |
+| Windows laptop, the same script | pass. FLAC with 96 and 192 kHz at 5 semitones up plays too |
+| Android emulator | 16 of 16 normal cases. In the new one a folder is chosen in the system's window, plays, also behind the home screen, shows a new file and leaves |
+| A folder of 5,000 songs | 0.10 s the first time, then 0.03 s (Linux, files in memory) |
+| 740,000 damaged files through `track.rs` and the tag reader | no crash, the slowest took 0.46 s |
+| Linux download | 12.5 MB, was 11.9 |
+
+Nobody has listened to it. That it sounds right is measured: each kind has its tones at the right place, also after a jump.

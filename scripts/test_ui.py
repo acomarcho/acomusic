@@ -7,7 +7,7 @@ data folder. No sound is involved, and searches are answered from saved replies.
 
   cargo build --manifest-path app/Cargo.toml && scripts/test_ui.py
 """
-import json, os, re, shutil, subprocess, sys, tempfile, time
+import json, os, re, shutil, subprocess, sys, tempfile, threading, time
 from contextlib import nullcontext
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
@@ -248,6 +248,70 @@ def songs_kept_while_the_offline_page_plays_join_it():
     for start, at in ("play-offline", 0), ("row-1", 1):
         r = run("offline", start, "bar-repeat", *keep(4))
         assert len(r.queue) == 6 and r.queue == [s["title"] for s in r.lib["kept"]] and r.at == at, (r.queue, r.at)
+
+def music():
+    """A folder with music, and its number in the app."""
+    path = tempfile.mkdtemp(dir=FILES) + "/My music"
+    shutil.copytree(f"{ROOT}/app/fixtures/folder", path)
+    id = 0x811c9dc5
+    for b in path.encode(): id = (id ^ b) * 0x01000193 & 0xffffffff
+    return path, id
+
+def a_folder_plays_and_nothing_of_it_is_exported():
+    path, id = music()
+    add = ["nav-library", "add-folder", ("file", path), ("wait", 1.5)]
+    r = run("empty", *add)
+    assert "My music" in r.words and "13 songs" in r.words and "CBR" in r.words and "Someone" in r.words
+    assert r.lib["folders"] == [{"id": id, "title": "My music", "place": path}], r.lib["folders"]
+    # The rows are in the order people count in, and a press plays the folder from there.
+    r = run("empty", *add, f"1-file:{id}/2 vbr.mp3", ("wait", 1))
+    assert r.at == 1 and len(r.queue) == 13 and r.queue[:3] == ["CBR", "VBR", "10 bare"], r.queue
+    assert "0:04" in r.words, "its player doesn't know its length"
+    r = run("empty", *add, "shuffle-folder")
+    assert len(r.queue) == 13 and r.queue[:3] != ["CBR", "VBR", "10 bare"], r.queue
+    r = run("empty", *add, "play-folder", "add-1")
+    assert r.queue[-1] == "VBR" and len(r.queue) == 14 and "Added to queue" in r.words
+    # The player has no buttons for what only songs of YouTube can do.
+    r = run("empty", *add, "play-folder", "bar-song", ("wait", 1))
+    assert r.box("queue") and not r.box("keep") and not r.box("add")
+    out = tempfile.mktemp(".json", dir=FILES)
+    r = run("library", *add, "back", "export", "pick-all", "export-picked", ("file", out))
+    assert len(r.lib["folders"]) == 1 and "file:" not in open(out).read() and "My music" not in open(out).read()
+
+def a_folder_shows_new_files():
+    path, id = music()
+    add = ["nav-library", "add-folder", ("file", path), ("wait", 1.5)]
+    before = run("empty", *add, "play-folder")
+    new = lambda name: shutil.copy(f"{path}/2 vbr.mp3", f"{path}/{name}")
+    new("0 new.mp3"); os.remove(f"{path}/10 bare.mp3")
+    # Opening it is enough, and what plays hears of it too.
+    r = run("empty", "nav-library", f"folder-{id}", ("wait", 1.5), library=before.lib, live=True)
+    assert "13 songs" in r.words and "10 bare" not in r.words and r.box(f"0-file:{id}/0 new.mp3"), r.words[:600]
+    assert "added" not in r.words, "only the button tells what is new"
+    # A file comes while the page is open.
+    threading.Timer(3.5, new, ["00 newer.mp3"]).start()
+    r = run("empty", *add, "play-folder", ("wait", 3), "refresh", ("wait", 1.5))
+    assert "1 song added" in r.words and "14 songs" in r.words and len(r.queue) == 14, r.queue
+    r = run("empty", *add, "refresh", ("wait", 1))
+    assert "Nothing new" in r.words
+
+def a_folder_leaves_the_library_and_its_files_stay():
+    path, id = music()
+    add = ["nav-library", "add-folder", ("file", path), ("wait", 1.5)]
+    assert "Your files stay" in run("empty", *add, "remove-folder").words
+    assert len(run("empty", *add, ("double-tap", "remove-folder")).lib["folders"]) == 1
+    r = run("empty", *add, "play-folder", "remove-folder", "remove-folder")
+    # What plays goes on until the next song.
+    assert r.lib["folders"] == [] and r.queue == ["CBR"] and r.box("add-folder") and not r.box(f"folder-{id}"), r.queue
+    assert len(os.listdir(path)) == 5
+    # Twice the same one is one.
+    r = run("empty", *add, "back", "add-folder", ("file", path), ("wait", 1))
+    assert len(r.lib["folders"]) == 1 and "13 songs" in r.words
+    assert run("empty", "nav-library", "add-folder", ("file", None)).lib.get("folders", []) == []
+    old = run("empty", *add).lib
+    shutil.move(path, path + " elsewhere")
+    r = run("empty", "nav-library", f"folder-{id}", ("wait", 1), library=old, live=True)
+    assert "Can't open this folder" in r.words
 
 def exported(*picks):
     """Exports these albums from the library and returns the path of the file, its content and the run."""
@@ -548,7 +612,7 @@ def recent_searches_clear_on_a_second_press():
     assert len(r.lib["searches"]) == 1 and "clear-recent" not in r.words, "one search has its own button"
 
 def every_blank_page_says_what_to_do():
-    says = {"empty": "Find music", "visit-failed": "Can't reach YouTube", "visit-empty": "No songs in it", "playlists-none": "No playlists found", "search-none": "No songs found", "search-failed": "Can't reach YouTube", "first-library": "No albums yet",
+    says = {"empty": "Find music", "visit-failed": "Can't reach YouTube", "visit-empty": "No songs in it", "playlists-none": "No playlists found", "search-none": "No songs found", "search-failed": "Can't reach YouTube", "first-library": "Nothing here yet", "folder-empty": "No music here", "folder-lost": "Can't open this folder",
             "first-album": "No songs yet", "first-offline": "Nothing offline", "first-history": "Nothing played yet", "history-none": "No matches",
             "queue-one": "Press + on any song", "lyrics-none": "No lyrics for this song", "lyrics-failed": "Can't reach YouTube"}
     for scene, words in says.items():
@@ -564,9 +628,9 @@ def blank_pages_lead_on():
     assert r.asked[0]["query"] == "nujabes" and r.count == 20, r.asked
 
 def every_icon_button_has_a_tooltip():
-    for scene in "recent", "results", "visit", "artist", "library", "export", "album", "offline", "history", "now", "queue", "tune-on", "tune-type":
+    for scene in "recent", "results", "visit", "artist", "library", "export", "album", "folder", "folder-now", "offline", "history", "now", "queue", "tune-on", "tune-type":
         icons = [e for e in json.loads(run(scene).words)["elements"] if e.get("role") == "button" and e["rect"][2:] == [44, 44]]
-        assert len(icons) > 3 and all(e.get("help") for e in icons), (scene, [e["path"] for e in icons if not e.get("help")])
+        assert len(icons) > 2 and all(e.get("help") for e in icons), (scene, [e["path"] for e in icons if not e.get("help")])
 
 def together(*jobs):
     """Runs these side by side."""
@@ -892,7 +956,8 @@ def the_place_in_the_song_starts_over():
 
 
 # The long ones first, so none is left running alone at the end.
-CASES = [a_list_plays_on_while_its_songs_arrive, a_list_is_saved_once_and_grows_by_itself, an_artist_has_songs_and_shelves_and_a_place_in_the_library,
+CASES = [a_folder_plays_and_nothing_of_it_is_exported, a_folder_shows_new_files, a_folder_leaves_the_library_and_its_files_stay,
+         a_list_plays_on_while_its_songs_arrive, a_list_is_saved_once_and_grows_by_itself, an_artist_has_songs_and_shelves_and_a_place_in_the_library,
          back_leads_to_the_same_place, a_list_that_fails_can_be_asked_for_again, a_whole_list_is_kept_offline, a_wrong_file_or_none_changes_nothing,
          a_double_press_opens_a_page_and_nothing_on_it, missing_songs_can_be_had_later, every_kind_has_a_tab_and_is_asked_for_once,
          nothing_behind_the_sheet_can_be_reached,

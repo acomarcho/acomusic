@@ -3,7 +3,7 @@
 //! Everything else goes through the same core calls as the app. The Mac's test builds can show them too,
 //! see `scene` in drive.rs. Left out of shipped builds.
 
-use crate::{App, Load, Page, Sheet, Side, core::{self, Change, Found, Kind, Link, Opened, Song, Source}, found::Visit};
+use crate::{App, Load, Page, Sheet, Side, core::{self, Change, Found, Kind, Link, Opened, Song, Source}, found::Visit, library::Inside};
 #[cfg(feature = "dev")]
 use std::io::Write;
 
@@ -157,6 +157,26 @@ fn tune(s: &mut App, semitones: i64, percent: i64) {
     s.change(Change::Tune(core::Tune { semitones, percent }));
 }
 
+/// A folder with these songs. Nothing looks into it, so it stays that way.
+fn folder(s: &mut App, title: &str, inside: Inside) {
+    playing(s);
+    let id = crate::local::id_of(title);
+    s.change(Change::AddFolder(core::Folder { id, title: title.into(), place: concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/folder").into() }));
+    s.folders.insert(id, inside);
+    s.page = Page::Folder(id);
+}
+
+fn files() -> Vec<Song> {
+    let mut songs = songs();
+    // One without a cover and without an artist, as many files are.
+    songs[2] = Song { title: "2024-05-12 rehearsal, second half (raw)".into(), artist: String::new(), art: String::new(), ..songs[2].clone() };
+    // With real files behind them, so they play.
+    let files = ["1 cbr.mp3", "2 vbr.mp3", "10 bare.mp3", "Disc/aac.m4a", "Disc/adts.aac", "Disc/flac.flac", "Disc/opus.opus", "Disc/vorbis.ogg", "Disc/deep/16.wav", "Disc/deep/24.aiff", "Disc/deep/float.wav"];
+    songs.truncate(files.len());
+    for (song, file) in songs.iter_mut().zip(files) { song.id = format!("file:{}/{file}", crate::local::id_of("Music")) }
+    songs
+}
+
 const DOWN: &str = "can't reach YouTube";
 
 pub const ALL: &[(&str, fn(&mut App))] = &[
@@ -270,6 +290,29 @@ pub const ALL: &[(&str, fn(&mut App))] = &[
     ("album", |s| {
         playing(s);
         if let Some(id) = s.library.albums.first().map(|a| a.id) { s.go(Page::Album(id)) }
+    }),
+    ("folder", |s| folder(s, "Music", Inside::with(files()))),
+    ("folder-playing", |s| {
+        folder(s, "Music", Inside::with(files()));
+        s.play_folder(crate::local::id_of("Music"), 1, false);
+    }),
+    ("folder-now", |s| {
+        folder(s, "Music", Inside::with(files()));
+        s.play_folder(crate::local::id_of("Music"), 1, false);
+        s.open = true;
+    }),
+    ("folder-remove", |s| {
+        folder(s, "Music", Inside::with(files()));
+        s.remove_pressed();
+    }),
+    ("folder-long", |s| folder(s, "Everything I recorded with the old phone between 2009 and 2016, unsorted", Inside::with(files().split_off(3)))),
+    ("folder-busy", |s| folder(s, "Music", Inside { busy: true, ..Inside::default() })),
+    ("folder-empty", |s| folder(s, "Music", Inside::with(vec![]))),
+    ("folder-lost", |s| folder(s, "Music", Inside { lost: true, ..Inside::default() })),
+    ("folder-library", |s| {
+        folder(s, "Music", Inside::with(files()));
+        saved(s);
+        s.go(Page::Library);
     }),
     ("offline", |s| {
         saved(s);

@@ -3,7 +3,7 @@
 //! At another pitch or speed our own player takes over (see `tuned.rs`), or always where the system's can't read
 //! YouTube's files. What else differs between systems is in `platform.rs`.
 
-use crate::{App, core::{self, Song}, hang::{self, Alarm, Hang}, platform::{News, Player, System}, sound::{Reader, Sound}, tuned::{NORMAL, Tuned}};
+use crate::{App, core::{self, Song, Trouble}, hang::{self, Alarm, Hang}, local::{self, Local}, music, platform::{News, Player, System}, sound::{Reader, Sound}, tuned::{NORMAL, Tuned}};
 use acomusic_stretch::Tune;
 use rune::{AppHandle, PlayerState};
 use std::{sync::{Arc, atomic::{AtomicU64, Ordering::Relaxed}}, time::{Duration, Instant}};
@@ -111,6 +111,8 @@ pub struct Playback {
     tuned: Option<Instant>,
     /// The file behind `deck`.
     sound: Option<Arc<Sound>>,
+    /// For a file of the user's own, whether we can decode it. Then our player plays it on every system.
+    ours: Option<bool>,
     /// The song in `deck`, or the one being loaded.
     song: String,
     /// Counts opened songs, so a slow answer for an old song is ignored.
@@ -148,8 +150,9 @@ pub struct Playback {
 impl Playback {
     pub fn new(system: System) -> Playback { Playback { system, ..Playback::default() } }
 
-    /// Plays `song` from `at` seconds in. A song that is already loaded only jumps there.
-    pub fn open(&mut self, song: &Song, at: f64, handle: &AppHandle<App>) {
+    /// Plays `song` from `at` seconds in. A song that is already loaded only jumps there. `file` is where one of the user's
+    /// own is.
+    pub fn open(&mut self, song: &Song, file: Option<Local>, at: f64, handle: &AppHandle<App>) {
         if self.song == song.id && self.deck.is_some() && !self.has_failed() {
             self.on = true;
             self.presses.fetch_add(1, Relaxed);
@@ -160,6 +163,7 @@ impl Playback {
         self.next = None;
         self.deck = None;
         self.sound = None;
+        self.ours = None;
         self.warmed.clear();
         self.warms.fetch_add(1, Relaxed);
         let id = self.id.fetch_add(1, Relaxed) + 1;
@@ -178,6 +182,12 @@ impl Playback {
         let wanted = Wanted { latest: self.id.clone(), id, presses: self.presses.clone() };
         let (song, handle) = (song.id.clone(), handle.clone());
         std::thread::spawn(move || {
+            if local::is_local(&song) {
+                // Each one is read as a whole.
+                if hurried { std::thread::sleep(SKIM) }
+                if wanted.still() { open_file(file, &wanted, &handle) }
+                return;
+            }
             // One that is here asks nobody, so it starts at once.
             if hurried && !core::cover_file(&song).with_extension("m4a").exists() { std::thread::sleep(SKIM) }
             get(&song, &wanted, &handle);
@@ -192,8 +202,9 @@ impl Playback {
     /// The first piece of the song being loaded is here.
     pub fn start(&mut self, sound: Arc<Sound>, handle: &AppHandle<App>) {
         self.loading = false;
+        self.ours = sound.is_local().then(|| music::File::read(&Reader::new(sound.clone())).is_some());
+        self.sound = Some(sound.clone());
         self.put_on(&sound, handle);
-        self.sound = Some(sound);
     }
 
     pub fn fail(&mut self) {
@@ -206,7 +217,7 @@ impl Playback {
 
     /// Fetches the song that comes next, so it starts at once even if the network is gone by then.
     pub fn warm(&mut self, song: String) {
-        if self.warmed == song { return }
+        if self.warmed == song || local::is_local(&song) { return }
         self.warmed.clone_from(&song);
         let id = self.warms.fetch_add(1, Relaxed) + 1;
         let wanted = Wanted { latest: self.warms.clone(), id, presses: self.presses.clone() };
@@ -230,7 +241,7 @@ impl Playback {
         self.next = None;
         self.deck = None;
         let tuned = self.wants_tuned();
-        // Ours only knows YouTube's files, and any sound is better than none.
+        // Ours doesn't know every kind of file, and any sound is better than none.
         let deck = Deck::new(self.system, sound, tuned, news(handle)).or_else(|| Deck::new(self.system, sound, false, news(handle)));
         let Some(mut deck) = deck else {
             self.failed = true;
@@ -247,7 +258,7 @@ impl Playback {
     pub fn tune(&self) -> Tune { self.tune.unwrap_or(NORMAL) }
     /// How fast the place in the song moves on right now.
     pub fn speed(&self) -> f64 { if self.deck.as_ref().is_some_and(|d| !d.is_tuned()) { 1.0 } else { self.tune().speed } }
-    fn wants_tuned(&self) -> bool { self.tune() != NORMAL || !self.system.habits().reads_youtube }
+    fn wants_tuned(&self) -> bool { self.ours.unwrap_or(self.tune() != NORMAL || !self.system.habits().reads_youtube) }
 
     /// The player in use can't do what is wanted, or does more than that.
     fn is_misfit(&self) -> bool { self.deck.as_ref().is_some_and(|d| d.is_tuned() != self.wants_tuned()) }
@@ -355,6 +366,9 @@ impl Playback {
     pub fn is_empty(&self) -> bool {
         self.deck.is_none() && !self.loading && !self.over
     }
+
+    /// It isn't sure that anything can play the current song: one of the user's own files, that we can't decode.
+    pub fn is_doubtful(&self) -> bool { self.ours == Some(false) }
 
     pub fn has_sound(&self) -> bool { self.deck.is_some() }
 
@@ -557,6 +571,22 @@ fn tell(wanted: &Wanted, handle: &AppHandle<App>, act: impl FnOnce(&mut App) + S
             s.follow_sound();
         }
         still
+    });
+}
+
+/// Opens one of the user's own files. All of it is here.
+fn open_file(file: Option<Local>, wanted: &Wanted, handle: &AppHandle<App>) {
+    let why = |why: &str| Trouble { refused: true, ..why.into() };
+    let sound = match file {
+        Some(file) => file.sound().map_err(|_| why("this file is gone")),
+        None => Err(why("its folder isn't in your library")),
+    };
+    tell(wanted, handle, |s| match sound {
+        Ok(sound) => {
+            s.play_sound(sound);
+            s.ready_next();
+        }
+        Err(trouble) => s.stuck(trouble),
     });
 }
 

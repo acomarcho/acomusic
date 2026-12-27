@@ -18,7 +18,8 @@ use std::{collections::VecDeque, f32::consts::PI};
 /// One moment of sound, left and right.
 pub type Frame = [f32; 2];
 
-/// Output samples, before the pitch changes, between two looks at the settings.
+/// Output samples, before the pitch changes, between two looks at the settings. This and the lengths below are for the usual
+/// rates. `Stretch::by` makes them last as long at higher ones.
 const TICK: usize = 128;
 /// Frame length and range in Hz of each band. A frame starts every quarter of its length.
 const BANDS: [(usize, f32, f32); 3] = [(4096, 0.0, 400.0), (2048, 400.0, 2500.0), (512, 2500.0, 30000.0)];
@@ -40,6 +41,8 @@ pub struct Tune {
 
 pub struct Stretch {
     rate: f32,
+    /// How many times more samples there are than at a usual rate: 1, 2 or 4.
+    by: usize,
     bands: Vec<Band>,
     voice: Voice,
     /// Where in the music the next frames are centred, in samples.
@@ -55,8 +58,9 @@ pub struct Stretch {
 
 impl Stretch {
     pub fn new(rate: f32) -> Stretch {
-        let bands = BANDS.iter().map(|&(n, low, high)| Band::new(n, low, high, rate)).collect();
-        Stretch { rate, bands, voice: Voice::new(BANDS[VOICE].0, rate), at: 0.0, path: VecDeque::new(), ticks: 0, sum: VecDeque::new(), reader: Reader::default(), limit: Limit::default() }
+        let by = (rate as usize / 44100).max(1).next_power_of_two();
+        let bands = BANDS.iter().map(|&(n, low, high)| Band::new(n * by, low, high, rate)).collect();
+        Stretch { rate, by, bands, voice: Voice::new(BANDS[VOICE].0 * by, rate), at: 0.0, path: VecDeque::new(), ticks: 0, sum: VecDeque::new(), reader: Reader::default(), limit: Limit::default() }
     }
 
     pub fn rate(&self) -> f32 { self.rate }
@@ -75,29 +79,31 @@ impl Stretch {
     /// Adds some more sound to `out`. `read` fills a buffer with the music from a sample on, with silence outside of it.
     /// Returns where in the music the new sound ends.
     pub fn next(&mut self, tune: Tune, read: &mut dyn FnMut(i64, &mut [Frame]), out: &mut Vec<Frame>) -> f64 {
+        let tick = TICK * self.by;
         if self.path.is_empty() {
             // The first sound needs frames from before it.
-            self.at -= AHEAD as f64 * TICK as f64 * tune.speed / tune.pitch;
+            self.at -= (AHEAD * tick) as f64 * tune.speed / tune.pitch;
             for _ in 0..AHEAD * 2 {
                 self.tick(tune, read);
-                self.sum.drain(..TICK);
+                self.sum.drain(..tick);
             }
         }
         self.tick(tune, read);
-        self.reader.push(self.sum.drain(..TICK));
+        self.reader.push(self.sum.drain(..tick));
         let limit = &mut self.limit;
         self.reader.read(tune.pitch, |frame| out.extend(limit.pass(frame)));
         self.path[0]
     }
 
-    /// Adds the frames that are due. No later one touches the first `TICK` samples of `sum`.
+    /// Adds the frames that are due. No later one touches the first tick of `sum`.
     fn tick(&mut self, tune: Tune, read: &mut dyn FnMut(i64, &mut [Frame])) {
-        self.sum.resize(LONGEST + TICK, [0.0; 2]);
+        let (tick, longest) = (TICK * self.by, LONGEST * self.by);
+        self.sum.resize(longest + tick, [0.0; 2]);
         let voice = tune.pitch != 1.0;
         // The voice band goes first, for the envelope that all of them use.
         for i in [VOICE, 0, 2] {
-            let (mut b, n) = (&mut self.bands[i], BANDS[i].0);
-            if self.ticks % (n / 4 / TICK) != 0 { continue }
+            let (mut b, n) = (&mut self.bands[i], BANDS[i].0 * self.by);
+            if self.ticks % (n / 4 / tick) != 0 { continue }
             b.look(self.at, read);
             if i == VOICE && voice { self.voice.listen(b, tune.pitch as f32) }
             let longer = (tune.pitch / tune.speed) as f32;
@@ -108,12 +114,12 @@ impl Stretch {
                 b.turn(longer, voice_due.then_some(voice));
             }
             let gain = voice.then_some(&self.voice);
-            b.add(gain, self.sum.range_mut((LONGEST - n) / 2..(LONGEST + n) / 2));
+            b.add(gain, self.sum.range_mut((longest - n) / 2..(longest + n) / 2));
         }
         self.path.push_back(self.at);
         if self.path.len() > AHEAD { self.path.pop_front(); }
         self.ticks += 1;
-        self.at += TICK as f64 * tune.speed / tune.pitch;
+        self.at += tick as f64 * tune.speed / tune.pitch;
     }
 }
 

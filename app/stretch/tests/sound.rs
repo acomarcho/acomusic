@@ -105,3 +105,15 @@ fn no_change_clicks_and_nothing_is_too_loud() {
         assert!((0.5..1.0).contains(&peak), "{peak}");
     }
 }
+
+#[test]
+fn every_rate_plays_higher_and_lower() {
+    for rate in [8000.0, 48000.0, 88200.0, 96000.0, 176_400.0, 192_000.0] {
+        for semitones in [-7, 7] {
+            let (mut stretch, mut out, mut at, tune) = (Stretch::new(rate), vec![], 0.0, tune(semitones, 1.0));
+            stretch.seek(0.0);
+            while at < f64::from(rate) { at = stretch.next(tune, &mut |from, to| for (i, f) in (from..).zip(to) { *f = [(i as f32 / rate * 440.0 * 6.2832).sin() * 0.5; 2] }, &mut out); }
+            assert!(loud(&out[out.len() / 2..]) > 0.2, "{rate} with {semitones}: {}", loud(&out[out.len() / 2..]));
+        }
+    }
+}

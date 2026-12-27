@@ -16,7 +16,7 @@ Never retry a change after a negative return (a change never ends in `INT64_MIN`
 
 Request: `{"op":"search", ...}`. Reply: `{"ok":...}` or `{"err":"short message"}`.
 
-Song: `{"id","title","artist","album","secs","art"}` (`art` = https thumbnail URL).
+Song: `{"id","title","artist","album","secs","art"}` (`art` = https thumbnail URL). A song from a folder on the device has the id `file:FOLDER/PATH`, and `art` is that id with `?` and the time of the file when it has a picture inside, or empty.
 
 `search {query, kind}` and `more {next, have: [ids]}` both answer `{"songs": [..], "links": [Link, ..], "next": token or null}`. `kind` is `songs` (also when left out), `videos`, `albums`, `artists`, `playlists`, or `top`: the best few of any kind but songs, without a `next`. `more` leaves out the songs in `have`. No songs but still a `next` means the last few pages had nothing new.
 
@@ -33,6 +33,8 @@ Changes (`load`, `play`, `next`, `keep`, ...) answer `{"state","start","saved"}`
 A list of YouTube comes in pages of 100. `next` asks for the page after the songs that are here, and whoever wants the whole list keeps it: `queue.rest`, and `rest` of an album. The app asks `rest` with it and hands the answer over as `arrived {at, songs, next}`, where `at` is what it asked with. Everyone who waits for that page takes the songs. When YouTube says that the page is gone, `cut_off {at}` ends the list, and an album of it gets `cut`. When the music runs out before they come, the app remembers that and sends `next` once they are here.
 
 `save_found {list: Link, songs, next, keep}` puts a list in the library as an album with `from`, the id of the list, `by` and `art`. Once it is there, only `keep` still does something, unless it has `cut`: then this gets the missing songs, from the start of the list. Songs that were taken out while some were missing are in `gone` and don't come back. `keep_album {id, on}` keeps an album offline or lets go of it, with the songs still to come (`keep_rest`). `save_artist {artist: Link}` and `forget_artist {id}` change `state.artists`.
+
+`add_folder {folder: {"id","title","place"}}` puts a folder of music files in `state.folders`, and `forget_folder {id}` takes it out. The files stay. `place` is what the system finds it by: a path, or on Android a `content://` address. The core saves nothing else of it, and folders and their songs are in no exported file. The app looks which files are there each time the page opens. `play_folder {id, songs, at, mix}` plays them, with `{"kind":"folder","id"}` as `queue.source`, and `folder_changed {id, came, gone}` (songs and ids) then keeps the queue in step. Nothing of these songs is ever fetched, and lyrics come from LRCLIB only.
 
 `set_tune {tune: {semitones, percent}}` changes the pitch and speed of the music, `state.tune`. It keeps semitones from -7 to 7 and percent from 50 to 200, and stays until the next change, also after a restart.
 

@@ -580,7 +580,7 @@ def blank_pages():
     fresh(stocked=False)
     see("search", "Find music")
     tap("Library")
-    see("library", "No albums yet")
+    see("library", "Nothing here yet")
     tap("New album")
     see("album", "No songs yet")
     tap("New album")
@@ -759,6 +759,67 @@ def albums_move_to_a_fresh_install():
     strip = lambda albums: [(a["title"], a["songs"]) for a in albums]
     assert strip(library()["albums"]) == strip(out), library()["albums"]
 
+def a_folder_on_the_phone_plays_and_shows_new_files():
+    """Chosen on Android's own screen, still there after a restart, and gone when it is removed."""
+    there = "/sdcard/Music/Tones"
+    files = f"{ROOT}/app/fixtures/folder"
+    def put(name, to, times=1):
+        # In pieces, because a command line has an end.
+        sh("rm -f /data/local/tmp/part")
+        packed = base64.b64encode(open(f"{files}/{name}", "rb").read()).decode()
+        for i in range(0, len(packed), 60_000): sh(f"echo -n {packed[i:i + 60_000]} >> /data/local/tmp/part")
+        sh(f"for i in $(seq {times}); do base64 -d /data/local/tmp/part; done > '{there}/{to}'")
+    sh(f"rm -rf {there}; mkdir -p {there}/Disc")
+    put("1 cbr.mp3", "1 cbr.mp3")
+    put("10 bare.mp3", "Disc/long.mp3", 40)
+    put("Disc/opus.opus", "Disc/opus.opus")
+    put("Disc/notes.txt", "notes.txt")
+    # Nothing asks for a permission any more once it was given, so each run starts without it.
+    sh(f"pm clear {APP}")
+    launch()
+    tap("Library")
+    see("Nothing here yet")
+    tap("Add folder")
+    # Android opens where music usually is.
+    tap_still("Tones")
+    until("inside of it", lambda: find("Disc"))
+    tap_still(until("Android's button", lambda: [n for n in names() if n.lower() == "use this folder"])[0])
+    tap_still(until("Android's question", lambda: [n for n in names() if n.lower() == "allow"])[0])
+    see("3 songs")
+    assert find("CBR") and find("long") and find("Opus") and not find("notes")
+    shot("folder")
+    tap("long")
+    until("sound", lambda: playing("long"), 20)
+    key("HOME"); time.sleep(3)
+    assert playing("long"), session()
+    before = session()[1]
+    sh(f"am start -W -n {APP}/.Screen")
+    # The page is still moving to its place for a moment.
+    time.sleep(1.5)
+    assert find("Refresh"), "it came back to another page"
+    open_player(); seek(0.8)
+    until("the jump", lambda: 110 < session()[1] < 145)
+    assert before < 30 and not find("Add to album")
+    tap("Close")
+    put("Disc/flac.flac", "new.flac")
+    tap("Refresh")
+    see("1 song added"); see("4 songs")
+    assert len(library()["queue"]["songs"]) == 4
+    # A new file shows without a press after a restart too, so the app may still read the folder.
+    sh(f"am force-stop {APP}; rm '{there}/1 cbr.mp3' {there}/new.flac")
+    launch()
+    tap("Library", "Tones")
+    see("2 songs")
+    tap("Opus")
+    until("sound", lambda: session()[2] == "Opus" and session()[0] == "PLAYING", 20)
+    tap("Remove from library")
+    time.sleep(1)    # sooner it would be a double press, which counts as one
+    tap("Press again to remove")
+    see("Nothing here yet")
+    assert library()["folders"] == [] and "Tones" not in text(f"dumpsys activity permissions | grep -A3 {APP}")
+    assert "opus.opus" in text(f"ls {there}/Disc")
+    sh(f"rm -rf {there}")
+
 def find_a_song_and_keep_it():
     """A first run of the app: search for real, play, keep the song in a new album, play the album.
 
@@ -911,7 +972,7 @@ def pictures():
 
 ASKED = [find_a_song_and_keep_it, a_playlist_and_an_album_of_youtube, pictures, blank_pages, rests_after_a_long_outage, rests_when_the_next_song_never_comes]
 # The long ones first, so neither emulator is left with one at the end. Android's call banner stays for a moment, so that case is last.
-CASES = [keep_songs_while_the_offline_page_plays, network_lost_mid_song, albums_move_to_a_fresh_install, saving_survives_being_let_go_a_kill_a_lost_network_and_home,
+CASES = [keep_songs_while_the_offline_page_plays, network_lost_mid_song, albums_move_to_a_fresh_install, a_folder_on_the_phone_plays_and_shows_new_files, saving_survives_being_let_go_a_kill_a_lost_network_and_home,
          repeat_one_at_another_pitch_and_speed, an_album_changes_while_it_plays, lyrics_pitch_and_speed_go_along, plays_from_the_library_turned_and_from_the_lock_screen,
          ends_and_replays, network_lost_and_back, nothing_behind_the_player_or_the_sheet_can_be_reached, next_song_with_the_screen_off, paused_stays_paused,
          back_closes_one_thing_at_a_time, pauses_for_a_phone_call]

@@ -2,7 +2,7 @@
 //! (`music.rs`), changed (the `acomusic-stretch` crate) and sent to the speaker by us. At normal pitch and speed the
 //! system's player does it all, and nothing in here runs, unless that one can't (`Habits::reads_youtube`).
 
-use crate::{index::Index, music::Music, platform::{News, Player, System}, sound::Reader};
+use crate::{music::{File, Music}, platform::{News, Player, System}, sound::Reader};
 use acomusic_stretch::{Frame, Stretch, Tune};
 use rune::PlayerState;
 use std::{collections::VecDeque, sync::{Arc, Mutex, MutexGuard}, time::{Duration, Instant}};
@@ -21,8 +21,7 @@ const REPORT: Duration = Duration::from_millis(50);
 /// A player like the system's, that can also trade places with it.
 pub struct Tuned {
     system: System,
-    reader: Arc<Reader>,
-    index: Arc<Index>,
+    file: File,
     news: News,
     /// The sound from the latest play until the next pause or jump.
     run: Option<Arc<Run>>,
@@ -33,16 +32,15 @@ pub struct Tuned {
 }
 
 impl Tuned {
-    /// `None` if this isn't the kind of file YouTube has for songs.
+    /// `None` if this isn't a kind of file we can decode.
     pub fn new(system: System, reader: &Arc<Reader>, news: News) -> Option<Tuned> {
-        let index = Arc::new(Index::read(reader)?);
-        Music::new(reader.clone(), index.clone())?;
-        Some(Tuned { system, reader: reader.clone(), index, news, run: None, at: 0.0, tune: NORMAL, volume: 1.0 })
+        Some(Tuned { system, file: File::read(reader)?, news, run: None, at: 0.0, tune: NORMAL, volume: 1.0 })
     }
 
     fn run(&self) -> Option<Run> {
-        let music = Music::new(self.reader.clone(), self.index.clone())?;
-        let (rate, at) = (self.index.scale, self.at * f64::from(self.index.scale));
+        let music = self.file.music()?;
+        let rate = self.file.rate();
+        let at = self.at * f64::from(rate);
         let mut stretch = Stretch::new(rate as f32);
         stretch.seek(at);
         Some(Run {
@@ -53,7 +51,7 @@ impl Tuned {
                 heard: 0, when: Instant::now(), marks: [Mark { frame: 0, at, speed: 0.0, volume: 0.0 }].into(),
                 shifted: 0, waits: false, over: false, broke: false,
             }),
-            work: Mutex::new(Work { music, stretch, at, len: self.index.len() as f64, volume: 0.0, ready: VecDeque::new(), fresh: vec![], made: 0, last: None }),
+            work: Mutex::new(Work { music, stretch, at, len: self.file.len() as f64, volume: 0.0, ready: VecDeque::new(), fresh: vec![], made: 0, last: None }),
         })
     }
 
@@ -105,7 +103,7 @@ impl Player for Tuned {
 
     /// What is heard right now.
     fn time(&self) -> f64 { self.run.as_ref().map_or(self.at, |r| r.talk().now(r.rate).0 / f64::from(r.rate)) }
-    fn duration(&self) -> Option<f64> { Some(self.index.len() as f64 / f64::from(self.index.scale)) }
+    fn duration(&self) -> Option<f64> { Some(self.file.len() as f64 / f64::from(self.file.rate())) }
     fn is_playing(&self) -> bool { self.run.as_ref().is_some_and(|r| { let t = r.talk(); !t.over && !t.broke }) }
 
     fn state(&self) -> PlayerState {

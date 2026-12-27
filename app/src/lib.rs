@@ -8,6 +8,8 @@ mod found;
 mod hang;
 mod icons;
 mod index;
+mod library;
+mod local;
 mod music;
 mod platform;
 mod player;
@@ -15,6 +17,7 @@ mod saver;
 #[cfg(any(feature = "dev", feature = "drive"))]
 mod scenes;
 mod sound;
+mod track;
 #[cfg(tray)]
 mod tray;
 mod tune;
@@ -40,6 +43,8 @@ pub enum Page {
     Album(u64),
     /// The last of `App::visits`.
     Found,
+    /// A folder of the user's own files, by its number.
+    Folder(u64),
     /// The songs kept on this device.
     Offline,
     /// Pick the albums to export.
@@ -128,6 +133,10 @@ pub struct App {
     stopped: bool,
     pub playback: Playback,
     pub saver: Saver,
+    /// What is known of the folders that were opened, or play.
+    pub folders: HashMap<u64, library::Inside>,
+    /// The cover that was last taken out of a file, and the link to it once it is there.
+    taken_out: (String, String),
     /// Where a finger is holding the position line, in seconds.
     pub drag: Option<f64>,
     /// The exact value being typed, and what it is for.
@@ -202,6 +211,8 @@ impl App {
             stopped: true,
             playback: Playback::new(system),
             saver: Saver::default(),
+            folders: HashMap::new(),
+            taken_out: Default::default(),
             drag: None,
             notice: None,
             layers: 0,
@@ -239,7 +250,7 @@ impl App {
         if !start && matches!(change, Change::Missing) { return Ok(()) }
         self.library = library;
         // Another queue may have songs that do play.
-        if matches!(change, Change::Play { .. } | Change::PlayList(..) | Change::Shuffle(_) | Change::PlayFound { .. } | Change::Jump(_)) { self.refused = 0 }
+        if matches!(change, Change::Play { .. } | Change::PlayList(..) | Change::Shuffle(_) | Change::PlayFound { .. } | Change::PlayFolder { .. } | Change::Jump(_)) { self.refused = 0 }
         let core::Tune { semitones, percent } = self.library.tune;
         self.playback.set_tune(acomusic_stretch::Tune { pitch: (semitones as f64 / 12.0).exp2(), speed: percent as f64 / 100.0 }, &self.handle);
         self.save_songs();
@@ -304,7 +315,7 @@ impl App {
         self.turned = true;
         self.past = false;
         self.detour = false;
-        self.landed = matches!(page, Page::Album(_));
+        self.landed = matches!(page, Page::Album(_) | Page::Folder(_));
         self.open = false;
         self.sure = false;
         self.clearing = None;
@@ -315,6 +326,10 @@ impl App {
                 let title = self.library.albums.iter().find(|a| a.id == id).map_or("", |a| &a.title);
                 self.album_title = TextEdit::new(title);
                 self.scrolled.remove(&self.place());
+            }
+            Page::Folder(id) => {
+                self.scrolled.remove(&self.place());
+                self.look_into(id, false);
             }
             _ => {}
         }
@@ -360,10 +375,11 @@ impl App {
 
     /// The current song is here, or enough of it to begin.
     pub fn play_sound(&mut self, sound: Arc<sound::Sound>) {
-        self.refused = 0;
         // The network is back, or was never needed.
         if let Some(Err(_)) = self.lyrics() { self.words.retry() }
         self.playback.start(sound, &self.handle);
+        // One that may still fail doesn't count, or a queue of those would loop forever.
+        if !self.playback.is_doubtful() { self.refused = 0 }
     }
 
     /// YouTube swapped the song's file while it played, so what is left of the old one is no use.
@@ -493,12 +509,13 @@ impl App {
         // Before the sound is here, the position is only where someone put the line.
         if self.noted || !self.playback.has_sound() || self.playback.time() < NOTED * self.playback.speed() { return }
         self.noted = true;
+        self.refused = 0;
         if let Err(trouble) = core::played() { return self.say(trouble.why) }
         if self.page == Page::History { self.find_history() }
     }
 
     fn play_from(&mut self, at: f64) {
-        if let Some(song) = self.song().cloned() { self.playback.open(&song, at, &self.handle) }
+        if let Some(song) = self.song().cloned() { self.playback.open(&song, self.file(&song.id), at, &self.handle) }
     }
 
     /// Someone wants to hear music, also while the rest of its list is still on its way.
@@ -539,7 +556,10 @@ impl App {
     pub fn follow_sound(&mut self) -> bool {
         self.note_play();
         if self.playback.ended() || self.playback.hung(self.drag.is_some()) { self.change(Change::Ended) }
-        if self.playback.broke_off() { self.play_from(self.playback.time()) }
+        if self.playback.broke_off() {
+            if self.playback.is_doubtful() { self.stuck(core::Trouble { refused: true, ..CANT_PLAY.into() }) }
+            else { self.play_from(self.playback.time()) }
+        }
         self.playback.keep_on(&self.handle);
         self.playback.watch(&self.handle);
         let news = self.playback.changed(self.waiting);
@@ -548,10 +568,10 @@ impl App {
     }
 
     /// Shows the song outside of the window too.
-    fn tell_system(&self) {
+    fn tell_system(&mut self) {
+        let cover = if self.system.habits().shows_covers { self.cover_link() } else { String::new() };
         let Some(song) = self.song() else { return };
         let p = &self.playback;
-        let cover = if self.library.saved.contains(&song.id) { format!("file://{}", core::cover_file(&song.id).display()) } else { song.art.clone() };
         self.system.show_playing(&Playing {
             song, cover, loaded: !p.is_empty() || self.waiting, on: self.is_on(), loading: p.is_loading() || !p.is_on() && self.waiting, at: p.time(), length: p.duration(), speed: p.speed(),
         });
@@ -606,6 +626,9 @@ impl App {
         }
         let (image, _) = held.entry(key).or_insert_with(|| {
             let url = url.replace("=w544-h544", &format!("=w{px}-h{px}"));
+            if let Some(file) = song.filter(|_| local::is_local(&url)).and_then(|id| self.file(id)) {
+                return (covers::from_file(&self.covers, &url, px, move || file.cover()), Instant::now());
+            }
             let file = song.filter(|id| self.library.saved.contains(*id)).map(core::cover_file);
             let image = covers::load(&self.covers, url, px, file, core::fetch);
             (image, Instant::now())
@@ -641,6 +664,7 @@ fn album_file(title: &str) -> FileDialogOptions {
 
 /// No more of a chosen file is read, in case it is a film. The 5,000 songs a file may have take about 2 MB.
 const IMPORT_MAX: u64 = 4 << 20;
+const CANT_PLAY: &str = "can't play this kind of file";
 const NOTICE: Duration = Duration::from_secs(4);
 /// Past this the older half goes, except what is in sight, to be fetched again when needed.
 const COVERS_HELD: usize = 100;
@@ -722,7 +746,7 @@ impl App {
     }
 
     /// The page in view was opened from another one.
-    pub fn has_way_back(&self) -> bool { matches!(self.page, Page::Album(_) | Page::Found | Page::Offline | Page::Export) }
+    pub fn has_way_back(&self) -> bool { matches!(self.page, Page::Album(_) | Page::Folder(_) | Page::Found | Page::Offline | Page::Export) }
 
     pub fn previous(&mut self) {
         // What counts is how long ago the song began, at any speed.

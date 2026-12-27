@@ -64,6 +64,14 @@ pub struct Album {
     pub cut: bool,
 }
 
+/// A folder of music files on this device. `place` is how the system finds it again.
+#[derive(Clone, Default, PartialEq, Debug)]
+pub struct Folder {
+    pub id: u64,
+    pub title: String,
+    pub place: String,
+}
+
 /// Something of YouTube to open. `by` is who made it, and `info` the year of an album or how many listen to an artist.
 #[derive(Clone, Default, PartialEq, Debug)]
 pub struct Link {
@@ -136,6 +144,9 @@ pub struct Library {
     pub rest: Option<String>,
     pub albums: Vec<Album>,
     pub artists: Vec<Link>,
+    pub folders: Vec<Folder>,
+    /// The folder that the queue follows.
+    pub from_folder: Option<u64>,
     /// What was searched for, newest first.
     pub searches: Vec<String>,
     pub tune: Tune,
@@ -274,7 +285,7 @@ fn list<T>(n: Node<'_>, f: impl Fn(Node<'_>) -> Option<T>) -> Vec<T> {
 }
 
 impl Song {
-    fn read(n: Node<'_>) -> Option<Song> {
+    pub fn read(n: Node<'_>) -> Option<Song> {
         Some(Song {
             id: n.get("id")?.as_str()?.to_owned(),
             title: text(n, "title"),
@@ -285,7 +296,7 @@ impl Song {
         })
     }
 
-    fn json(&self) -> Value {
+    pub fn json(&self) -> Value {
         json!({
             "id": self.id.as_str(), "title": self.title.as_str(), "artist": self.artist.as_str(),
             "album": self.album.as_str(), "secs": self.secs, "art": self.art.as_str()
@@ -367,6 +378,12 @@ pub enum Change {
     CutOff(String),
     SaveArtist(Link),
     ForgetArtist(String),
+    AddFolder(Folder),
+    ForgetFolder(u64),
+    /// These songs of a folder, from this one on or mixed. The queue then follows the folder, by what `FolderChanged` says.
+    PlayFolder { id: u64, songs: Vec<Song>, at: usize, mix: bool },
+    /// Songs that came to a folder, and the ids of those that are gone.
+    FolderChanged { id: u64, came: Vec<Song>, gone: Vec<String> },
     Next,
     Prev { position_ms: u64 },
     Ended,
@@ -419,6 +436,13 @@ impl Change {
             Change::CutOff(at) => json!({ "op": "cut_off", "at": at.as_str() }),
             Change::SaveArtist(artist) => json!({ "op": "save_artist", "artist": artist.json() }),
             Change::ForgetArtist(id) => json!({ "op": "forget_artist", "id": id.as_str() }),
+            Change::AddFolder(f) => json!({ "op": "add_folder", "folder": json!({ "id": f.id, "title": f.title.as_str(), "place": f.place.as_str() }) }),
+            Change::ForgetFolder(id) => json!({ "op": "forget_folder", "id": *id }),
+            Change::PlayFolder { id, songs, at, mix: mixed } => {
+                let mix = if *mixed { Value::from(mix()) } else { Value::Null };
+                json!({ "op": "play_folder", "id": *id, "songs": all(songs), "at": *at, "mix": mix })
+            }
+            Change::FolderChanged { id, came, gone } => json!({ "op": "folder_changed", "id": *id, "came": all(came), "gone": gone }),
             Change::Next => json!({ "op": "next" }),
             Change::Prev { position_ms } => json!({ "op": "prev", "position_ms": *position_ms }),
             Change::Ended => json!({ "op": "ended" }),
@@ -467,6 +491,8 @@ pub fn apply(change: &Change) -> Result<(Library, bool), Trouble> {
             },
             rest: maybe(queue, "rest"),
             artists: list(state.get("artists")?, Link::read),
+            folders: list(state.get("folders")?, |f| Some(Folder { id: f.get("id")?.as_u64()?, title: text(f, "title"), place: text(f, "place") })),
+            from_folder: queue.get("source").filter(|s| text(*s, "kind") == "folder").and_then(|s| s.get("id")?.as_u64()),
             albums: list(state.get("albums")?, |a| Some(Album {
                 id: a.get("id")?.as_u64()?,
                 title: text(a, "title"),
@@ -566,6 +592,9 @@ pub fn save(song: &Song) -> Result<Piece, Trouble> {
 pub fn cover_file(id: &str) -> PathBuf {
     DIR.get().map(|d| d.join("songs").join(format!("{id}.jpg"))).unwrap_or_default()
 }
+
+/// Where to keep what is known of the files in a folder.
+pub fn folder_file(id: u64) -> PathBuf { DIR.get().map(|d| d.join("folders").join(format!("{id}.json"))).unwrap_or_default() }
 
 /// Those of a saved song come from its file.
 pub fn lyrics(song: &Song) -> Result<Lyrics, Trouble> {

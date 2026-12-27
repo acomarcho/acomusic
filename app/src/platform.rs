@@ -3,7 +3,7 @@
 //! Each system has a file in here that says where it differs from the defaults below. A new system is one more file and
 //! one more pair of lines under "Which one this is". Tests hand the app a made-up one (see `player_tests.rs`).
 
-use crate::{App, core::Song, sound::Reader, tuned::{self, Run}};
+use crate::{App, core::Song, local::{Disk, Paths}, sound::Reader, tuned::{self, Run}};
 use rune::{AppHandle, PlayerState};
 use std::{ops::Deref, sync::Arc};
 
@@ -64,6 +64,9 @@ pub trait Platform: Sync {
     /// The same for how many songs are still to come for offline.
     fn show_saving(&self, _left: usize) {}
 
+    /// How to get at the folders of music on this device.
+    fn disk(&self) -> &'static dyn Disk { &Paths }
+
     /// Lets `ask` talk to a server, with the certificates to trust. With none, the core looks them up itself. `None` when
     /// they weren't enough.
     fn ask_server(&self, ask: &dyn Fn(&[u8]) -> Option<Answer>) -> Option<Answer> { ask(&[]) }
@@ -99,11 +102,15 @@ pub struct Habits {
     pub hangs: bool,
     /// It is paused when the app leaves the screen, and has to be told to go on.
     pub stops_when_hidden: bool,
+    /// Endings of files that it plays and our own player can't read.
+    pub more_kinds: &'static [&'static str],
+    /// It shows the cover too, by the link in `Playing`.
+    pub shows_covers: bool,
 }
 
 impl Default for Habits {
     fn default() -> Habits {
-        Habits { reads_youtube: true, looks: 12, wobble: 0.05, close: 0.008, slow_volume: false, hangs: false, stops_when_hidden: false }
+        Habits { reads_youtube: true, looks: 12, wobble: 0.05, close: 0.008, slow_volume: false, hangs: false, stops_when_hidden: false, more_kinds: &[], shows_covers: false }
     }
 }
 
