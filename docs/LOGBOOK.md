@@ -995,14 +995,16 @@ On a Mac, Windows and Linux, friends on Discord see "Listening to" with title, a
 - Discord answers each update with what it took. A cover link comes back as `mp:external/...`, so it made its own copy.
 
 ## Results
+On top of the folders and the media controls, unless it says something else.
+
 | Check | Result |
 |---|---|
-| A real Discord on a Mac, once, for 20 s | took the title, the artist, the cover, the link and the time bar. Asked to clear after the pause, it answered that nothing is shown |
-| `mac-drive.sh discord` with the stand-in, light and dark, and the same on Windows: off, on, seek, pause, two quick skips, speed, Discord quits and comes back, closed window, off | pass. Shown 1.1 s after switching on, gone 0.1 s after a pause, 5 updates in 17 s with nothing refused |
+| A real Discord on a Mac, once, for 20 s, before those two came in | took the title, the artist, the cover, the link and the time bar. Asked to clear after the pause, it answered that nothing is shown |
+| `mac-drive.sh discord` with the stand-in, light and dark, and the same on Windows: off, on, seek, pause, two quick skips, speed, Discord quits and comes back, closed window, off | pass. Shown 1.1 s after switching on, gone 0.1 s after a pause, never more than five messages in 20 s, nothing refused |
 | A real window on Linux, on a virtual screen: nothing before the switch, on, pause, on again, quit | pass |
-| Rust tests, Linux | 80 of 80, 12 of them for Discord |
-| Blood core, Linux | 122 of 122 |
-| `test_ui.py`, Linux | 65 of 67 in the full run. One case had to learn of the new tab and passes since. `songs_skipped_past_are_never_asked_for_lyrics` failed once and then passed 6 of 6 |
-| Settings, off and on, light and dark, from 1080x760 to 360x560 | looked at |
+| `scripts/check.sh` on Linux | Blood core, certificates, pitch engine and Rust pass, 14 of the Rust tests are about Discord. `test_ui.py` 69 of 70: `a_list_that_is_stuck_does_not_hold_up_the_others` failed while the disk was busy, and passed 5 of 5 on another computer |
+| The same on GitHub | Rust 100 of 100, `test_ui.py` 70 of 70, Blood core pass |
+| A song of a folder with a cover in its file | friends see its title and artist, no cover, link or name of the file |
+| Settings, off and on, light and dark, from 1080x760 to 360x560, before those two came in | looked at |
 
-Not tried: what a friend sees, whether the real Discord clears the profile when the app only hangs up (in the test it was asked to clear first), many pauses in a row there, a real Discord on Windows and Linux, and a computer that sleeps in the middle of a song.
+Not tried: what a friend sees, whether the real Discord clears the profile when the app quits, which only hangs up, many pauses in a row there, a real Discord on Windows and Linux, and a computer that sleeps in the middle of a song.
