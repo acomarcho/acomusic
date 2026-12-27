@@ -1,4 +1,5 @@
 # Adds a folder through the system's own window, plays every kind of file in it, and finds a file that came later.
+peek
 page library
 wait 1
 shot 1-library.png
