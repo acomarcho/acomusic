@@ -845,7 +845,7 @@ def lists_of_one_name_say_whose_they_are():
 def the_tab_in_view_says_so():
     r = run("empty", *FIRST_SEARCH, "tab-Artists", ("wait", 1), searches=[found(SONGS), KINDS["artists"]], pages=PARTS)
     tabs = {e["label"]: e.get("itemSelected", False) for e in r.all if (e.get("key") or "").startswith(("tab-", "nav-"))}
-    assert tabs == {k: k in ("Artists", "Search") for k in ("All", "Albums", "Artists", "Playlists", "Videos", "Search", "Library", "History")}, tabs
+    assert tabs == {k: k in ("Artists", "Search") for k in ("All", "Albums", "Artists", "Playlists", "Videos", "Search", "Library", "History", "Settings")}, tabs
 
 def the_name_stays_in_sight():
     for scene, key in ("visit", "visit"), ("artist", "visit"), ("album", "album"):
@@ -956,6 +956,12 @@ def the_place_in_the_song_starts_over():
         assert r.box("line-0")[1] > 0, (again, r.box("line-0"))
 
 
+def discord_is_off_until_someone_switches_it_on():
+    assert not run("library", "nav-settings").lib.get("discord")
+    for press in ["discord"], [("focus", "discord"), ("type", " ")]:
+        assert run("library", "nav-settings", *press).lib["discord"], press
+        assert not run("library", "nav-settings", *press, *press).lib["discord"], press
+
 # The long ones first, so none is left running alone at the end.
 CASES = [a_folder_plays_and_nothing_of_it_is_exported, a_folder_shows_new_files, a_folder_leaves_the_library_and_its_files_stay,
          a_list_plays_on_while_its_songs_arrive, a_list_is_saved_once_and_grows_by_itself, an_artist_has_songs_and_shelves_and_a_place_in_the_library,
@@ -977,7 +983,7 @@ CASES = [a_folder_plays_and_nothing_of_it_is_exported, a_folder_shows_new_files,
          a_double_tap_removes_no_more_than_one_thing, typing_finds_songs_and_never_reaches_the_player, keep_songs_offline, the_offline_page,
          songs_kept_while_the_offline_page_plays_join_it, export_one_some_or_all_albums, albums_move_to_a_fresh_install,
          sliders_stop_at_semitones_and_twentieths, what_is_changed_shows_beside_the_artist, exact_values_can_be_typed_and_nonsense_changes_nothing,
-         small_steps_and_keys, back_to_normal_and_kept_for_the_next_song]
+         small_steps_and_keys, back_to_normal_and_kept_for_the_next_song, discord_is_off_until_someone_switches_it_on]
 
 def check(case):
     began = time.monotonic()

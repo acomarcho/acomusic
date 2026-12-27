@@ -147,6 +147,14 @@ pub fn tick(t: Theme, on: bool) -> El {
     if on { ring.fill(t.text).child(icon(&icons::CHECK, M).color(t.bg)) } else { ring.fill(t.bg).border(1.0, t.dim) }
 }
 
+/// Shows whether something is on. What it is in takes the press.
+#[cfg_attr(target_os = "android", allow(dead_code))]
+pub fn switch(t: Theme, on: bool) -> El {
+    let knob = el().key("knob").size(M, M).radius(M / 2.0).fill(t.bg);
+    let track = row().size(M * 2.0 + S / 2.0, M + S / 2.0).padding(S / 4.0).radius(M).fill(if on { t.text } else { t.faint });
+    if on { track.justify_end().child(knob) } else { track.child(knob) }
+}
+
 /// With a capital. The core's reasons start small, because they also follow a song's title.
 pub fn sentence(words: &str) -> String {
     let mut rest = words.chars();

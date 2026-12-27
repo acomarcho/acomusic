@@ -41,6 +41,8 @@ pub enum Request {
     SetRepeat { mode: Repeat }
     /// For every song from now on.
     SetTune { tune: Tune }
+    /// Whether friends on Discord see what plays.
+    SetDiscord { on: bool }
     CreateAlbum { title: str }
     RenameAlbum { id: u64, title: str }
     DeleteAlbum { id: u64 }
@@ -298,6 +300,7 @@ fn apply(mut s: State, move req: Request) -> bool fails { ApiError } {
         .ForgetSearches => { s.searches = []; false }
         .SetRepeat { mode } => { s.queue.repeat = mode; false }
         .SetTune { tune } => { s.tune = tune.within(); false }
+        .SetDiscord { on } => { s.discord = on; false }
         .CreateAlbum { title } => {
             s.albums.push(Album { id: s.next_id, title: move title })
             s.next_id += 1

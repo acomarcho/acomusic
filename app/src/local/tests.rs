@@ -1,5 +1,5 @@
 use super::*;
-use crate::{App, Page, core::Change, library::Inside, platform::{Habits, News, Platform, Player}, sound::Reader, tests::{Alone, app_on}, tuned::Run};
+use crate::{App, Page, core::Change, discord::tests::{both, playing, until}, library::Inside, platform::{Habits, News, Platform, Player}, sound::Reader, tests::{Alone, app_on}, tuned::Run};
 use std::{sync::Mutex, time::{Duration, Instant}};
 
 /// A system whose folders are made up: files under other names than their keys, as on Android, and a list that changes.
@@ -198,4 +198,17 @@ fn names_are_sorted_as_people_count() {
     let mut names = vec!["10 b", "2 a", "b/1", "B/02", "a", "02 a", "Ä", "1"];
     names.sort_by(|a, b| by_name(a, b).then_with(|| a.cmp(b)));
     assert_eq!(names, ["1", "02 a", "2 a", "10 b", "a", "b/1", "B/02", "Ä"]);
+}
+
+#[test]
+fn friends_on_discord_see_the_title_and_artist_and_nothing_of_the_file() {
+    let (s, _one, id, _) = opened(&[("1 cbr.mp3", "a.mp3")]);
+    let song = &s.folders[&id].songs[0];
+    assert!(song.art.starts_with("file:"), "this one has a cover inside");
+    let (there, discord) = both();
+    discord.show(Some(&playing(song, 0.0)));
+    let seen = until(&there, 4, "a song of a folder", |seen| seen.profile.is_some());
+    let said = seen.profile.unwrap();
+    for part in [r#""details":"CBR""#, r#""state":"Someone""#, "\"start\":"] { assert!(said.contains(part), "{part} in {said}") }
+    for part in ["file", "http", "assets", "cbr.mp3", "tree"] { assert!(!said.contains(part), "{part} in {said}") }
 }

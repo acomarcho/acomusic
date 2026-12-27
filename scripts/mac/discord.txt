@@ -1,0 +1,46 @@
+# What friends on Discord see, with a stand-in for Discord. No real one ever hears of a scripted run.
+peek
+discord start
+album 0
+until playing 0
+wait 3
+# Off until someone switches it on.
+until hidden
+page settings
+wait 0.5
+shot 1-off.png
+discord on
+until shown
+shot 2-on.png
+seek 60
+until shown
+toggle
+until hidden
+toggle
+until shown
+next
+next
+until playing 2
+until shown
+# At another speed the bar starts somewhere else.
+seek 90
+tune 0 150
+until shown
+discord log
+# Discord starts again while the music goes on.
+discord quit
+wait 1
+discord start
+until shown
+discord log
+# Music goes on without the window, and so does this.
+close
+# The first goes back to the start of the song.
+prev
+prev
+until playing 1
+until shown
+discord off
+until hidden
+discord log
+quit

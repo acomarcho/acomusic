@@ -2,6 +2,8 @@
 
 mod core;
 mod covers;
+#[cfg(not(target_os = "android"))]
+mod discord;
 #[cfg(feature = "drive")]
 mod drive;
 mod found;
@@ -51,6 +53,8 @@ pub enum Page {
     /// Pick the albums to export.
     Export,
     History,
+    /// Phones have nothing to set yet, so there is no way to it.
+    Settings,
 }
 
 /// Something that comes from the network.
@@ -164,6 +168,8 @@ pub struct App {
     tick: (u64, Option<usize>),
     /// The history search last run, so typing filters as you go.
     history_seen: String,
+    #[cfg(not(target_os = "android"))]
+    discord: discord::Discord,
     #[cfg(tray)]
     pub tray: tray::Tray,
 }
@@ -226,6 +232,8 @@ impl App {
             search_id: 0,
             tick: (0, None),
             history_seen: String::new(),
+            #[cfg(not(target_os = "android"))]
+            discord: discord::Discord::new(),
             #[cfg(tray)]
             tray: tray::Tray::default(),
         };
@@ -558,12 +566,26 @@ impl App {
     /// Shows the song outside of the window too.
     fn tell_system(&mut self) {
         let cover = self.cover_link();
-        let Some(song) = self.song() else { return };
+        let Some(song) = self.song() else {
+            #[cfg(not(target_os = "android"))]
+            self.discord.show(None);
+            return;
+        };
         let p = &self.playback;
-        self.system.show_playing(&Playing {
+        let now = Playing {
             song, cover, loaded: !p.is_empty() || self.waiting, on: self.is_on(), loading: p.is_loading() || !p.is_on() && self.waiting,
             at: p.time(), length: p.duration(), speed: p.speed(), next: self.has_next(), repeat: self.library.repeat,
-        });
+        };
+        self.system.show_playing(&now);
+        #[cfg(not(target_os = "android"))]
+        self.discord.show(Some(&now).filter(|_| self.library.discord));
+    }
+
+    /// Lets friends on Discord see what plays, or no longer.
+    #[cfg(not(target_os = "android"))]
+    pub fn set_discord(&mut self, on: bool) {
+        self.change(Change::Discord(on));
+        self.tell_system();
     }
 
     pub fn show(&mut self, side: Side) { self.side = if self.side == side { Side::Cover } else { side } }

@@ -150,6 +150,9 @@ pub struct Library {
     /// What was searched for, newest first.
     pub searches: Vec<String>,
     pub tune: Tune,
+    /// Friends on Discord see what plays.
+    #[cfg_attr(target_os = "android", allow(dead_code))]
+    pub discord: bool,
 }
 
 #[derive(Clone, Default)]
@@ -395,6 +398,8 @@ pub enum Change {
     Repeat(Repeat),
     /// The core moves values that are out of reach to the nearest one.
     Tune(Tune),
+    #[cfg_attr(target_os = "android", allow(dead_code))]
+    Discord(bool),
     CreateAlbum(String),
     RenameAlbum(u64, String),
     DeleteAlbum(u64),
@@ -455,6 +460,7 @@ impl Change {
                 json!({ "op": "set_repeat", "mode": mode })
             }
             Change::Tune(t) => json!({ "op": "set_tune", "tune": json!({ "semitones": t.semitones, "percent": t.percent }) }),
+            Change::Discord(on) => json!({ "op": "set_discord", "on": *on }),
             Change::CreateAlbum(title) => json!({ "op": "create_album", "title": title.as_str() }),
             Change::RenameAlbum(id, title) => json!({ "op": "rename_album", "id": *id, "title": title.as_str() }),
             Change::DeleteAlbum(id) => json!({ "op": "delete_album", "id": *id }),
@@ -506,6 +512,7 @@ pub fn apply(change: &Change) -> Result<(Library, bool), Trouble> {
             })),
             searches: list(state.get("searches")?, |q| Some(q.as_str()?.to_owned())),
             tune: { let t = state.get("tune")?; Tune { semitones: t.get("semitones")?.as_i64()?, percent: t.get("percent")?.as_i64()? } },
+            discord: yes(state, "discord"),
         };
         Some((library, start))
     })

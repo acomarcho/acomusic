@@ -11,6 +11,7 @@ use std::{fs::File, io::Write, sync::{Arc, Mutex, atomic::{AtomicBool, Ordering:
 #[cfg_attr(target_os = "macos", path = "drive/mac.rs")]
 #[cfg_attr(windows, path = "drive/windows.rs")]
 mod shot;
+pub mod friends;
 
 /// Stops the log's own looks at the app, which would count as its CPU use.
 static QUIET: AtomicBool = AtomicBool::new(false);
@@ -20,7 +21,7 @@ pub static CUT: AtomicBool = AtomicBool::new(false);
 
 /// What the script's thread needs to know about the app.
 #[derive(Default, Clone)]
-struct Seen { at: Option<usize>, playing: bool, loading: bool, waiting: bool, over: bool, pos: f64, lyrics: bool, found: bool, opened: bool, saved: bool }
+struct Seen { at: Option<usize>, playing: bool, loading: bool, waiting: bool, over: bool, pos: f64, lyrics: bool, found: bool, opened: bool, saved: bool, shown: bool, hidden: bool }
 
 fn arg(name: &str) -> Option<String> {
     let args = rune::extra_args();
@@ -88,12 +89,14 @@ pub fn attach(app: rune::App<App>, handle: AppHandle<App>) -> rune::App<App> {
 
 fn look(s: &App) -> Seen {
     let p = &s.playback;
+    let friends = friends::see(s);
     Seen {
         at: s.library.at, playing: p.is_playing() && !p.is_loading(), loading: p.is_loading(), waiting: s.waiting,
         pos: p.time(), lyrics: matches!(s.lyrics(), Some(Ok(_))),
         found: matches!(&s.results(s.tab).found, Load::Ready(r) if !r.songs.is_empty() || !r.links.is_empty()),
         opened: s.opened().is_some_and(|x| !x.songs.is_empty()),
         over: p.at_end(), saved: !s.library.saved.is_empty() && s.library.saved.len() == s.library.kept.len(),
+        shown: friends == Some(true), hidden: friends.is_none(),
     }
 }
 
@@ -125,6 +128,7 @@ fn watch(handle: AppHandle<App>, seen: Arc<Mutex<Seen>>, note: impl Fn(&str) + C
 
 /// `playing N`: song N plays and its position moves. `still`: nothing plays. `waiting`: for more of a list. `lyrics`, `found`: they
 /// arrived. `opened`: so did the songs of the page in view. `saved`: every song to keep is there. `over`: the queue played to its end.
+/// `shown`: Discord shows this song at this place. `hidden`: it shows nothing.
 fn until(seen: &Mutex<Seen>, what: &str) -> Option<String> {
     let began = Instant::now();
     let limit = began + Duration::from_secs(match what { "over" | "saved" => 120, _ => 25 });
@@ -139,6 +143,8 @@ fn until(seen: &Mutex<Seen>, what: &str) -> Option<String> {
             _ if what == "saved" => s.saved,
             _ if what == "over" => s.over && !s.loading && s.pos > 1.0,
             _ if what == "lyrics" => s.lyrics,
+            _ if what == "shown" => s.shown,
+            _ if what == "hidden" => s.hidden,
             _ => unknown(what),
         };
         if done {
@@ -240,6 +246,7 @@ fn act(s: &mut App, tx: &mut Tx, app: &AppHandle<App>, window: Option<u32>, cmd:
                 "album" => Page::Album(s.library.albums[0].id),
                 "history" => Page::History,
                 "search" => Page::Search,
+                "settings" => Page::Settings,
                 _ => unknown(rest),
             };
             s.go(page);
@@ -303,6 +310,8 @@ fn act(s: &mut App, tx: &mut Tx, app: &AppHandle<App>, window: Option<u32>, cmd:
         }
         // The rest of it: place, speed, cover, and whether there is a next song.
         "knows" => note(&format!("the panel knows: {}", shot::knows())),
+        // `discord on` and `off` is the switch, `start` and `quit` is Discord itself, `log` says what it saw.
+        "discord" => friends::act(s, rest, note),
         "network" => CUT.store(match rest { "off" => true, "on" => false, _ => unknown(rest) }, Relaxed),
         "close" => tx.close_window(),
         "menu" => note(&shot::menu().join(", ")),

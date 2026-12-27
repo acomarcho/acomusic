@@ -16,6 +16,8 @@ Close the window and the music plays on, on a Mac and on Windows. A small icon i
 
 Press the arrow on a song or a whole album to have it offline, with its cover and lyrics. When the network goes away while a song plays, the music waits and goes on from the same spot.
 
+On a computer, friends on Discord can see what you listen to: title, artist, cover and how far along the song is. This is off until you switch it on in the settings, and pausing takes it away.
+
 Changing phones? Export albums from the library, one, some or all, into a small JSON file, and import it on the other device. Albums that are there already are not doubled.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/shots/mac-lyrics-dark.webp"><img src="docs/shots/mac-lyrics-light.webp" alt="Lyrics that follow the song, on a Mac" width="100%"></picture>
@@ -68,7 +70,7 @@ All apps share all of it. The two halves meet in three C functions, described in
 
 What differs between systems is behind one trait, `Platform` in `app/src/platform.rs`: the system's player, media keys, the lock screen, certificates, and where that player behaves in its own way. Each system has a file in `app/src/platform/` with only what is different there. The app gets one handed to it when it starts, and tests hand it a made-up one. To add a system, write its file and name it at the top of `platform.rs`.
 
-There is no server and no yt-dlp. The app asks YouTube directly, or [LRCLIB](https://lrclib.net) for lyrics YouTube doesn't have, and everything it saves stays in its own data folder: small JSON files, and one `.m4a` per song. Covers it has shown are kept in the system's cache folder, at most 1,000 of them or 32 MB.
+There is no server and no yt-dlp. The app asks YouTube directly, or [LRCLIB](https://lrclib.net) for lyrics YouTube doesn't have, and everything it saves stays in its own data folder: small JSON files, and one `.m4a` per song. Covers it has shown are kept in the system's cache folder, at most 1,000 of them or 32 MB. If you switched it on, the app also tells the Discord app on the same computer which song plays.
 
 Files from a folder are played by the app itself on every system, and a kind it can't read goes to the system's player. `Disk` in `app/src/local.rs` is how the app gets at folders: plain paths on a computer, and on Android the system's own folder access, so the app needs no permission to read storage.
 

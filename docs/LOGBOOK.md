@@ -971,3 +971,40 @@ Rust tests 74 of 74, `test_ui.py` 66 of 66. That was before the folders of your 
 With the folders, on all four systems: a song with a picture in its file shows that picture, one without shows none, and "next" is off on the last song of the folder. `scripts/check.sh`, `test_mpris.py`, the notification case and the folder case of `test_android.py` pass. The Mac and Windows were asked with a script again.
 
 Not tried: a Linux desktop with its own panel, real headphones, a real phone.
+
+# The song on Discord (2026-12-27)
+
+## Goal
+On a Mac, Windows and Linux, friends on Discord see "Listening to" with title, artist, cover and a time bar. Off until someone switches it on in Settings, which is new and has one row. Android has neither.
+
+## Decisions
+- `app/src/discord.rs` does the talking with nothing new to depend on. The crate `discord-rich-presence` brings six more, waits while it reads, and would leave the thread, the retries and the limit to us. We need one command.
+- One thread holds only the latest state. A song has to stay for 1 s, songs are 5 s apart, and Discord is looked for every 15 s. Discord names a limit only for its old game SDK, 5 updates in 20 s, so we keep to that one. Taking a song away counts too, and a song never uses the last place, so that never has to wait.
+- Pause, stop and off tell Discord to show nothing and then hang up. The real one answered that, and nobody has seen it clear a profile when an app only hangs up. A quit only hangs up. The stand-in keeps the song then, so a test fails when the message is missing.
+- The link and the cover are left out when a song isn't from YouTube or its cover is a file.
+- A faster song gets a shorter time bar, because friends' clocks run at normal speed.
+- Test builds never look for a real Discord. `dev` looks where `ACOMUSIC_DISCORD` says, and `drive` at its own stand-in, `discord/standin.rs`, which speaks the same protocol on all three systems.
+- The gear is at the bottom of the side rail. A narrow window on a computer has it in the bottom row, or nobody could get to Settings there.
+- A new setting is one more `setting(...)` in `view/settings.rs`.
+
+## Lessons
+- `Instant` stands still while a Mac or Linux sleeps. The app then didn't notice that the song's time was off, and the time bar would have been wrong after waking up. `player.rs` uses the clock on the wall for that now.
+- Apps from Flatpak and Snap put Discord's socket into a folder of their own, so those are looked at too.
+- A computer without a sound device can't play a song on Linux, since our own player needs one. So `test_ui.py` only checks the switch, and `player_tests.rs` checks with a made-up player what Discord hears. For a run in a real window, a PulseAudio with only a `module-null-sink` does it.
+- Space presses a button or a switch that has the focus. Enter only presses rows and links.
+- Discord answers each update with what it took. A cover link comes back as `mp:external/...`, so it made its own copy.
+
+## Results
+On top of the folders and the media controls, unless it says something else.
+
+| Check | Result |
+|---|---|
+| A real Discord on a Mac, once, for 20 s, before those two came in | took the title, the artist, the cover, the link and the time bar. Asked to clear after the pause, it answered that nothing is shown |
+| `mac-drive.sh discord` with the stand-in, light and dark, and the same on Windows: off, on, seek, pause, two quick skips, speed, Discord quits and comes back, closed window, off | pass. Shown 1.1 s after switching on, gone 0.1 s after a pause, never more than five messages in 20 s, nothing refused |
+| A real window on Linux, on a virtual screen: nothing before the switch, on, pause, on again, quit | pass |
+| `scripts/check.sh` on Linux | Blood core, certificates, pitch engine and Rust pass, 14 of the Rust tests are about Discord. `test_ui.py` 69 of 70: `a_list_that_is_stuck_does_not_hold_up_the_others` failed while the disk was busy, and passed 5 of 5 on another computer |
+| The same on GitHub | Rust 100 of 100, `test_ui.py` 70 of 70, Blood core pass |
+| A song of a folder with a cover in its file | friends see its title and artist, no cover, link or name of the file |
+| Settings, off and on, light and dark, from 1080x760 to 360x560, before those two came in | looked at |
+
+Not tried: what a friend sees, whether the real Discord clears the profile when the app quits, which only hangs up, many pauses in a row there, a real Discord on Windows and Linux, and a computer that sleeps in the middle of a song.

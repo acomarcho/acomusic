@@ -1,7 +1,7 @@
 //! The app on made-up systems, so what differs on a phone or on Windows is tested on any computer, without a sound.
 
 use super::{tests::{arrives, stocked_on}, *};
-use crate::{platform::{Habits, News, Platform, Player}, remote::Ask};
+use crate::{discord::tests::{both, until}, platform::{Habits, News, Platform, Player}, remote::Ask};
 use rune::PlayerState;
 use std::sync::{Arc, Mutex};
 
@@ -168,4 +168,27 @@ fn waiting_after_a_song_that_was_refused_counts_as_on_too() {
     let mut seen = seen.lock().unwrap();
     // Windows shows "stopped" for a song that isn't loaded, and its key would ask for play.
     assert!(seen.loaded && seen.told.pop().is_some_and(|x| x.1));
+}
+
+#[test]
+fn friends_on_discord_see_what_plays_while_that_is_switched_on() {
+    let (mut s, _one, _) = on(Habits::default());
+    let (there, discord) = both();
+    s.discord = discord;
+    let title = s.song().unwrap().title.clone();
+    s.follow_sound();
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+    assert_eq!(there.seen().calls, 0);
+    let shows = |what: &str| until(&there, 6, what, |seen| seen.profile.as_ref().is_some_and(|p| p.contains(&title)));
+    let nothing = |what: &str| until(&there, 2, what, |seen| seen.profile.is_none());
+    s.set_discord(true);
+    shows("switched on");
+    s.toggle();
+    s.follow_sound();
+    nothing("paused");
+    s.toggle();
+    s.follow_sound();
+    shows("on again");
+    s.set_discord(false);
+    assert_eq!(nothing("switched off").clears.len(), 2);
 }
