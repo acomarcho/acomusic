@@ -17,6 +17,7 @@ import android.media.AudioManager
 import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
@@ -81,7 +82,10 @@ class Sound : Service() {
             override fun onSkipToNext() = press(NEXT, 0)
             override fun onSkipToPrevious() = press(PREVIOUS, 0)
             override fun onSeekTo(ms: Long) = press(SEEK, ms)
+            override fun onCustomAction(action: String, extras: Bundle?) = press(REPEAT, 0)
         })
+        // Without a next song its place stays empty, or repeat would move there. These names are from androidx.media.
+        session.setExtras(Bundle().apply { putBoolean("android.media.playback.ALWAYS_RESERVE_SPACE_FOR.ACTION_SKIP_TO_NEXT", true) })
         session.isActive = true
         registerReceiver(unplugged, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY))
     }
@@ -122,6 +126,7 @@ class Sound : Service() {
         session.setMetadata(MediaMetadata.Builder()
             .putString(MediaMetadata.METADATA_KEY_TITLE, now.title)
             .putString(MediaMetadata.METADATA_KEY_ARTIST, now.artist)
+            .putString(MediaMetadata.METADATA_KEY_ALBUM, now.album)
             .putLong(MediaMetadata.METADATA_KEY_DURATION, now.length)
             .putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, cover)
             .build())
@@ -129,7 +134,14 @@ class Sound : Service() {
             // Not "buffering" while it waits for bytes: Android then takes the pause button away.
             .setState(if (now.on) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED, now.at, now.speed)
             .setActions(PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or
-                PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS or PlaybackState.ACTION_SEEK_TO)
+                PlaybackState.ACTION_SKIP_TO_PREVIOUS or PlaybackState.ACTION_SEEK_TO or
+                (if (now.next) PlaybackState.ACTION_SKIP_TO_NEXT else 0))
+            // Android 13 and later have room for it beside the others.
+            .addCustomAction(when (now.repeat) {
+                1 -> repeat("Repeat all", R.drawable.repeat_all)
+                2 -> repeat("Repeat one", R.drawable.repeat_one)
+                else -> repeat("Repeat off", R.drawable.repeat)
+            })
             .build())
         startForeground(1, Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.play)
@@ -142,8 +154,8 @@ class Sound : Service() {
             .addAction(button(android.R.drawable.ic_media_previous, "Previous", PREVIOUS))
             .addAction(if (now.on) button(android.R.drawable.ic_media_pause, "Pause", PAUSE)
                 else button(android.R.drawable.ic_media_play, "Play", PLAY))
-            .addAction(button(android.R.drawable.ic_media_next, "Next", NEXT))
-            .setStyle(Notification.MediaStyle().setMediaSession(session.sessionToken).setShowActionsInCompactView(0, 1, 2))
+            .apply { if (now.next) addAction(button(android.R.drawable.ic_media_next, "Next", NEXT)) }
+            .setStyle(Notification.MediaStyle().setMediaSession(session.sessionToken).setShowActionsInCompactView(*(if (now.next) intArrayOf(0, 1, 2) else intArrayOf(0, 1))))
             .build())
         main.removeCallbacks(rest)
         if (now.on) {
@@ -158,6 +170,8 @@ class Sound : Service() {
             main.postDelayed(rest, if (back) 2 * 60 * 60_000L else 10 * 60_000L)
         }
     }
+
+    private fun repeat(label: String, icon: Int) = PlaybackState.CustomAction.Builder("repeat", label, icon).build()
 
     private fun button(icon: Int, label: String, what: Int): Notification.Action {
         val intent = Intent(this, Sound::class.java).setAction("$what")
@@ -192,6 +206,7 @@ class Sound : Service() {
         private const val NEXT = 3
         private const val PREVIOUS = 4
         private const val SEEK = 5
+        private const val REPEAT = 6
 
         var running: Sound? = null
         var now: Now? = null

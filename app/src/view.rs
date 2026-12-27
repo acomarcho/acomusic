@@ -600,14 +600,10 @@ pub fn play_light(s: &App) -> f32 { if s.playback.is_loading() || s.waiting { 0.
 fn transport(s: &App, f: &Frame, prefix: &str) -> El {
     let (label, i) = play_icon(s);
     let k = |name: &str| format!("{prefix}-{name}");
-    let (r_icon, r_next) = match s.library.repeat {
-        Repeat::Off => (&icons::REPEAT, Repeat::All),
-        Repeat::All => (&icons::REPEAT, Repeat::One),
-        Repeat::One => (&icons::REPEAT_ONE, Repeat::Off),
-    };
+    let r_icon = if s.library.repeat == Repeat::One { &icons::REPEAT_ONE } else { &icons::REPEAT };
     row().center_y().gap(S)
         .child(toggle(f.t, &k("repeat"), "Repeat", r_icon, s.library.repeat != Repeat::Off)
-            .on_press(move |s: &mut App| s.change(Change::Repeat(r_next))))
+            .on_press(|s: &mut App| s.change(Change::Repeat(s.library.repeat.next()))))
         .child(button(f.t, &k("prev"), "Previous", &icons::PREV, true).on_press(|s: &mut App| s.previous()))
         .child(primary(f.t, &k("play"), label, i).opacity(play_light(s)).on_press(|s: &mut App| s.toggle()))
         .child(button(f.t, &k("next"), "Next", &icons::NEXT, true).on_press(|s: &mut App| s.change(Change::Next)))

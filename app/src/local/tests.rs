@@ -182,7 +182,9 @@ fn the_lock_screen_gets_the_cover_out_of_the_file() {
     let (mut s, _one, id, _) = opened(&[("1 cbr.mp3", "a.mp3"), ("2 vbr.mp3", "b.mp3")]);
     s.play_folder(id, 1, false);
     assert_eq!(s.cover_link(), "");
+    assert!(!s.has_next());
     s.change(Change::Jump(0));
+    assert!(s.has_next());
     s.cover_link();
     let dir = core::folder_file(id).with_file_name("");
     let until = Instant::now() + Duration::from_secs(5);

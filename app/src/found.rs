@@ -228,6 +228,8 @@ impl App {
             handle.update(move |s, _| {
                 let waited = s.waiting;
                 let taken = s.rest_came(&next, page);
+                // No frame may run now, and the lock screen should know whether there is a next song.
+                s.follow_sound();
                 if s.turn != turn { return }
                 if taken {
                     s.tries = 0;
@@ -238,7 +240,6 @@ impl App {
                 s.tries += 1;
                 // Music that starts much later would only startle.
                 if s.library.rest.as_ref() == Some(&next) && late + 1 >= player::PATIENCE || s.tries >= player::PATIENCE { s.waiting = false }
-                // No frame may run now, and the lock screen should know.
                 if waited && !s.waiting { s.follow_sound(); }
                 s.rest_until(Instant::now() + player::wait(s.tries - 1));
             });

@@ -283,6 +283,39 @@ def plays_from_the_library_turned_and_from_the_lock_screen():
     key("MEDIA_PREVIOUS"); key("MEDIA_PREVIOUS")
     until("the song before", lambda: playing("mystline"))
 
+def told(what):
+    """What Android was told about the music, as far as this pattern finds it."""
+    return re.search(what, text("dumpsys media_session").split("acomusic " + APP)[1])
+
+def can_skip(): return int(told(r"PlaybackState \{.*?actions=(\d+)")[1]) & 32 != 0
+
+def the_notification_shows_and_does_all_it_can():
+    """The album, the way to the next song, repeat and jumps are there too. Each press of a headset acts once, and pulling it out pauses."""
+    # The last of its two songs, so there is no next one.
+    start("Two", "nujabes", at=1)
+    song = next(s for s in json.load(open(f"{ROOT}/app/fixtures/songs.json")) if s["title"] == "nujabes")
+    assert told(f"description={song['title']}, {song['artist']}, {song['album']}".replace("(", r"\(").replace(")", r"\)")), told("description=.*")[0]
+    assert not can_skip()
+    key("HOME"); time.sleep(1)
+    sh("cmd statusbar expand-notifications")
+    for now, then, skips in ("Repeat off", "Repeat all", True), ("Repeat all", "Repeat one", False), ("Repeat one", "Repeat off", False):
+        tap_still(now)
+        until(then, lambda: told(f"mName='{then}") and can_skip() == skips)
+        shot(f"29-{then.replace(' ', '-')}")
+    # Repeat stands at the end of the time bar, which reaches past the middle of the screen.
+    _, y0, _, y1 = find("Repeat off")
+    before, y = session()[1], (y0 + y1) // 2
+    tap((260, y - 5, 280, y + 5))
+    until("a jump from Android's own time bar", lambda: session()[1] > before + 30 and playing("nujabes"))
+    shot("29-jump")
+    key("HOME"); time.sleep(1)
+    key("HEADSETHOOK"); until("a pause", lambda: session()[0] == "PAUSED")
+    time.sleep(1); assert session()[0] == "PAUSED", "one press acted twice"
+    key("HEADSETHOOK"); until("music", lambda: playing("nujabes"))
+    # Only the system may say this, so it comes from root.
+    sh("su 0 am broadcast -a android.media.AUDIO_BECOMING_NOISY")
+    until("a pause without headphones", lambda: session()[0] == "PAUSED" and not sounding())
+
 def an_album_changes_while_it_plays():
     """Starts on the last of two songs, adds a third, hears that one and then goes round. The offline case takes songs out."""
     forget_songs()
@@ -779,7 +812,7 @@ def a_folder_on_the_phone_plays_and_shows_new_files():
     launch()
     tap("Library")
     see("Nothing here yet")
-    tap("Add folder")
+    tap_still("Add folder")
     # Android opens where music usually is.
     tap_still("Tones")
     until("inside of it", lambda: find("Disc"))
@@ -788,6 +821,18 @@ def a_folder_on_the_phone_plays_and_shows_new_files():
     see("3 songs")
     assert find("CBR") and find("long") and find("Opus") and not find("notes")
     shot("folder")
+    # The notification has the picture out of the file, or none. The song lasts four seconds, so it has to wait.
+    def picture():
+        ours = [r for r in text("dumpsys notification --noredact").split("NotificationRecord(") if f"pkg={APP} " in r.split("\n")[0]]
+        assert ours, "no notification"
+        return re.search(r"largeIcon=.*BITMAP", ours[0])
+    tap("CBR")
+    until("sound", lambda: playing("CBR"), 20)
+    key("MEDIA_PAUSE")
+    until("the cover of the file", picture)
+    assert session()[2].startswith("CBR") and can_skip()
+    key("MEDIA_NEXT"); key("MEDIA_NEXT")
+    until("the last one, without a cover", lambda: session()[2].startswith("Opus") and not picture() and not can_skip())
     tap("long")
     until("sound", lambda: playing("long"), 20)
     key("HOME"); time.sleep(3)
@@ -974,7 +1019,7 @@ ASKED = [find_a_song_and_keep_it, a_playlist_and_an_album_of_youtube, pictures, 
 # The long ones first, so neither emulator is left with one at the end. Android's call banner stays for a moment, so that case is last.
 CASES = [keep_songs_while_the_offline_page_plays, network_lost_mid_song, albums_move_to_a_fresh_install, a_folder_on_the_phone_plays_and_shows_new_files, saving_survives_being_let_go_a_kill_a_lost_network_and_home,
          repeat_one_at_another_pitch_and_speed, an_album_changes_while_it_plays, lyrics_pitch_and_speed_go_along, plays_from_the_library_turned_and_from_the_lock_screen,
-         ends_and_replays, network_lost_and_back, nothing_behind_the_player_or_the_sheet_can_be_reached, next_song_with_the_screen_off, paused_stays_paused,
+         the_notification_shows_and_does_all_it_can, ends_and_replays, network_lost_and_back, nothing_behind_the_player_or_the_sheet_can_be_reached, next_song_with_the_screen_off, paused_stays_paused,
          back_closes_one_thing_at_a_time, pauses_for_a_phone_call]
 
 def work(todo, at, bad):
