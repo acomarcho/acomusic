@@ -1,0 +1,70 @@
+/// Folders of music files, through the calls the app makes. The app looks into them, so here their songs are given.
+namespace acomusic
+
+fn file(name: str) -> str { "{\"id\":\"file:7/$name\",\"title\":\"$name\",\"art\":\"file:7/$name?1\"}" }
+
+fn files(names: Vec<str>) -> str { std.text.join([file(n) for n in names], ",") }
+
+fn add_folder(title: str) -> str needs { std.sys.Fs, std.sys.Clock, http.Client } {
+    std.sys.Fs.make_dir_all("d") ?? ()
+    call("d", "{\"op\":\"add_folder\",\"folder\":{\"id\":7,\"title\":\"$title\",\"place\":\"/music\"}}")
+}
+
+fn play_folder(names: Vec<str>, at: u64) -> str needs { std.sys.Fs, std.sys.Clock, http.Client } {
+    call("d", "{\"op\":\"play_folder\",\"id\":7,\"songs\":[${files(names)}],\"at\":$at}")
+}
+
+fn changed(came: Vec<str>, gone: Vec<str>) -> str needs { std.sys.Fs, std.sys.Clock, http.Client } {
+    let ids = std.text.join(["\"file:7/$n\"" for n in gone], ",")
+    call("d", "{\"op\":\"folder_changed\",\"id\":7,\"came\":[${files(came)}],\"gone\":[$ids]}")
+}
+
+fn names_now() -> str needs { std.sys.Fs } { queue_now().replace("file:7/", "") }
+
+test "a folder is in the library once, and only as the way to it" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
+        let _ = add_folder("Music")
+        let _ = play_folder(["a", "b"], 0)
+        let _ = add_folder("Renamed")
+        let s = load_state("d")?
+        assert s.folders.len() == 1 && s.folders[0].title == "Renamed" && s.folders[0].place == "/music"
+        assert s.albums.is_empty()
+    }
+}
+
+test "what comes to a folder and what goes does the same in the queue while it plays" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
+        let _ = add_folder("Music")
+        assert play_folder(["a", "b", "c"], 1).contains("\"start\":true") && names_now() == "a [b] c"
+        assert changed(["d"], ["a", "b"]).contains("\"start\":false") && names_now() == "[b] c d"
+        assert op("next").contains("\"start\":true") && names_now() == "[c] d"
+        // Another list plays, which is none of the folder's business.
+        let _ = call("d", "{\"op\":\"play\",\"songs\":[${file("c")}],\"at\":0}")
+        let _ = changed(["e"], ["c"])
+        assert names_now() == "[c]"
+    }
+}
+
+test "a folder that is taken out ends its music after the song that plays" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
+        let _ = add_folder("Music")
+        let _ = play_folder(["a", "b", "c"], 1)
+        let _ = call("d", "{\"op\":\"enqueue\",\"song\":${one("q")}}")
+        assert call("d", r#"{"op":"forget_folder","id":7}"#).contains("\"start\":false")
+        assert names_now() == "[b] q" && load_state("d")?.folders.is_empty()
+        assert play_folder(["a"], 0) == r#"{"err":"not found"}"#
+        // When it comes back, it is a new start.
+        let _ = add_folder("Music")
+        let _ = changed(["c"], [])
+        assert names_now() == "[b] q"
+    }
+}
+
+test "an exported file knows nothing of folders" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
+        let _ = add_folder("Music")
+        let _ = call("d", r#"{"op":"create_album","title":"Rain"}"#)
+        let text = export_albums(load_state("d")?, [1])?
+        assert text.contains("Rain") && !text.contains("/music") && !text.contains("Music")
+    }
+}

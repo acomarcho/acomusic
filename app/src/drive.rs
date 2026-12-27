@@ -209,6 +209,20 @@ fn act(s: &mut App, tx: &mut Tx, app: &AppHandle<App>, window: Option<u32>, cmd:
             let songs = s.library.queue[..1].to_vec();
             s.change(Change::PlayFound { id: "VLx".into(), songs, next: Some("x".into()), at: 0, mix: false });
         }
+        // The system's window to choose a folder, for `choose`. The rest is about the first folder in the library.
+        "pick-folder" => s.pick_folder(tx),
+        "refresh" => s.look_into(s.library.folders[0].id, true),
+        "play-folder" => s.play_folder(s.library.folders[0].id, n(), false),
+        "forget-folder" => s.forget_folder(s.library.folders[0].id),
+        "folder" => {
+            let songs = s.library.folders.first().and_then(|f| s.folders.get(&f.id)).map_or(0, |x| x.songs.len());
+            note(&format!("{}{songs} songs in the folder: {:?}", if songs == n() { "" } else { "WRONG: " }, s.library.folders));
+        }
+        // `copy FROM to TO`, as when someone puts a new file there.
+        "copy" => {
+            let (from, to) = rest.split_once(" to ").expect("two files");
+            if let Err(why) = std::fs::copy(from, to) { note(&format!("WRONG: no copy, {why}")) }
+        }
         "toggle" => s.toggle(),
         // The queue from the prepared library.
         "play" => s.change(Change::Jump(0)),

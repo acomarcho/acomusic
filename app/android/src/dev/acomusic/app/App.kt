@@ -2,6 +2,7 @@ package dev.acomusic.app
 
 import android.app.Application
 import android.content.Intent
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import dev.rune.RuneActivity
@@ -21,10 +22,29 @@ class Now(line: String) {
 }
 
 class Screen : RuneActivity() {
+    override fun onCreate(state: Bundle?) {
+        super.onCreate(state)
+        now = this
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        if (now === this) now = null
+    }
+
+    override fun onActivityResult(what: Int, result: Int, data: Intent?) {
+        if (what == Folders.CHOSEN) Folders.hear(applicationContext, data?.data) else super.onActivityResult(what, result, data)
+    }
+
     override fun onStop() {
         super.onStop()
         // Rune has just paused the player and dropped its own message about it.
         Sound.press(Sound.CHECK, 0)
+    }
+
+    companion object {
+        /** The one on screen, which can ask someone to choose. */
+        @Volatile var now: Screen? = null
     }
 }
 
@@ -35,6 +55,8 @@ class App : Application() {
         val main = Handler(Looper.getMainLooper())
         thread(isDaemon = true) { while (true) { val now = Now(Sound.next()); main.post { hear(now) } } }
         thread(isDaemon = true) { Speaker.listen() }
+        // As many as read files at once, see `local.rs`, and one for whoever presses play meanwhile.
+        repeat(5) { thread(isDaemon = true) { Folders.work(this) } }
         thread(isDaemon = true) { while (true) { val left = Saving.next(); main.post { Saving.hear(this, left) } } }
     }
 

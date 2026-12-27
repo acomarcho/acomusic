@@ -1,0 +1,55 @@
+# Adds a folder through the system's own window, plays every kind of file in it, and finds a file that came later.
+peek
+page library
+wait 1
+shot 1-library.png
+pick-folder
+wait 2.5
+choose RUN/music
+wait 3
+folder 13
+shot 2-folder.png
+play-folder 0
+until playing 0
+wait 1
+panel
+until playing 1
+next
+until playing 2
+next
+until playing 3
+next
+until playing 4
+play-folder 6
+until playing 6
+next
+until playing 7
+next
+until playing 8
+next
+until playing 9
+next
+until playing 10
+next
+until playing 11
+next
+until playing 12
+tune 2 100
+play-folder 0
+until playing 0
+tune 0 100
+copy RUN/music/1 cbr.mp3 to RUN/music/3 new.mp3
+refresh
+wait 1.5
+folder 14
+shot 3-one-more.png
+# The one that isn't music doesn't stop the rest.
+play-folder 6
+until playing 7
+page library
+wait 1
+shot 4-tile.png
+forget-folder
+wait 1
+folder 0
+quit

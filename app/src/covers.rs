@@ -41,5 +41,10 @@ pub fn load(covers: &ImageCache, url: String, px: u32, file: Option<PathBuf>, fe
     }
 }
 
+/// The picture that `read` finds in a file of the user's own. It is in there already, so it isn't stored a second time.
+pub fn from_file(covers: &ImageCache, name: &str, px: u32, read: impl FnOnce() -> Option<Vec<u8>> + Send + 'static) -> Image {
+    covers.fetch_keyed_scaled(image::cache_key(name), px as f32, 1.0, move |_| read().map(Into::into).ok_or_else(|| ImageError("no picture".into())))
+}
+
 #[cfg(test)]
 mod tests;

@@ -3,7 +3,7 @@
 
 use crate::core::{Album, Change, Repeat, Song, Source, Tune};
 use crate::ui::*;
-use crate::{App, Load, Page, Sheet, Side, albums, icons, tune};
+use crate::{App, Load, Page, Sheet, Side, albums, icons, local, tune};
 use rune::{BackGestureEvent, Cx, Drag, El, GrowthSpec, Icon, Phase, ScrollSpec, Tx, col, el, icon, row, text};
 
 mod found;
@@ -53,6 +53,7 @@ pub fn root(s: &App, cx: &mut Cx<App>) -> El {
         Page::Library => library(s, &f),
         Page::Album(id) => album(s, &f, id),
         Page::Found => found::visit(s, &f),
+        Page::Folder(id) => folder(s, &f, id),
         Page::Offline => offline(s, &f),
         Page::Export => export(s, &f),
         Page::History => history(s, &f),
@@ -111,7 +112,7 @@ fn nav(s: &App, f: &Frame) -> El {
     let from = |root: Page| s.page == Page::Found && s.root == root;
     let tabs = [
         tab("nav-search", "Search", &icons::SEARCH, Page::Search, s.page == Page::Search || from(Page::Search)),
-        tab("nav-library", "Library", &icons::LIBRARY, Page::Library, matches!(s.page, Page::Library | Page::Album(_) | Page::Offline | Page::Export) || from(Page::Library)),
+        tab("nav-library", "Library", &icons::LIBRARY, Page::Library, matches!(s.page, Page::Library | Page::Album(_) | Page::Folder(_) | Page::Offline | Page::Export) || from(Page::Library)),
         tab("nav-history", "History", &icons::HISTORY, Page::History, s.page == Page::History),
     ];
     if f.wide {
@@ -140,6 +141,7 @@ enum List {
     Album(u64),
     /// The page of YouTube in view.
     Visit,
+    Folder(u64),
     Offline,
     History,
     Queue,
@@ -150,6 +152,7 @@ fn at(s: &App, list: List, i: usize) -> Option<&Song> {
         List::Results => match &s.results(s.tab).found { Load::Ready(found) => found.songs.get(i), _ => None },
         List::Album(id) => s.library.albums.iter().find(|a| a.id == id)?.songs.get(i),
         List::Visit => s.opened()?.songs.get(i),
+        List::Folder(id) => s.folders.get(&id)?.songs.get(i),
         List::Offline => s.library.kept.get(i),
         List::History => s.history.get(i).map(|p| &p.song),
         List::Queue => s.library.queue.get(i),
@@ -208,6 +211,8 @@ fn song(s: &App, f: &Frame, list: List, i: usize, song: &Song, album: Option<&st
     let end = row().center_y().gap(S).child(saved_mark(s, f, list, song));
     let end = match list {
         List::Results | List::Visit => end.child(length).child(add_button(f, &format!("add-{i}"), song)),
+        List::Folder(_) => end.child(length).child(queue_button(f, &format!("add-{i}"), song)),
+        List::History if local::is_local(&song.id) => end.child(side(ago(s.history[i].at_ms))).child(queue_button(f, &format!("add-{i}"), song)),
         List::History => end.child(side(ago(s.history[i].at_ms))).child(add_button(f, &format!("add-{i}"), song)),
         List::Queue if playing => end.child(length).child(el().size(HIT, HIT)),
         List::Queue => end.child(length).child(button(f.t, &format!("remove-{i}"), "Remove", &icons::CLOSE, false)
@@ -232,6 +237,7 @@ fn song(s: &App, f: &Frame, list: List, i: usize, song: &Song, album: Option<&st
         }
         List::Album(id) => row.on_press(move |s: &mut App| s.change(Change::PlayList(Source::Album(id), i))),
         List::Visit => row.on_press(move |s: &mut App| s.play_visit(i, false)),
+        List::Folder(id) => row.on_press(move |s: &mut App| s.play_folder(id, i, false)),
         List::Offline => row.on_press(move |s: &mut App| s.change(Change::PlayList(Source::Offline, i))),
         List::Queue => row.on_press(move |s: &mut App| s.change(Change::Jump(i))),
     }
@@ -265,6 +271,15 @@ fn add_button(f: &Frame, key: &str, song: &Song) -> El {
     let song = song.clone();
     button(f.t, key, "Add to album", &icons::PLUS, false)
         .on_press(move |s: &mut App| s.sheet = Sheet::AddTo(song.clone()))
+}
+
+/// For a file of the user's own. Albums are for songs that play on every device.
+fn queue_button(f: &Frame, key: &str, song: &Song) -> El {
+    let song = song.clone();
+    button(f.t, key, "Add to queue", &icons::PLUS, false).on_press(move |s: &mut App| {
+        s.enqueue(song.clone());
+        s.say("Added to queue".into());
+    })
 }
 
 /// The way from a page without songs to the place that has them.
@@ -389,33 +404,39 @@ fn library(s: &App, f: &Frame) -> El {
     if !s.library.albums.is_empty() {
         head = head.child(button(f.t, "export", "Export albums", &icons::EXPORT, false).on_press(|s: &mut App| s.go(Page::Export)));
     }
-    head = head.child(button(f.t, "import", "Import albums", &icons::IMPORT, false).mr(-EDGE).on_press(|s: &mut App, tx: &mut Tx| s.import(tx)));
-    if s.library.albums.is_empty() && s.library.kept.is_empty() && s.library.artists.is_empty() {
+    head = head.child(button(f.t, "add-folder", "Add folder", &icons::FOLDER_ADD, false).on_press(|s: &mut App, tx: &mut Tx| s.pick_folder(tx)))
+        .child(button(f.t, "import", "Import albums", &icons::IMPORT, false).mr(-EDGE).on_press(|s: &mut App, tx: &mut Tx| s.import(tx)));
+    if s.library.albums.is_empty() && s.library.kept.is_empty() && s.library.artists.is_empty() && s.library.folders.is_empty() {
         let new = action(f.t, "album-new", "New album", &icons::PLUS).on_press(|s: &mut App| new_album(s));
-        return page(f, Some(head), blank(f.t, &icons::LIBRARY, "No albums yet", "Make one, or import yours from a file.", Some(new)));
+        return page(f, Some(head), blank(f.t, &icons::LIBRARY, "Nothing here yet", "Make an album, or add a folder with your music.", Some(new)));
     }
     let f = *f;
-    let offline = move || {
-        col().key("offline").role("button").label("Offline").focusable(true).w(size).gap(S)
-            .child(el().size(size, size).radius(RADIUS).fill(f.t.raised).center().press_scale(0.98)
-                .child(icon(&icons::DOWNLOAD, XL).color(f.t.dim)))
-            .child(names(f.t, "Offline", "").grow(0.0))
-            .on_press(|s: &mut App| s.go(Page::Offline))
+    // A page that isn't an album has an icon for a cover.
+    let place = move |key: &str, label: &str, i: &'static Icon, page: Page| {
+        col().key(key.to_owned()).role("button").label(label.to_owned()).focusable(true).w(size).gap(S)
+            .child(plain_cover(f.t, i, size).press_scale(0.98))
+            .child(names(f.t, label, "").grow(0.0).w(size))
+            .on_press(move |s: &mut App| s.go(page))
     };
     let new = move || col().key("album-new").role("button").label("New album").focusable(true).w(size).gap(S)
         .child(el().size(size, size).radius(RADIUS).border(1.0, f.t.line).hover_fill(f.t.raised).center().press_scale(0.98)
             .child(icon(&icons::PLUS, ICON).color(f.t.dim)))
         .child(names(f.t, "New album", "").grow(0.0))
         .on_press(|s: &mut App| new_album(s));
-    // The offline songs come first if there are any, then albums and artists, and the way to a new album last.
-    let first = usize::from(!s.library.kept.is_empty());
+    // The offline songs come first if there are any, then folders, albums and artists, and the way to a new album last.
+    let offline = usize::from(!s.library.kept.is_empty());
+    let first = offline + s.library.folders.len();
+    let folder = move |s: &App, i: usize| i.checked_sub(offline).and_then(|i| s.library.folders.get(i)).cloned();
     let count = first + s.library.albums.len() + s.library.artists.len() + 1;
     let artist = |s: &App, i: usize| i.checked_sub(s.library.albums.len()).and_then(|i| s.library.artists.get(i)).cloned();
     page(&f, Some(head), grid(&f, count, move |s, i| match i.checked_sub(first) {
-        None => "offline".into(),
+        None => folder(s, i).map_or_else(|| "offline".into(), |x| format!("folder-{}", x.id)),
         Some(i) => s.library.albums.get(i).map(album_key).or_else(|| artist(s, i).map(|x| format!("link-{}", x.id))).unwrap_or_else(|| "album-new".into()),
     }, move |s, i| {
-        let Some(i) = i.checked_sub(first) else { return offline() };
+        let Some(i) = i.checked_sub(first) else {
+            return folder(s, i).map_or_else(|| place("offline", "Offline", &icons::DOWNLOAD, Page::Offline),
+                |x| place(&format!("folder-{}", x.id), &x.title, &icons::FOLDER, Page::Folder(x.id)));
+        };
         if let Some(a) = s.library.albums.get(i) {
             let id = a.id;
             return tile(s, &f, a, el()).on_press(move |s: &mut App| s.go(Page::Album(id)));
@@ -499,6 +520,38 @@ fn album(s: &App, f: &Frame, id: u64) -> El {
     let hero = found::hero(f, cover(f.t, s.album_art(a, size, f.scale).as_ref(), size), title, by, facts, buttons);
     let rows = songs(f, "album", List::Album(id), a.songs.len() + usize::from(a.rest.is_some()), Some(hero), is_record(&a.songs).then(|| by.clone()));
     page(f, Some(head), found::remembered(s, f, rows))
+}
+
+/// The music files in a folder. The page looks into it by itself, and the button is for files that came since.
+fn folder(s: &App, f: &Frame, id: u64) -> El {
+    let (Some(it), Some(inside)) = (s.folder(id), s.folders.get(&id)) else { return library(s, f) };
+    let head = row().key("title").w_full().h(HIT).center_y().gap(S)
+        .child(button(f.t, "back", "Back", &icons::BACK, true).ml(-EDGE).on_press(|s: &mut App| { s.back(); }))
+        .children(found::small_name(s, f, &it.title));
+    let filled = !inside.songs.is_empty();
+    let play = primary(f.t, "play-folder", "Play all", &icons::PLAY).on_press(move |s: &mut App| s.play_folder(id, 0, false));
+    let shuffle = button(f.t, "shuffle-folder", "Shuffle", &icons::SHUFFLE, false).on_press(move |s: &mut App| s.play_folder(id, 0, true));
+    let when = |ready: bool, x: El| if ready { x } else { x.opacity(0.3).inert() };
+    let refresh = button(f.t, "refresh", "Refresh", &icons::REFRESH, false).on_press(move |s: &mut App| s.look_into(id, true));
+    let (label, i) = if s.sure { ("Press again to remove", &icons::CHECK) } else { ("Remove from library", &icons::FOLDER_REMOVE) };
+    let remove = button(f.t, "remove-folder", label, i, s.sure).on_press(move |s: &mut App, tx: &mut Tx| {
+        if !s.sure { s.remove_pressed() }
+        else if tx.press_clicks() < 2 {
+            s.notice = None;
+            s.forget_folder(id);
+        }
+    });
+    let buttons = row().key("actions").w_full().h(HIT).gap(S).center_y()
+        .child(when(filled, play)).child(when(filled, shuffle)).child(when(!inside.asked, refresh)).child(el().grow(1.0)).child(remove);
+    let title = text(it.title.clone()).key("name").font(found::hero_font(f)).color(f.t.text).wrap().max_lines(2);
+    let facts = found::facts(f, "", inside.songs.len(), Some(&inside.songs));
+    let hero = found::hero(f, plain_cover(f.t, &icons::FOLDER, found::hero_size(f)), title, "", facts, buttons);
+    let around = |inside: El| col().w_full().grow(1.0).min_h(0.0).clip_y().child(hero.clone()).child(inside);
+    let body = if inside.lost { around(retry(f, &icons::FOLDER, local::CANT_OPEN, |s| if let Page::Folder(id) = s.page { s.look_into(id, false) })) }
+        else if filled { found::remembered(s, f, songs(f, "folder", List::Folder(id), inside.songs.len(), Some(hero), None)) }
+        else if inside.busy { around(skeleton(f)) }
+        else { around(blank(f.t, &icons::DISC, "No music here", "Songs you put in this folder show up here.", None)) };
+    page(f, Some(head), body)
 }
 
 fn offline(s: &App, f: &Frame) -> El {
@@ -636,11 +689,12 @@ fn now_playing(s: &App, f: &Frame) -> El {
         .child(row().gap(S)
             .child(toggle(f.t, "queue", "Queue", &icons::QUEUE, s.side == Side::Queue).on_press(|s: &mut App| s.show(Side::Queue)))
             .child(tune_button(s, f, "tune").on_press(|s: &mut App| s.show(Side::Tune)))
-            .child({
+            // A file of the user's own is on this device already.
+            .children((!local::is_local(&song.id)).then(|| {
                 let (song, on) = (song.clone(), s.is_kept(&song.id));
                 keep_toggle(s, f, "keep", std::slice::from_ref(&song), on).on_press(move |s: &mut App| s.keep(vec![song.clone()]))
-            })
-            .child(add_button(f, "add", song)));
+            }))
+            .children((!local::is_local(&song.id)).then(|| add_button(f, "add", song))));
     let art = |size: f32| cover(f.t, s.art(song, CARD, f.scale).as_ref(), size);
     let clock = |secs: f64| text(time(secs as u64)).font(SMALL).color(f.t.dim);
     // Across from the artist. The page with the sliders shows the same already.
@@ -740,9 +794,7 @@ fn add_to(s: &App, f: &Frame, song: &Song) -> El {
             .child(framed(f.t, &icons::QUEUE))
             .child(names(f.t, "Queue", ""))
             .on_press(move |s: &mut App| {
-                let over = s.playback.at_end();
-                s.change(Change::Enqueue(song.clone()));
-                if over { s.change(Change::Next) }
+                s.enqueue(song.clone());
                 s.sheet = Sheet::None;
             })
     };

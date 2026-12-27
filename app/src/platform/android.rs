@@ -1,8 +1,10 @@
 //! Android: tells `Sound.kt` what is playing and does what its buttons ask, and hands `Speaker.kt` the sound of our own
 //! player. Rune's player has habits here that need care.
 
+mod folders;
+
 use super::{Habits, Platform, Playing};
-use crate::{App, core::Change, tuned::Run};
+use crate::{App, core::Change, local::Disk, tuned::Run};
 use rune::AppHandle;
 use rune_core::android_ffi::{JNIEnv, jboolean, jclass, jint, jlong, jobject, jstring};
 use std::sync::{Arc, Condvar, Mutex, atomic::{AtomicU32, Ordering::Relaxed}};
@@ -23,7 +25,7 @@ impl Platform for Android {
     /// Rune's player fills its buffer in bursts, about every 0.12 s, and its position goes in such steps too. Right after
     /// a step it is right, which is when it is furthest ahead.
     fn habits(&self) -> Habits {
-        Habits { looks: 36, wobble: 0.2, close: 0.015, slow_volume: true, hangs: true, stops_when_hidden: true, ..Habits::default() }
+        Habits { looks: 36, wobble: 0.2, close: 0.015, slow_volume: true, hangs: true, stops_when_hidden: true, shows_covers: true, ..Habits::default() }
     }
 
     fn lag(&self) -> f64 { f64::from(LAG.load(Relaxed)) / 1000.0 }
@@ -32,6 +34,8 @@ impl Platform for Android {
         RUNS.lock().unwrap().push(run);
         RUN_NEWS.notify_one();
     }
+
+    fn disk(&self) -> &'static dyn Disk { &folders::Folders }
 
     fn show_playing(&self, now: &Playing) {
         let ms = |secs: f64| (secs * 1000.0) as u64;
@@ -103,7 +107,12 @@ extern "system" fn Java_dev_acomusic_app_Saving_next(_: *mut JNIEnv, _: jclass) 
 #[unsafe(no_mangle)]
 extern "system" fn Java_dev_acomusic_app_Sound_next(env: *mut JNIEnv, _: jclass) -> jstring {
     let mut now = NEWS.wait_while(NOW.lock().unwrap(), |now| now.is_none()).unwrap();
-    let text: Vec<u16> = now.take().unwrap_or_default().encode_utf16().collect();
+    string(env, &now.take().unwrap_or_default())
+}
+
+/// These words for Java.
+fn string(env: *mut JNIEnv, words: &str) -> jstring {
+    let text: Vec<u16> = words.encode_utf16().collect();
     // SAFETY: Java passes its own live `env`, and `text` outlives the call that copies it.
     unsafe { (**env).NewString.unwrap()(env, text.as_ptr(), text.len() as i32) }
 }

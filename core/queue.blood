@@ -1,10 +1,10 @@
 namespace acomusic
 
-/// Where a queue came from. An album and the Offline page can change while they play. A YouTube list that isn't in the
+/// Where a queue came from. An album, a folder and the Offline page can change while they play. A YouTube list that isn't in the
 /// library can't, but its songs may still be on their way.
 @derive(std.Json, Eq, Show)
 @std.Json(tag: "kind", rename_all: "snake_case")
-pub enum Source { Album { id: u64 }, Offline, YouTube { id: str } }
+pub enum Source { Album { id: u64 }, Folder { id: u64 }, Offline, YouTube { id: str } }
 
 /// What is playing and what comes next. `at` is `.None` until something has been played,
 /// and stays on the last song when playback runs out.

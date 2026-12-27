@@ -136,6 +136,11 @@ pub fn framed_art(t: Theme, art: Option<&Pixels>, size: f32, radius: f32, i: &'s
     }
 }
 
+/// An icon where an album has its picture.
+pub fn plain_cover(t: Theme, i: &'static Icon, size: f32) -> El {
+    el().size(size, size).radius(RADIUS).fill(t.raised).center().child(icon(i, XL).color(t.dim))
+}
+
 /// The round tick on something that can be picked.
 pub fn tick(t: Theme, on: bool) -> El {
     let ring = el().size(L, L).radius(L / 2.0).center();

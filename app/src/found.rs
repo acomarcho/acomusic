@@ -359,7 +359,7 @@ impl App {
 
     /// The key of what scrolls on the page in view.
     pub fn viewport(&self) -> &'static str {
-        match self.page { Page::Search => "results", Page::Found => "visit", Page::Album(_) => "album", _ => "albums" }
+        match self.page { Page::Search => "results", Page::Found => "visit", Page::Album(_) => "album", Page::Folder(_) => "folder", _ => "albums" }
     }
 
     /// Names what is in view, to find the place again that it was scrolled to.
@@ -368,6 +368,7 @@ impl App {
             Page::Search => format!("search-{:?}", self.tab),
             Page::Found => format!("visit-{}", self.visit().map_or(0, |v| v.id)),
             Page::Album(id) => format!("album-{id}"),
+            Page::Folder(id) => format!("folder-{id}"),
             _ => "library".into(),
         }
     }

@@ -8,6 +8,8 @@ Search songs, albums, artists, playlists and videos. Open one, play or shuffle a
 
 Keep songs in albums, play an album through, repeat all, one or nothing, follow synced lyrics, and look back through everything you played.
 
+Have music files of your own? Add their folder to the library and play them from there: MP3, M4A, AAC, FLAC, OGG, Opus, WAV and AIFF. New files show up each time you open it. Taking the folder out of the library leaves the files alone.
+
 Turn a song up to 7 semitones higher or lower, or play it at half to double speed, each without the other. Voices keep their character. Drag for the usual values, tap a value for an exact one.
 
 Close the window and the music plays on, on a Mac and on Windows. A small icon in the menu bar or the taskbar has the controls, brings the window back, and quits with a right click.
@@ -67,6 +69,8 @@ All apps share all of it. The two halves meet in three C functions, described in
 What differs between systems is behind one trait, `Platform` in `app/src/platform.rs`: the system's player, media keys, the lock screen, certificates, and where that player behaves in its own way. Each system has a file in `app/src/platform/` with only what is different there. The app gets one handed to it when it starts, and tests hand it a made-up one. To add a system, write its file and name it at the top of `platform.rs`.
 
 There is no server and no yt-dlp. The app asks YouTube directly, or [LRCLIB](https://lrclib.net) for lyrics YouTube doesn't have, and everything it saves stays in its own data folder: small JSON files, and one `.m4a` per song. Covers it has shown are kept in the system's cache folder, at most 1,000 of them or 32 MB.
+
+Files from a folder are played by the app itself on every system, and a kind it can't read goes to the system's player. `Disk` in `app/src/local.rs` is how the app gets at folders: plain paths on a computer, and on Android the system's own folder access, so the app needs no permission to read storage.
 
 A song plays the same way whether it is kept or not. Blood fetches it in pieces of up to 1 MB into a file, and the player reads that file from the first piece on. Closing the app or losing the network costs at most one piece. Songs nobody keeps are a cache of at most 256 MB.
 

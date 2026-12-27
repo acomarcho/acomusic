@@ -25,5 +25,5 @@ impl Platform for Windows {
 
     fn show_playing(&self, now: &Playing) { panel::show(now) }
 
-    fn habits(&self) -> Habits { Habits { reads_youtube: false, ..Habits::default() } }
+    fn habits(&self) -> Habits { Habits { reads_youtube: false, more_kinds: &["wma"], ..Habits::default() } }
 }

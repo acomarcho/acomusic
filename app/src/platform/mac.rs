@@ -33,10 +33,16 @@ impl Platform for Mac {
     }
 
     fn player(&self, reader: &Arc<Reader>, news: News) -> Option<Box<dyn Player>> {
-        Some(Box::new(player::Apple::new(&playlist::link(reader)?, news)?))
+        let link = match reader.path() { Some(file) => file_link(file.to_str()?), None => playlist::link(reader)? };
+        Some(Box::new(player::Apple::new(&link, news)?))
     }
 
     fn show_playing(&self, now: &Playing) { if now.loaded { panel::show(now) } }
 
     fn ask_server(&self, ask: &dyn Fn(&[u8]) -> Option<Answer>) -> Option<Answer> { CERTS.ask(ask) }
+}
+
+fn file_link(path: &str) -> String {
+    let safe = |b: u8| b.is_ascii_alphanumeric() || b"/-._~".contains(&b);
+    path.bytes().fold("file://".into(), |link, b| if safe(b) { link + &char::from(b).to_string() } else { format!("{link}%{b:02X}") })
 }

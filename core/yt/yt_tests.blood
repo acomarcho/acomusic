@@ -195,6 +195,14 @@ test "LRCLIB fills in what YouTube lacks" {
     }
 }
 
+test "YouTube isn't asked about a file of the user's own" {
+    provide { http.Client.Stub(.empty()) } {
+        only_lrclib(200, LRCLIB)
+        let l = lyrics(acomusic.Song { id: "file:7/a.mp3", ..song("Archie, Marry Me", "Alvvays") })?
+        assert l.source == "LRCLIB" && asked("youtubei") == 0
+    }
+}
+
 test "lyrics without times are not synced" {
     provide { http.Client.Stub(.empty()) } {
         only_lrclib(200, LRCLIB.replace("syncedLyrics", "other"))

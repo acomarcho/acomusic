@@ -20,6 +20,14 @@ pub enum Request {
     CutOff { at: str }
     SaveArtist { artist: acomusic.yt.Link }
     ForgetArtist { id: str }
+    /// Puts a folder in the library, or gives the one with that id its new name and place.
+    AddFolder { folder: Folder }
+    /// Its files stay where they are.
+    ForgetFolder { id: u64 }
+    /// Plays these songs of a folder. The queue then follows it, by what [[FolderChanged]] says.
+    PlayFolder { id: u64, songs: Vec<Song>, at: u64, mix: Option<u64> = .None }
+    /// Files that came to a folder since it was last looked at, and the ids of songs whose files are gone.
+    FolderChanged { id: u64, came: Vec<Song>, gone: Vec<str> }
     Next
     Prev { position_ms: u64 }
     Ended
@@ -153,11 +161,11 @@ fn handle(dir: str, move req: Request) -> str needs { std.sys.Fs, std.sys.Clock,
     let s = stored(try load_state(dir))?
     let kept = [x.id.clone() for x in s.kept]
     let adds = match req {
-        .SaveFound { .. } | .Arrived { .. } | .SaveArtist { .. } | .Enqueue { .. } | .Keep { .. } | .KeepAlbum { .. } | .CreateAlbum { .. } | .AddSong { .. } | .Import { .. } => true
+        .SaveFound { .. } | .Arrived { .. } | .SaveArtist { .. } | .AddFolder { .. } | .PlayFolder { .. } | .FolderChanged { .. } | .Enqueue { .. } | .Keep { .. } | .KeepAlbum { .. } | .CreateAlbum { .. } | .AddSong { .. } | .Import { .. } => true
         _ => false
     }
     let start = match req {
-        .Missing => s.queue.pass_over([x.id.clone() for x in s.queue.songs if exists(song_file(dir, x.id, "m4a"))])
+        .Missing => s.queue.pass_over([x.id.clone() for x in s.queue.songs if x.id.starts_with("file:") || exists(song_file(dir, x.id, "m4a"))])
         _ => apply(mut s, move req)?
     }
     if adds { stored(try check_room(dir, s))? }
@@ -203,7 +211,7 @@ fn apply(mut s: State, move req: Request) -> bool fails { ApiError } {
             let (songs, rest) = match list {
                 .Album { id } => { let i = album_index(s, id)?; (s.albums[i].songs.clone(), s.albums[i].rest.clone()) }
                 .Offline => (s.kept.clone(), Option<str>.None)
-                .YouTube { .. } => fail .BadRequest
+                .Folder { .. } | .YouTube { .. } => fail .BadRequest
             }
             s.queue.play(move songs, at, .Some(move list), move rest, mix)
         }
@@ -242,6 +250,30 @@ fn apply(mut s: State, move req: Request) -> bool fails { ApiError } {
             false
         }
         .ForgetArtist { id } => { s.artists.retain { x => x.id != id }; false }
+        .AddFolder { folder } => {
+            let i = s.folders.find_index({ x => x.id == folder.id })
+            if i is .Some(i) { s.folders[i] = move folder } else { s.folders.push(move folder) }
+            false
+        }
+        .ForgetFolder { id } => {
+            let _ = folder_index(s, id)?
+            if s.queue.source == .Some(.Folder { id }) {
+                for song in [x.id.clone() for x in s.queue.songs if x.id.starts_with("file:$id/")] { s.queue.leave(.Folder { id }, song) }
+                // It would follow the folder again if that came back.
+                s.queue.source = .None
+            }
+            s.folders.retain { x => x.id != id }
+            false
+        }
+        .PlayFolder { id, songs, at, mix } => {
+            let _ = folder_index(s, id)?
+            s.queue.play(move songs, at, .Some(.Folder { id }), .None, mix)
+        }
+        .FolderChanged { id, came, gone } => {
+            for song in gone { s.queue.leave(.Folder { id }, song) }
+            for song in came { s.queue.join(.Folder { id }, song) }
+            false
+        }
         .Next => s.queue.next()
         .Prev { position_ms } => s.queue.prev(position_ms)
         .Ended => s.queue.ended()
@@ -348,6 +380,10 @@ fn arrived(mut s: State, at: str, songs: Vec<Song>, next: Option<str>) {
         s.queue.arrive([x.clone() for x in songs if !gone.contains(x.id)], next.clone())
     }
     for i in 0..s.albums.len() { if s.albums[i].rest == .Some(at.clone()) { s.grow(i, songs, next.clone()) } }
+}
+
+fn folder_index(s: State, id: u64) -> u64 fails { ApiError } {
+    s.folders.find_index({ x => x.id == id }) ?? fail .NotFound
 }
 
 fn album_index(s: State, id: u64) -> u64 fails { ApiError } {
