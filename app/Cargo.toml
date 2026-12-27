@@ -41,6 +41,8 @@ rune = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b3409cd24
 rune-core = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a", default-features = false }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+# For the desktop's media controls. Rune itself uses it too.
+rune-dbus = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a" }
 rune = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a", default-features = false, features = ["direct-vulkan", "embedded-sans", "layer-effects", "native-file-dialog", "svg", "x11"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]

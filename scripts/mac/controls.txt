@@ -1,0 +1,33 @@
+# macOS's own Now Playing panel: what it is told while a song plays, pauses, jumps, changes and is the last one.
+album 0
+until playing 0
+wait 3
+panel
+knows
+key pause
+until still
+wait 0.5
+knows
+key play
+until playing 0
+seek 60
+wait 1
+knows
+tune 0 150
+wait 6
+panel
+knows
+tune 0 100
+key next
+until playing 1
+wait 3
+knows
+key next
+until playing 2
+wait 3
+panel
+knows
+repeat all
+wait 0.5
+knows
+quit

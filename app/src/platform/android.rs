@@ -4,7 +4,7 @@
 mod folders;
 
 use super::{Habits, Platform, Playing};
-use crate::{App, core::Change, local::Disk, tuned::Run};
+use crate::{App, local::Disk, remote::Ask, tuned::Run};
 use rune::AppHandle;
 use rune_core::android_ffi::{JNIEnv, jboolean, jclass, jint, jlong, jobject, jstring};
 use std::sync::{Arc, Condvar, Mutex, atomic::{AtomicU32, Ordering::Relaxed}};
@@ -25,7 +25,7 @@ impl Platform for Android {
     /// Rune's player fills its buffer in bursts, about every 0.12 s, and its position goes in such steps too. Right after
     /// a step it is right, which is when it is furthest ahead.
     fn habits(&self) -> Habits {
-        Habits { looks: 36, wobble: 0.2, close: 0.015, slow_volume: true, hangs: true, stops_when_hidden: true, shows_covers: true, ..Habits::default() }
+        Habits { looks: 36, wobble: 0.2, close: 0.015, slow_volume: true, hangs: true, stops_when_hidden: true, ..Habits::default() }
     }
 
     fn lag(&self) -> f64 { f64::from(LAG.load(Relaxed)) / 1000.0 }
@@ -39,9 +39,11 @@ impl Platform for Android {
 
     fn show_playing(&self, now: &Playing) {
         let ms = |secs: f64| (secs * 1000.0) as u64;
+        // Each has a line of its own.
+        let [title, artist, album] = [&now.song.title, &now.song.artist, &now.song.album].map(|text| text.replace('\n', " "));
         *NOW.lock().unwrap() = Some(format!(
-            "{}\n{}\n{}\n{}\n{}\n{}\n{}",
-            now.on, if now.loading { 0.0 } else { now.speed }, ms(now.at), ms(now.length), now.song.title, now.song.artist, now.cover,
+            "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{title}\n{artist}\n{album}",
+            now.on, now.pace(), ms(now.at), ms(now.length), now.next, now.repeat as u8, now.cover,
         ));
         NEWS.notify_one();
     }
@@ -121,14 +123,14 @@ fn string(env: *mut JNIEnv, words: &str) -> jstring {
 extern "system" fn Java_dev_acomusic_app_Sound_press(_: *mut JNIEnv, _: jclass, what: jint, ms: jlong) {
     let Some(app) = APP.lock().unwrap().clone() else { return };
     app.update(move |s, _| {
-        match what {
-            1 if !s.is_on() => s.toggle(),
-            2 => s.pause(),
-            3 => s.change(Change::Next),
-            4 => s.previous(),
-            5 => s.seek(ms as f64 / 1000.0),
-            _ => {}
-        }
-        s.follow_sound();
+        s.obey(match what {
+            1 => Ask::Play,
+            2 => Ask::Pause,
+            3 => Ask::Next,
+            4 => Ask::Previous,
+            5 => Ask::To(ms as f64 / 1000.0),
+            6 => Ask::TurnRepeat,
+            _ => { s.follow_sound(); return }
+        });
     });
 }

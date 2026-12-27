@@ -16,9 +16,14 @@ class Now(line: String) {
     val speed = parts[1].toFloat()
     val at = parts[2].toLong()
     val length = parts[3].toLong()
-    val title = parts[4]
-    val artist = parts[5]
+    /** There is a song to skip to. */
+    val next = parts[4] == "true"
+    /** 0 is off, 1 is all, 2 is this song. */
+    val repeat = parts[5].toInt()
     val art = parts[6]
+    val title = parts[7]
+    val artist = parts[8]
+    val album = parts[9]
 }
 
 class Screen : RuneActivity() {

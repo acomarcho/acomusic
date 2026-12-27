@@ -309,7 +309,30 @@ pub fn cmd(key: &str) -> bool {
 #[link(name = "MediaPlayer", kind = "framework")]
 unsafe extern "C" {
     static MPMediaItemPropertyTitle: Id;
+    static MPMediaItemPropertyArtwork: Id;
+    static MPNowPlayingInfoPropertyElapsedPlaybackTime: Id;
     static MPNowPlayingInfoPropertyPlaybackRate: Id;
+}
+
+/// What the panel knows about the time, the cover and the next song.
+pub fn knows() -> String {
+    // SAFETY: as in `panel`. The size is that of the picture the panel would draw.
+    unsafe {
+        let center: Id = msg_send![class!(MPNowPlayingInfoCenter), defaultCenter];
+        let info: Id = msg_send![center, nowPlayingInfo];
+        if info.is_null() { return "nothing".into() }
+        let number = |key: Id| -> f64 { let n: Id = msg_send![info, objectForKey: key]; msg_send![n, doubleValue] };
+        let art: Id = msg_send![info, objectForKey: MPMediaItemPropertyArtwork];
+        let cover = if art.is_null() { "no cover".into() } else {
+            let image: Id = msg_send![art, imageWithSize: CGSize { width: 300.0, height: 300.0 }];
+            let size: CGSize = if image.is_null() { CGSize { width: 0.0, height: 0.0 } } else { msg_send![image, size] };
+            format!("cover {}x{}", size.width, size.height)
+        };
+        let commands: Id = msg_send![class!(MPRemoteCommandCenter), sharedCommandCenter];
+        let next: Id = msg_send![commands, nextTrackCommand];
+        let next = from_objc_bool(msg_send![next, isEnabled]);
+        format!("at {:.1}, speed {}, {cover}, next {next}", number(MPNowPlayingInfoPropertyElapsedPlaybackTime), number(MPNowPlayingInfoPropertyPlaybackRate))
+    }
 }
 
 /// The title and speed that macOS's Now Playing panel was last given.

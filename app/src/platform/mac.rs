@@ -8,7 +8,7 @@ mod player;
 use super::{Answer, News, Platform, Player, Playing, certs::Certs, playlist};
 use crate::{App, core, sound::Reader, tray};
 use rune::AppHandle;
-use std::sync::Arc;
+use std::sync::{Arc, atomic::{AtomicBool, Ordering::Relaxed}};
 
 unsafe extern "C" {
     fn acomusic_certs(out: *mut u8, cap: usize) -> i64;
@@ -37,7 +37,11 @@ impl Platform for Mac {
         Some(Box::new(player::Apple::new(&link, news)?))
     }
 
-    fn show_playing(&self, now: &Playing) { if now.loaded { panel::show(now) } }
+    fn show_playing(&self, now: &Playing) {
+        // The panel is another app's until something plays here. After that it also hears of a song that failed.
+        static OURS: AtomicBool = AtomicBool::new(false);
+        if OURS.fetch_or(now.loaded, Relaxed) || now.loaded { panel::show(now) }
+    }
 
     fn ask_server(&self, ask: &dyn Fn(&[u8]) -> Option<Answer>) -> Option<Answer> { CERTS.ask(ask) }
 }

@@ -95,6 +95,7 @@ Before the first build in a new Linux checkout, `scripts/seed-linux.sh /path/to/
 ```sh
 (cd core && blood check && blood test)      # queue, albums, history, song files, saved YouTube replies
 cargo build --manifest-path app/Cargo.toml && scripts/test_ui.py    # taps through the real app
+scripts/test_mpris.py                        # Linux' media controls, with a desktop bus and a silent speaker of its own
 scripts/test_certs.py                        # an https server on this machine, with certificates the app holds
 scripts/shots.sh OUT_DIR 390x844             # a picture of every screen
 scripts/test_android.py                      # taps through the APK in an emulator, see the top of the file

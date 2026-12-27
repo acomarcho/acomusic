@@ -1,5 +1,6 @@
 use super::{tests::app, *};
 use crate::core::read_songs;
+use rune::MediaKey;
 
 /// Every press of play ends the time in which YouTube isn't asked. What happens by itself doesn't.
 #[test]
@@ -50,5 +51,5 @@ fn one_key_ends_the_wait_for_more_songs() {
             assert!(!s.is_on(), "{key:?}, failed: {failed}");
         }
     }
-    assert!(!s.media_key(MediaKey::Stop), "nothing here stops");
+    assert!(!s.media_key(MediaKey::FastForward), "nothing here winds");
 }

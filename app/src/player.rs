@@ -3,7 +3,7 @@
 //! At another pitch or speed our own player takes over (see `tuned.rs`), or always where the system's can't read
 //! YouTube's files. What else differs between systems is in `platform.rs`.
 
-use crate::{App, core::{self, Song, Trouble}, hang::{self, Alarm, Hang}, local::{self, Local}, music, platform::{News, Player, System}, sound::{Reader, Sound}, tuned::{NORMAL, Tuned}};
+use crate::{App, core::{self, Repeat, Song, Trouble}, hang::{self, Alarm, Hang}, local::{self, Local}, music, platform::{News, Player, System}, sound::{Reader, Sound}, tuned::{NORMAL, Tuned}};
 use acomusic_stretch::Tune;
 use rune::{AppHandle, PlayerState};
 use std::{sync::{Arc, atomic::{AtomicU64, Ordering::Relaxed}}, time::{Duration, Instant}};
@@ -97,6 +97,9 @@ const FAR: f64 = 0.05;
 /// Not in step by now, so it changes at once, with a short gap.
 const GIVE_UP: Duration = Duration::from_secs(12);
 
+/// What the system shows beside the song: waiting for more songs, there is a next one, and repeat.
+type Around = (bool, bool, Repeat);
+
 #[derive(Default)]
 pub struct Playback {
     system: System,
@@ -139,7 +142,7 @@ pub struct Playback {
     pub secs: f64,
     /// Counts jumps, which the lock screen has to hear about.
     jumps: u64,
-    seen: (u64, u64, bool, bool, bool, bool, f64, f64, bool),
+    seen: (u64, u64, bool, bool, bool, bool, f64, f64, Around),
     /// The position at the last change, and when that was.
     told: Option<(f64, Instant)>,
     hang: Hang,
@@ -519,10 +522,10 @@ impl Playback {
         else if let Some(d) = &mut self.deck { d.seek(secs) }
     }
 
-    /// True once after the song, its length, playing, loading, failing or the wait for more songs changes, a jump, or when the position isn't
+    /// True once after the song, its length, playing, loading, failing or something around it changes, a jump, or when the position isn't
     /// where a clock running since then would be. Rune's Android player tells an old one right after play.
-    pub fn changed(&mut self, waiting: bool) -> bool {
-        let now = (self.id.load(Relaxed), self.jumps, self.is_on(), self.is_playing(), self.is_loading(), self.has_failed(), self.speed(), self.duration(), waiting);
+    pub fn changed(&mut self, around: Around) -> bool {
+        let now = (self.id.load(Relaxed), self.jumps, self.is_on(), self.is_playing(), self.is_loading(), self.has_failed(), self.speed(), self.duration(), around);
         let runs = self.is_playing() && !self.is_loading();
         let at = self.time();
         let astray = self.told.is_none_or(|(told, when)| {

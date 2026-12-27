@@ -1,12 +1,12 @@
 //! The app on made-up systems, so what differs on a phone or on Windows is tested on any computer, without a sound.
 
 use super::{tests::{arrives, stocked_on}, *};
-use crate::platform::{Habits, News, Platform, Player};
+use crate::{platform::{Habits, News, Platform, Player}, remote::Ask};
 use rune::PlayerState;
 use std::sync::{Arc, Mutex};
 
 #[derive(Default)]
-struct Seen { at: f64, plays: bool, told: Vec<(String, bool, f64)>, loaded: bool }
+struct Seen { at: f64, plays: bool, told: Vec<(String, bool, f64)>, loaded: bool, next: bool, repeat: Repeat, pace: f64 }
 
 /// A system with these habits. Its player only does what it is told, and its time stands still.
 struct MadeUp { habits: Habits, seen: Arc<Mutex<Seen>> }
@@ -17,7 +17,7 @@ impl Platform for MadeUp {
     fn speak(&self, _: Arc<tuned::Run>) {}
     fn show_playing(&self, now: &Playing) {
         let mut seen = self.seen.lock().unwrap();
-        seen.loaded = now.loaded;
+        (seen.loaded, seen.next, seen.repeat, seen.pace) = (now.loaded, now.next, now.repeat, now.pace());
         seen.told.push((now.song.id.clone(), now.on, now.at));
     }
 }
@@ -97,6 +97,40 @@ fn the_system_is_told_once_about_each_change() {
     s.toggle();
     assert_eq!(told(&mut s), [(song, false, 4.0)]);
     assert_eq!(told(&mut s), []);
+}
+
+/// The system's buttons, and what the system is told right after, without a frame in between.
+#[test]
+fn what_the_system_asks_for_is_done_and_told_back() {
+    let (mut s, _one, seen) = on(Habits::default());
+    let songs = s.library.queue.clone();
+    s.change(Change::Play { songs: songs[..2].to_vec(), at: 0 });
+    arrives(&mut s);
+    let mut ask = |ask: Ask| {
+        s.obey(ask);
+        let mut seen = seen.lock().unwrap();
+        let told = std::mem::take(&mut seen.told).pop().map(|(id, on, at)| (songs.iter().position(|x| x.id == id).unwrap(), on, at));
+        (told, seen.next, seen.repeat, seen.pace)
+    };
+    assert_eq!(ask(Ask::Play), (Some((0, true, 0.0)), true, Repeat::Off, 1.0));
+    assert_eq!(ask(Ask::Play).0, None, "it plays already");
+    assert_eq!(ask(Ask::To(5.0)).0, Some((0, true, 5.0)));
+    assert_eq!(ask(Ask::By(-9.0)).0, Some((0, true, 0.0)));
+    assert_eq!(ask(Ask::By(3.0)).0, Some((0, true, 3.0)));
+    assert_eq!(ask(Ask::Pause), (Some((0, false, 3.0)), true, Repeat::Off, 0.0));
+    assert_eq!(ask(Ask::PlayPause).0, Some((0, true, 3.0)));
+    assert_eq!(ask(Ask::Stop).0, Some((0, false, 0.0)));
+    // Past the end is the next song, which is the last one here.
+    let (told, next, ..) = ask(Ask::By(60.0));
+    assert!(told.is_some_and(|x| x.0 == 1) && !next);
+    for (repeat, next) in [(Repeat::All, true), (Repeat::One, false), (Repeat::Off, false)] {
+        let (told, is_next, is, _) = ask(Ask::TurnRepeat);
+        assert!(told.is_some() && (is_next, is) == (next, repeat), "{repeat:?}");
+    }
+    assert_eq!(ask(Ask::Repeat(Repeat::All)).2, Repeat::All);
+    assert_eq!(ask(Ask::Next).0.map(|x| x.0), Some(0));
+    ask(Ask::Speed(1.25));
+    assert_eq!(s.library.tune.percent, 125);
 }
 
 #[test]

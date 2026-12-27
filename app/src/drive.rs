@@ -301,6 +301,8 @@ fn act(s: &mut App, tx: &mut Tx, app: &AppHandle<App>, window: Option<u32>, cmd:
             let right = shot::panel().zip(s.song()).is_some_and(|((title, speed), song)| title == song.title && speed == s.playback.speed());
             note(if right { "the panel shows this song" } else { "WRONG: the panel shows something else" });
         }
+        // The rest of it: place, speed, cover, and whether there is a next song.
+        "knows" => note(&format!("the panel knows: {}", shot::knows())),
         "network" => CUT.store(match rest { "off" => true, "on" => false, _ => unknown(rest) }, Relaxed),
         "close" => tx.close_window(),
         "menu" => note(&shot::menu().join(", ")),

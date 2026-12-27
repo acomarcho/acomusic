@@ -13,6 +13,7 @@ mod local;
 mod music;
 mod platform;
 mod player;
+mod remote;
 mod saver;
 #[cfg(any(feature = "dev", feature = "drive"))]
 mod scenes;
@@ -32,7 +33,7 @@ use platform::{Playing, System};
 use player::Playback;
 use saver::Saver;
 use words::Words;
-use rune::{AppHandle, AppSpec, FileDialogOptions, FileHandle, Image, ImageCache, Key, KeyEvent, MediaKey, TextEdit, Titlebar, Tx};
+use rune::{AppHandle, AppSpec, FileDialogOptions, FileHandle, Image, ImageCache, Key, KeyEvent, TextEdit, Titlebar, Tx};
 use std::{cell::RefCell, collections::{HashMap, HashSet}, io::Read, sync::Arc, time::{Duration, Instant}};
 
 #[derive(Clone, Copy, PartialEq, Default)]
@@ -521,19 +522,6 @@ impl App {
     /// Someone wants to hear music, also while the rest of its list is still on its way.
     pub fn is_on(&self) -> bool { self.playback.is_on() || self.waiting }
 
-    /// A media key, however the system hands it over. False for one that does nothing here.
-    pub fn media_key(&mut self, key: MediaKey) -> bool {
-        match key {
-            MediaKey::PlayPause => self.toggle(),
-            MediaKey::Play => if !self.is_on() { self.toggle() },
-            MediaKey::Pause => self.pause(),
-            MediaKey::Next => self.change(Change::Next),
-            MediaKey::Previous => self.previous(),
-            _ => return false,
-        }
-        true
-    }
-
     /// What a headset, a call or the lock screen asks for.
     pub fn pause(&mut self) {
         if self.playback.is_on() { self.toggle() }
@@ -562,18 +550,19 @@ impl App {
         }
         self.playback.keep_on(&self.handle);
         self.playback.watch(&self.handle);
-        let news = self.playback.changed(self.waiting);
+        let news = self.playback.changed((self.waiting, self.has_next(), self.library.repeat));
         if news { self.tell_system() }
         news
     }
 
     /// Shows the song outside of the window too.
     fn tell_system(&mut self) {
-        let cover = if self.system.habits().shows_covers { self.cover_link() } else { String::new() };
+        let cover = self.cover_link();
         let Some(song) = self.song() else { return };
         let p = &self.playback;
         self.system.show_playing(&Playing {
-            song, cover, loaded: !p.is_empty() || self.waiting, on: self.is_on(), loading: p.is_loading() || !p.is_on() && self.waiting, at: p.time(), length: p.duration(), speed: p.speed(),
+            song, cover, loaded: !p.is_empty() || self.waiting, on: self.is_on(), loading: p.is_loading() || !p.is_on() && self.waiting,
+            at: p.time(), length: p.duration(), speed: p.speed(), next: self.has_next(), repeat: self.library.repeat,
         });
     }
 

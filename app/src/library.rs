@@ -123,7 +123,7 @@ impl App {
         if over { self.change(Change::Next) }
     }
 
-    /// A link to the cover of the current song for the lock screen, which can't look into a file by itself.
+    /// A link to the cover of the current song for the system's controls, which can't look into a file by themselves.
     pub fn cover_link(&mut self) -> String {
         let Some(song) = self.song().cloned() else { return String::new() };
         if self.library.saved.contains(&song.id) { return format!("file://{}", core::cover_file(&song.id).display()) }

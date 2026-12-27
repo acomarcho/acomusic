@@ -3,7 +3,7 @@
 //! Each system has a file in here that says where it differs from the defaults below. A new system is one more file and
 //! one more pair of lines under "Which one this is". Tests hand the app a made-up one (see `player_tests.rs`).
 
-use crate::{App, core::Song, local::{Disk, Paths}, sound::Reader, tuned::{self, Run}};
+use crate::{App, core::{Repeat, Song}, local::{Disk, Paths}, sound::Reader, tuned::{self, Run}};
 use rune::{AppHandle, PlayerState};
 use std::{ops::Deref, sync::Arc};
 
@@ -30,6 +30,10 @@ use linux::Linux as Here;
 mod certs;
 #[cfg(any(target_os = "macos", test))]
 mod playlist;
+// For those that want the cover itself.
+#[cfg(any(target_os = "macos", windows, test))]
+#[cfg_attr(target_os = "linux", allow(dead_code))]
+mod cover;
 
 /// Called when something happened to the sound, from any thread.
 pub type News = Arc<dyn Fn() + Send + Sync>;
@@ -104,13 +108,11 @@ pub struct Habits {
     pub stops_when_hidden: bool,
     /// Endings of files that it plays and our own player can't read.
     pub more_kinds: &'static [&'static str],
-    /// It shows the cover too, by the link in `Playing`.
-    pub shows_covers: bool,
 }
 
 impl Default for Habits {
     fn default() -> Habits {
-        Habits { reads_youtube: true, looks: 12, wobble: 0.05, close: 0.008, slow_volume: false, hangs: false, stops_when_hidden: false, more_kinds: &[], shows_covers: false }
+        Habits { reads_youtube: true, looks: 12, wobble: 0.05, close: 0.008, slow_volume: false, hangs: false, stops_when_hidden: false, more_kinds: &[] }
     }
 }
 
@@ -129,6 +131,14 @@ pub struct Playing<'a> {
     pub at: f64,
     pub length: f64,
     pub speed: f64,
+    /// There is a song to skip to.
+    pub next: bool,
+    pub repeat: Repeat,
+}
+
+impl Playing<'_> {
+    /// How fast the time moves on right now.
+    pub fn pace(&self) -> f64 { if self.on && !self.loading { self.speed } else { 0.0 } }
 }
 
 /// The platform the app was handed. By default the one it runs on.

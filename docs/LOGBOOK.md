@@ -930,3 +930,44 @@ Files for the tests are made by `scripts/make_sounds.sh`: MP3 (steady, changing 
 | Linux download | 12.5 MB, was 11.9 |
 
 Nobody has listened to it. That it sounds right is measured: each kind has its tones at the right place, also after a jump.
+
+# Media controls of each system (2026-12-27)
+
+## Goal
+Each system's own media controls show and do all they can for acomusic, whatever app is in front: cover, title, artist, album, length, place and jumps, and repeat where there is a place for it. No new interface in the app.
+
+## Decisions
+- `app/src/remote.rs` has what a system can ask for (`Ask`) and does it. Each system only translates. After each ask the system is told right away, since no frames run while the window is hidden.
+- Linux had nothing before. `platform/mpris.rs` puts the player on the session's D-Bus with `rune-dbus`, which Rune brings along already. zbus or souvlaki would each add many crates for the same.
+- Shuffle is left out everywhere. The app starts a list in random order, but has no shuffle to turn on or off. Volume over MPRIS is left out too.
+- Repeat is there on Linux, on Windows and as a button on Android 13 and later. The Mac's panel isn't told.
+- "Next" is only offered when there is a next song. Songs of a list that are still on their way count.
+- A song that waits for bytes counts as playing, with a clock that stands still. Otherwise the next press would ask for play, and nobody could stop the wait.
+- Stop is a pause that goes back to the start of the song.
+- Mac and Windows want the cover itself. `platform/cover.rs` gets it once per song, from the saved file or the network.
+- A song of a folder has its cover inside of the file, and `App::cover_link()` takes it out. All four systems get it that way. With the folders this was only on for Android (`Habits::shows_covers`), as the only one that showed covers then. That switch is gone: with it, the other three would have lost the cover of every song.
+- Windows doesn't move the time along, so it is told every 5 s while music plays, and only then.
+- Unplugging headphones pauses on Android. On a computer the music goes on through the next output.
+
+## Lessons
+- `VarDict` of `rune-dbus` is a hash map. Two of the same song had their fields in another order, so desktops were told about it again and again.
+- A D-Bus address can't have a space, so `test_mpris.py` has only the music in a folder with one.
+- Windows names a player after its exe. A test copy with another name can run beside the user's own, and a script then can't reach the wrong one.
+- From outside of the app, a Mac tells what it knows through `MediaRemote`, asked by a script of `osascript`.
+- A place and a speed that desktops count on by themselves drift by many small errors, each too small to tell. MPRIS keeps in mind where a desktop thinks the song is, not where it is.
+
+## Results
+Each system was asked what it knows from outside of the app, and got real commands. Every command acted once.
+
+| System | Shows | Does | How |
+|---|---|---|---|
+| Mac (macOS 26) | cover, title, artist, album, length, place | play, pause, next, previous, jump | asked macOS with a script; `mac-drive.sh controls`, `keys`, `change`, `unfinished`. Without a network the clock stands still, and goes on right after |
+| Windows 11 laptop | the same | the same, stop, repeat | asked Windows with a script, window closed, also at 1.5 times the speed. The cover has the size of the download |
+| Linux | the same | the same, stop, repeat, speed | `test_mpris.py`: the real app with busctl and playerctl, on a bus of its own |
+| Android 15 emulator | the same | play, pause, next, previous, jump, repeat | `test_android.py`: 6 cases with the notification, a headset's button, pulled headphones, a call and the lock screen |
+
+Rust tests 74 of 74, `test_ui.py` 66 of 66. That was before the folders of your own music came in below.
+
+With the folders, on all four systems: a song with a picture in its file shows that picture, one without shows none, and "next" is off on the last song of the folder. `scripts/check.sh`, `test_mpris.py`, the notification case and the folder case of `test_android.py` pass. The Mac and Windows were asked with a script again.
+
+Not tried: a Linux desktop with its own panel, real headphones, a real phone.

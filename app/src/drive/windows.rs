@@ -287,3 +287,4 @@ fn copy(of: Hwnd, (w, h): (i32, i32), path: &str, draw: impl Fn(Hwnd, Hwnd) -> i
 
 /// Rune fills Windows' own panel, and there is no way here yet to read it back.
 pub fn panel() -> Option<(String, f64)> { None }
+pub fn knows() -> String { "not on Windows yet".into() }
