@@ -3,6 +3,7 @@
 #
 #   scripts/build-mac.sh [more cargo flags, such as --features drive]
 #   ACOMUSIC_QUICK=1 OUT=drive scripts/build-mac.sh --features drive   test only, leaves the signed app on the Mac
+#   WARM_FROM=drive   start a fresh quick OUT from another, idle quick build on the same Mac
 #
 # On a Mac it builds right there. Anywhere else MAC=host names one that ssh can reach, and the result comes back.
 # Everything on the Mac stays under ~/acomusic-build. OUT=out names the folder there, so a test build doesn't replace
@@ -13,6 +14,8 @@ cd "$(dirname "$0")/.."
 profile=release
 if [ "${ACOMUSIC_QUICK:-}" = 1 ]; then profile=quick; : "${OUT:=drive}"; fi
 : "${OUT:=out}"
+: "${WARM_FROM:=-}"
+[[ $WARM_FROM =~ ^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$ ]] || { echo "WARM_FROM needs a folder name" >&2; exit 1; }
 if [ "$(uname)" = Darwin ]; then
   mac() { sh -c "$*"; }
   to=$HOME/
@@ -33,7 +36,7 @@ fi
 run=$$-$RANDOM
 log=$(mac "cd ~/acomusic-build/$OUT || exit 1
   echo $run > build.log
-  nohup sh -c 'caffeinate -i zsh src/scripts/build-mac-remote.sh $OUT $profile $*; echo exit \$?' >> build.log 2>&1 &
+  nohup sh -c 'caffeinate -i zsh src/scripts/build-mac-remote.sh $OUT $profile $WARM_FROM $*; echo exit \$?' >> build.log 2>&1 &
   wait
   cat build.log") || {
   while :; do

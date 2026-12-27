@@ -1,6 +1,6 @@
 # Runs on the Mac, under zsh. Called by build-mac.sh.
 set -eu
-out=~/acomusic-build/$1 profile=$2; shift 2
+out=~/acomusic-build/$1 profile=$2 warm=$3; shift 3
 export PATH=$HOME/.blood/toolchains/v0.0.21:$HOME/.cargo/bin:$PATH MACOSX_DEPLOYMENT_TARGET=15.0
 triple=aarch64-apple-darwin
 
@@ -10,17 +10,31 @@ cd ../app
 sed -i '' 's/, "cdylib"//' Cargo.toml
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 export CARGO_TARGET_DIR=$out/target
+# Clone just the quick profile on APFS. Discard both local packages, including the Blood
+# build script's absolute paths. Publish the private target only after the copy is complete.
+if [[ $profile == quick && $warm != - && ! -e $CARGO_TARGET_DIR ]]; then
+  seed=~/acomusic-build/$warm/target
+  staging=$(mktemp -d "$out/seed.XXXXXX")
+  trap 'rm -rf "$staging"' EXIT
+  mkdir $staging/$triple
+  cp $seed/CACHEDIR.TAG $staging/
+  cp -cpR $seed/quick $staging/quick
+  cp -cpR $seed/$triple/quick $staging/$triple/quick
+  cargo +1.99.1 clean --locked --target-dir $staging --profile quick --target $triple -p acomusic -p acomusic-stretch
+  mv $staging $CARGO_TARGET_DIR
+  trap - EXIT
+fi
 # Size flags from Rune's scripts/build-release-lean.sh.
 export RUSTFLAGS="-C force-unwind-tables=no"
 # Panic messages hold source paths. Cutting them short saves space and keeps the user name out.
-# In a quick build the home prefix already covers the sources. Keep the flags the same across OUT folders.
-source_path=($out/src)
-priority=(nice)
-if [[ $profile == quick ]]; then
-  source_path=()
-  priority=()
+# Quick builds need stable flags when OUT changes or Cargo fetches another checkout.
+paths=($HOME)
+priority=()
+if [[ $profile == release ]]; then
+  paths+=($HOME/.cargo/registry/src/*(N) $HOME/.cargo/git/checkouts/*/*/crates(N) $out/src)
+  priority=(nice)
 fi
-for d in $HOME $HOME/.cargo/registry/src/*(N) $HOME/.cargo/git/checkouts/*/*/crates(N) $source_path; do
+for d in $paths; do
   RUSTFLAGS+=" --remap-path-prefix=$d=."
 done
 link=(-C link-arg=-Wl,-dead_strip -C link-arg=-Wl,-no_exported_symbols -C link-arg=-Wl,-x -C link-arg=-Wl,-map,$out/link.map)
