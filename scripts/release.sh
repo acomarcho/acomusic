@@ -17,7 +17,7 @@ rm -f dist/acomusic-"$version"-* dist/SHA256SUMS
 for t in "${targets[@]}"; do
   echo "=== $t"
   # Each script picks its own build folder.
-  env -u CARGO_TARGET_DIR "scripts/build-$t.sh"
+  env -u CARGO_TARGET_DIR -u ACOMUSIC_QUICK "scripts/build-$t.sh"
 done
 cd dist
 if command -v sha256sum > /dev/null; then sum=(sha256sum); else sum=(shasum -a 256); fi
