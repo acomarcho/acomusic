@@ -102,8 +102,8 @@ def until(what, check, secs=12):
         assert time.time() < end, f"never happened: {what}"
         time.sleep(0.1)
 
-def find(name):
-    hits = [b for n, b in nodes() if n == name or n.startswith(name + "\n") or n.startswith(name + ",")]
+def find(name, page=None):
+    hits = [b for n, b in (nodes() if page is None else page) if n == name or n.startswith(name + "\n") or n.startswith(name + ",")]
     return hits and hits[0]
 
 def see(name):
@@ -122,8 +122,10 @@ def tap_still(name):
     """Presses something once it stands still. The keyboard moves buttons while it comes and goes, and Android's own
     screens are drawn before they take touches."""
     def still():
-        a = find(name); time.sleep(0.7)
-        return a and a == find(name) and a
+        a = find(name)
+        if not a: return None
+        time.sleep(0.7)
+        return a == find(name) and a
     tap(until(f"{name!r} standing still", still))
 
 def beside(song, button):
@@ -134,7 +136,8 @@ def beside(song, button):
 
 def open_player():
     """The bar has some of the same buttons, so nothing is looked up before the big player is there."""
-    tap("Now playing"); see("Close")
+    tap("Now playing")
+    return see("Close")
 
 def key(name): sh(f"input keyevent KEYCODE_{name}")
 
@@ -204,7 +207,10 @@ def fresh(queue="", at=0, repeat="off", heard=(), kept=(), searches=(), stocked=
 
 def launch():
     sh(f"input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard; am start -W -n {APP}/.Screen")
-    until("the first screen", lambda: find("Library") or find("Close"), 30)
+    def ready():
+        page = list(nodes())
+        return find("Library", page) or find("Close", page)
+    until("the first screen", ready, 30)
 
 def connect():
     """One connection for everything, so each command doesn't have to log in again."""
@@ -217,8 +223,8 @@ def connect():
 def start(album="Champloo", title="mystline", at=0, repeat="off"):
     """One song of an album, playing in the big player."""
     fresh(album, at, repeat)
-    open_player()
-    tap("Play")
+    page = open_player()
+    tap(find("Play", page) or "Play")
     until("sound", lambda: playing(title), 20)
 
 def near_the_end(secs):
@@ -255,16 +261,18 @@ def plays_from_the_library_turned_and_from_the_lock_screen():
     until("sound", lambda: playing("mystline"), 20)
     assert library()["queue"]["at"] == 0
     open_player()
-    time.sleep(1.5)
-    assert colours((200, 700, 900, 1400)) > 100, "no cover"
+    until("a cover", lambda: colours((200, 700, 900, 1400)) > 100, 1.5)
+    def orientation(landscape):
+        boxes = [b for _, b in nodes()]
+        return boxes and (max(b[2] for b in boxes) > max(b[3] for b in boxes)) == landscape
     sh("settings put system accelerometer_rotation 0; settings put system user_rotation 1")
     try:
-        until("the screen on its side", lambda: (lambda all: all and max(b[2] for b in all) > max(b[3] for b in all))([b for _, b in nodes()]))
+        until("the screen on its side", lambda: orientation(True))
         shot("24-turned")
         assert playing("mystline"), session()
     finally:
         sh("settings put system user_rotation 0")
-    time.sleep(1)
+    until("upright again", lambda: orientation(False))
     assert playing("mystline"), session()
 
     key("HOME")
@@ -360,7 +368,7 @@ def network_lost_and_back():
     until("the next song to be here already", lambda: folder().count(".m4a") == 2, 40)
     try:
         online(False)
-        time.sleep(1)
+        until("mobile data off", lambda: text("dumpsys connectivity | grep -c 'NetworkAgentInfo{'").strip() == "0")
         tap("Next")
         until("the next song without network", lambda: playing("silver morning"))
         tap("Next")
@@ -445,8 +453,7 @@ def rests_after_a_long_outage():
     before = folder()
     tap("Play")
     # Not after the minute between two tries.
-    time.sleep(8)
-    assert folder() != before, "nothing is being fetched"
+    until("the download to resume", lambda: folder() != before, 8)
     until("music from there", lambda: playing("Four Seasons") and session()[1] > 1500, 60)
     assert session()[0] == "PLAYING"
 
@@ -531,11 +538,9 @@ def repeat_one_at_another_pitch_and_speed():
 
 def a_loop_repeats_with_the_screen_off():
     """Typed on the phone, it takes over from the system's player, goes around with the screen off, and ends with the song."""
-    # A banner of Android's own may lie over the buttons at the top.
-    sh("settings put global heads_up_notifications_enabled 0")
     fresh("Two")
-    open_player()
-    tap("Pitch, speed and loop"); see("Start here")
+    page = open_player()
+    tap(find("Pitch, speed and loop", page) or "Pitch, speed and loop"); see("Start here")
     assert not any("olume" in n or n == "Mute" for n in names()), "a phone has its own volume"
     tap("Play")
     until("sound", lambda: playing("dead season"), 20)
@@ -544,10 +549,11 @@ def a_loop_repeats_with_the_screen_off():
         tap(next(n for n in names() if n.startswith(f"Loop {which} ") and "exact" in n)); time.sleep(1.5)
         sh(f"input text {at}"); key("ENTER"); time.sleep(1)
     until("the loop", lambda: 20 <= session()[1] < 25, 8)
-    time.sleep(2); shot("28-loop")
+    shot("28-loop")
     def around(what):
         seen = []
-        for _ in range(12): seen.append(session()[1]); time.sleep(1)
+        # Two turns of the four seconds.
+        for _ in range(9): seen.append(session()[1]); time.sleep(1)
         assert playing("dead season") and all(19.5 <= at <= 25.5 for at in seen), f"{what}: {seen}"
         assert any(b < a - 1 for a, b in zip(seen, seen[1:])), f"{what}, it never went back: {seen}"
     # Android's own panel has the place of each turn, and its buttons still work.
@@ -576,8 +582,8 @@ def lyrics_pitch_and_speed_go_along():
         until(f"the words of {title}", lambda: any(n.startswith(line[title]) for n in names()), 8)
         until(f"{title} at the same speed", lambda: goes(1.25, title), 12)
     fresh("Modal Soul", kept=["Thank you (feat. Apani B)"], tune=(3, 125))
-    open_player()
-    tap("Lyrics", "Play")
+    page = open_player()
+    tap(find("Lyrics", page) or "Lyrics", "Play")
     goes_along("Feather")
     key("MEDIA_NEXT")
     goes_along("sea of cloud")
@@ -594,8 +600,8 @@ def lyrics_in_latin_letters_with_and_without_a_network():
     shows = lambda words: until(f"{words!r} under the lyrics", lambda: any(words in n for n in names()), 20)
     forget_songs(); sh(f"run-as {APP} rm -f {DATA}/japanese-1.bin")
     fresh("Scripts")
-    open_player()
-    tap("Lyrics", "Latin letters")
+    page = open_player()
+    tap(find("Lyrics", page) or "Lyrics", "Latin letters")
     shows("yume naraba")
     shot("latin-japanese")
     tap("Next")
@@ -609,8 +615,8 @@ def lyrics_in_latin_letters_with_and_without_a_network():
         online(False)
         sh(f"am force-stop {APP}")
         launch()
-        open_player()
-        tap("Lyrics")
+        page = open_player()
+        tap(find("Lyrics", page) or "Lyrics")
         shows("yume naraba")
         shot("latin-offline")
     finally: online(True)
@@ -621,7 +627,6 @@ def back_closes_one_thing_at_a_time():
     tap("Library", "Modal Soul")
     see("Play album")
     open_player()
-    see("Close")
     key("BACK")
     until("the album again", lambda: find("Play album"))
     key("BACK")
@@ -639,10 +644,10 @@ def nothing_behind_the_player_or_the_sheet_can_be_reached():
         now = library()
         changed = {k: (before.get(k), now.get(k)) for k in {*before, *now} if before.get(k) != now.get(k)}
         assert not changed and plays() == heard and session()[0] != "PLAYING", f"{what} reached the page: {changed or session()}"
-    open_player()
+    player = open_player()
     for side in None, "Lyrics", "Queue", "Pitch, speed and loop":
         if side: tap(side); time.sleep(0.5)
-        found = see("Close")
+        found = see("Close") if side else player
         own = [x for x in found if x not in page]
         free = [(x, y) for x, y in ((x0 + (x1 - x0) * i // 6, (y0 + y1) // 2) for _, (x0, y0, x1, y1) in page for i in range(1, 6))
                 if not any(a <= x < c and b <= y < d for _, (a, b, c, d) in own)]
@@ -762,8 +767,7 @@ def keep_songs_while_the_offline_page_plays():
         tap("Library", "Offline")
         see("Play all")
         open_player()
-        time.sleep(1.5)
-        assert colours((200, 700, 900, 1400)) > 100, "no cover without network"
+        until("a cover without network", lambda: colours((200, 700, 900, 1400)) > 100, 1.5)
         tap("Repeat")
         near_the_end(88)
         until("the first song, because the new one can't come", lambda: playing("mystline"), 20)
@@ -772,8 +776,12 @@ def keep_songs_while_the_offline_page_plays():
     tap("Close"); gone()
     # After a long outage test builds try once a minute. Pressing something makes them try at once, but Android needs a
     # few seconds to be back.
+    retry = 0
     def arrived():
-        tap("Play all"); time.sleep(3)
+        nonlocal retry
+        if time.monotonic() >= retry:
+            tap("Play all")
+            retry = time.monotonic() + 3
         return folder().count(".lyrics") == 5
     until("the fifth song to arrive", arrived, 75)
     tap("Play all")
@@ -851,7 +859,10 @@ def albums_move_to_a_fresh_install():
     time.sleep(1)
     launch()
     tap("Library")
-    until("an empty library", lambda: find("New album") and not find("Two"))
+    def empty():
+        page = list(nodes())
+        return find("New album", page) and not find("Two", page)
+    until("an empty library", empty)
     tap("Import albums")
     tap_still("acomusic-albums.json")
     until("the albums", lambda: find("Two"))
@@ -1074,8 +1085,8 @@ def pictures():
     time.sleep(4)
     both("lyrics")
     fresh("Modal Soul", tune=(-3, 125))
-    open_player()
-    tap("Play")
+    page = open_player()
+    tap(find("Play", page) or "Play")
     until("sound", lambda: playing("Feather"), 20)
     tap("Pitch, speed and loop"); see("Start here")
     seek(0.3); time.sleep(1)
@@ -1087,9 +1098,11 @@ def pictures():
 
 ASKED = [find_a_song_and_keep_it, a_playlist_and_an_album_of_youtube, pictures, blank_pages, rests_after_a_long_outage, rests_when_the_next_song_never_comes]
 # The long ones first, so neither emulator is left with one at the end. Android's call banner stays for a moment, so that case is last.
-CASES = [keep_songs_while_the_offline_page_plays, network_lost_mid_song, albums_move_to_a_fresh_install, a_folder_on_the_phone_plays_and_shows_new_files, saving_survives_being_let_go_a_kill_a_lost_network_and_home,
-         repeat_one_at_another_pitch_and_speed, an_album_changes_while_it_plays, lyrics_pitch_and_speed_go_along, a_loop_repeats_with_the_screen_off, lyrics_in_latin_letters_with_and_without_a_network, plays_from_the_library_turned_and_from_the_lock_screen,
-         the_notification_shows_and_does_all_it_can, ends_and_replays, network_lost_and_back, nothing_behind_the_player_or_the_sheet_can_be_reached, next_song_with_the_screen_off, paused_stays_paused,
+CASES = [keep_songs_while_the_offline_page_plays, network_lost_mid_song, an_album_changes_while_it_plays, a_loop_repeats_with_the_screen_off,
+         a_folder_on_the_phone_plays_and_shows_new_files, ends_and_replays, repeat_one_at_another_pitch_and_speed, lyrics_pitch_and_speed_go_along,
+         lyrics_in_latin_letters_with_and_without_a_network, the_notification_shows_and_does_all_it_can, network_lost_and_back,
+         nothing_behind_the_player_or_the_sheet_can_be_reached, plays_from_the_library_turned_and_from_the_lock_screen, paused_stays_paused,
+         saving_survives_being_let_go_a_kill_a_lost_network_and_home, next_song_with_the_screen_off, albums_move_to_a_fresh_install,
          back_closes_one_thing_at_a_time, pauses_for_a_phone_call]
 
 def work(todo, at, bad):
@@ -1099,6 +1112,8 @@ def work(todo, at, bad):
     online(True)
     # Rune then shows changes at once. Fading out takes this emulator up to a second, and swallows taps meanwhile.
     sh("settings put global animator_duration_scale 0")
+    # A banner of Android's own, like the one about used data, may lie over the buttons at the top.
+    sh("settings put global heads_up_notifications_enabled 0")
     while True:
         with at: i = at.value; at.value += 1
         if i >= len(todo): break
@@ -1109,10 +1124,10 @@ def work(todo, at, bad):
             with bad: bad.value += 1
             result = f"FAIL {e if isinstance(e, AssertionError) else repr(e)}"
             shot(f"fail-{case.__name__}")
-        print(f"{case.__name__:34} {result}  ({time.time() - began:.0f} s)", flush=True)
+        print(f"{case.__name__:34} {result}  ({time.time() - began:.1f} s, emulator-{PORT})", flush=True)
     online(True)
     # Android has room for one like Look, so `uiautomator` fails as long as it runs.
-    sh(f"svc wifi enable; settings put global animator_duration_scale 1; pkill -f '[L]ook {LOOK}'")
+    sh(f"svc wifi enable; settings put global animator_duration_scale 1; settings put global heads_up_notifications_enabled 1; pkill -f '[L]ook {LOOK}'")
     # Commands can be slow on a busy computer, so a real freeze or crash is looked up here.
     trouble = re.findall(rf"^.*(?:ANR in {APP}|FATAL EXCEPTION|Process {APP} .* has died).*$", text("logcat -d"), re.M)
     if trouble:
@@ -1121,7 +1136,11 @@ def work(todo, at, bad):
     line.terminate()
 
 if __name__ == "__main__":
-    todo, began = sys.argv[1:] or [c.__name__ for c in CASES], time.time()
+    order = [case.__name__ for case in CASES]
+    todo, began = sys.argv[1:] or order.copy(), time.time()
+    # A subset can leave one phone doing the longest case by itself at the end.
+    if len(PORTS) > 1 and all(name in order for name in todo):
+        todo.sort(key=order.index)
     new = multiprocessing.get_context("spawn")
     at, bad, workers = new.Value("i", 0), new.Value("i", 0), []
     for port in PORTS:
