@@ -14,6 +14,11 @@ export CARGO_TARGET_DIR=$out/target
 # build script's absolute paths. Publish the private target only after the copy is complete.
 if [[ $profile == quick && $warm != - && ! -e $CARGO_TARGET_DIR ]]; then
   seed=~/acomusic-build/$warm/target
+  # Cargo holds these locks while it builds. A half-written copy could pass for a whole one.
+  for lock in $seed/quick/.cargo-lock $seed/$triple/quick/.cargo-lock; do
+    python3 -c 'import fcntl, sys; fcntl.flock(open(sys.argv[1]), fcntl.LOCK_EX | fcntl.LOCK_NB)' $lock 2>/dev/null ||
+      { echo "$warm has no quick build, or is building right now" >&2; exit 1; }
+  done
   staging=$(mktemp -d "$out/seed.XXXXXX")
   trap 'rm -rf "$staging"' EXIT
   mkdir $staging/$triple
@@ -29,16 +34,14 @@ export RUSTFLAGS="-C force-unwind-tables=no"
 # Panic messages hold source paths. Cutting them short saves space and keeps the user name out.
 # Quick builds need stable flags when OUT changes or Cargo fetches another checkout.
 paths=($HOME)
-priority=()
 if [[ $profile == release ]]; then
   paths+=($HOME/.cargo/registry/src/*(N) $HOME/.cargo/git/checkouts/*/*/crates(N) $out/src)
-  priority=(nice)
 fi
 for d in $paths; do
   RUSTFLAGS+=" --remap-path-prefix=$d=."
 done
 link=(-C link-arg=-Wl,-dead_strip -C link-arg=-Wl,-no_exported_symbols -C link-arg=-Wl,-x -C link-arg=-Wl,-map,$out/link.map)
-$priority cargo +1.99.1 rustc --locked --profile $profile --no-default-features --bin acomusic --target $triple "$@" -- $link 2>&1 | grep -v Compiling
+nice cargo +1.99.1 rustc --locked --profile $profile --no-default-features --bin acomusic --target $triple "$@" -- $link 2>&1 | grep -v Compiling
 [[ $pipestatus[1] == 0 ]]
 
 app=$out/acomusic.app
