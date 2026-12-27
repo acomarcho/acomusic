@@ -161,8 +161,9 @@ fn japanese(_: &Song) -> Result<core::Lyrics, core::Trouble> {
 }
 
 fn roman(s: &mut App, words: fn(&Song) -> Result<core::Lyrics, core::Trouble>, readings: fn() -> Result<acomusic_romanize::Readings, core::Trouble>) {
-    lyrics(s, words);
+    // More than one song, all at once: changing it twice would count as skipping, and then lyrics wait.
     s.change(Change::Play { songs: songs(), at: 0 });
+    (s.open, s.side, s.words.source) = (true, Side::Lyrics, words);
     s.roman.source = readings;
     s.roman.patience = std::time::Duration::ZERO;
     s.change(Change::Roman(true));
