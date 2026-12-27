@@ -16,6 +16,8 @@ pub struct State {
     /// What was searched for, newest first.
     pub searches: Vec<str> = []
     pub tune: Tune = Tune {}
+    /// Friends on Discord see what plays.
+    pub discord: bool = false
 }
 
 const SEARCHES_MAX: u64 = 6

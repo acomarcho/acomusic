@@ -339,6 +339,15 @@ pub const ALL: &[(&str, fn(&mut App))] = &[
         playing(s);
         s.go(Page::History);
     }),
+    ("settings", |s| {
+        playing(s);
+        s.go(Page::Settings);
+    }),
+    ("settings-on", |s| {
+        playing(s);
+        s.change(Change::Discord(true));
+        s.go(Page::Settings);
+    }),
     ("add", |s| {
         playing(s);
         s.sheet = Sheet::AddTo(songs()[4].clone());

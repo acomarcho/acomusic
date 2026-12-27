@@ -38,6 +38,8 @@ A list of YouTube comes in pages of 100. `next` asks for the page after the song
 
 `set_tune {tune: {semitones, percent}}` changes the pitch and speed of the music, `state.tune`. It keeps semitones from -7 to 7 and percent from 50 to 200, and stays until the next change, also after a restart.
 
+`set_discord {on}` remembers whether friends on Discord see what plays, `state.discord`. It starts as false. The app does the talking to Discord, on computers only.
+
 `missing` says that the current song can't be fetched now. If the Offline page plays and a later song in the queue is on the device, that one becomes current. Otherwise nothing changes, and the app keeps trying.
 
 `export {albums: [ids]}` answers the text of an album file, and `import {text}` adds such a file to the library, answering like any change. The file, `acomusic-albums.json`, is plain JSON:

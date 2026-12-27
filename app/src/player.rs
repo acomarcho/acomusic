@@ -6,7 +6,7 @@
 use crate::{App, core::{self, Repeat, Song, Trouble}, hang::{self, Alarm, Hang}, local::{self, Local}, music, platform::{News, Player, System}, sound::{Reader, Sound}, tuned::{NORMAL, Tuned}};
 use acomusic_stretch::Tune;
 use rune::{AppHandle, PlayerState};
-use std::{sync::{Arc, atomic::{AtomicU64, Ordering::Relaxed}}, time::{Duration, Instant}};
+use std::{sync::{Arc, atomic::{AtomicU64, Ordering::Relaxed}}, time::{Duration, Instant, SystemTime}};
 
 /// Songs skipped faster than this are never asked for.
 const SKIM: Duration = Duration::from_millis(400);
@@ -143,8 +143,8 @@ pub struct Playback {
     /// Counts jumps, which the lock screen has to hear about.
     jumps: u64,
     seen: (u64, u64, bool, bool, bool, bool, f64, f64, Around),
-    /// The position at the last change, and when that was.
-    told: Option<(f64, Instant)>,
+    /// The position at the last change, and when that was. By the clock on the wall, which goes on while the computer sleeps.
+    told: Option<(f64, SystemTime)>,
     hang: Hang,
     /// Rings when `watch` wants to look again.
     alarm: Option<Alarm>,
@@ -529,11 +529,12 @@ impl Playback {
         let runs = self.is_playing() && !self.is_loading();
         let at = self.time();
         let astray = self.told.is_none_or(|(told, when)| {
-            (told + if runs { when.elapsed().as_secs_f64() * self.speed() } else { 0.0 } - at).abs() > 1.5
+            let since = if runs { when.elapsed().map_or(f64::MAX, |x| x.as_secs_f64()) } else { 0.0 };
+            (told + since * self.speed() - at).abs() > 1.5
         });
         if self.seen == now && !astray { return false }
         self.seen = now;
-        self.told = Some((at, Instant::now()));
+        self.told = Some((at, SystemTime::now()));
         true
     }
 }

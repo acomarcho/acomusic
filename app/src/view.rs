@@ -7,6 +7,7 @@ use crate::{App, Load, Page, Sheet, Side, albums, icons, local, tune};
 use rune::{BackGestureEvent, Cx, Drag, El, GrowthSpec, Icon, Phase, ScrollSpec, Tx, col, el, icon, row, text};
 
 mod found;
+mod settings;
 #[cfg(all(test, feature = "dev"))]
 mod grid_tests;
 
@@ -57,6 +58,7 @@ pub fn root(s: &App, cx: &mut Cx<App>) -> El {
         Page::Offline => offline(s, &f),
         Page::Export => export(s, &f),
         Page::History => history(s, &f),
+        Page::Settings => settings::page(s, &f),
     };
     let page = col().key("page").grow(1.0).min_h(0.0).min_w(0.0).items_center().child(page);
     let playing = s.song().is_some();
@@ -115,10 +117,12 @@ fn nav(s: &App, f: &Frame) -> El {
         tab("nav-library", "Library", &icons::LIBRARY, Page::Library, matches!(s.page, Page::Library | Page::Album(_) | Page::Folder(_) | Page::Offline | Page::Export) || from(Page::Library)),
         tab("nav-history", "History", &icons::HISTORY, Page::History, s.page == Page::History),
     ];
+    // A phone has nothing to set yet.
+    let settings = (!cfg!(target_os = "android")).then(|| tab("nav-settings", "Settings", &icons::SETTINGS, Page::Settings, s.page == Page::Settings));
     if f.wide {
-        col().key("nav").w(HIT + M * 2.0).h_full().pt(L).items_center().gap(S).children(tabs)
+        col().key("nav").w(HIT + M * 2.0).h_full().pt(L).pb(M).items_center().gap(S).children(tabs).child(el().grow(1.0)).children(settings)
     } else {
-        row().key("nav").w_full().h(HIT + S * 2.0).px(XL).center_y().justify_between().children(tabs)
+        row().key("nav").w_full().h(HIT + S * 2.0).px(XL).center_y().justify_between().children(tabs).children(settings)
     }
 }
 
