@@ -5,7 +5,7 @@
 # For testing only:
 #   ACOMUSIC_OPEN=1   the same code, but scripts/test_android.py can get into the app's data folder, and
 #                     music without a network is paused after 45 s instead of 5 minutes
-#   ACOMUSIC_QUICK=1  that, and skip the slow link step (a bigger APK)
+#   ACOMUSIC_QUICK=1  that, with incremental native builds and a cached Android host (a bigger APK)
 # `scripts/setup.sh android` gets what it needs. An Android SDK somewhere else: ANDROID_HOME.
 # Android only updates an app when the new one has the same key. ANDROID_KEYSTORE (the file, with one key)
 # and ANDROID_KEYSTORE_PASSWORD are yours. Without them it makes a debug key once and keeps it in ACOMUSIC_WORK.
@@ -19,6 +19,12 @@ export ANDROID_HOME=${ANDROID_HOME:-$work/android-sdk}
 export ANDROID_NDK_HOME=${ANDROID_NDK_HOME:-$(ls -d "$ANDROID_HOME"/ndk/* | sort -V | tail -1)}
 export PATH=$PATH:$ANDROID_HOME/kotlinc/bin
 out=$CARGO_TARGET_DIR/apk
+log=$CARGO_TARGET_DIR/build.log
+# The packaging step looks for the latest Blood output. Keep unoptimised
+# libraries out of the search path of a later release from this checkout.
+if [ -n "${ACOMUSIC_QUICK:-}" ]; then
+  export CARGO_TARGET_DIR=$CARGO_TARGET_DIR/quick
+fi
 libs=$CARGO_TARGET_DIR/extra/lib/arm64-v8a
 open=()
 apk=$out/acomusic.apk
@@ -28,6 +34,7 @@ mkdir -p "$libs" "$out"
 
 if [ -n "${ACOMUSIC_QUICK:-}" ]; then
   export CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 CARGO_PROFILE_RELEASE_OPT_LEVEL=1
+  export CARGO_PROFILE_RELEASE_INCREMENTAL=true
   ACOMUSIC_OPEN=1
 fi
 if [ -n "${ACOMUSIC_OPEN:-}" ]; then
@@ -54,9 +61,12 @@ echo "== Blood, Rust, Kotlin and APK"
 # Quiets a JDK 25 warning from apksigner.
 export JAVA_TOOL_OPTIONS=--enable-native-access=ALL-UNNAMED
 # The library check only knows NDK libraries, so it would reject libacomusic_core.so.
-log=$CARGO_TARGET_DIR/build.log
-rune android build --manifest-path "$app/Cargo.toml" --release --strip symbols \
-  --skip-so-check "${open[@]}" -o "$out" > "$log" 2>&1 || { tail -40 "$log" >&2; exit 1; }
+args=(android build --manifest-path "$app/Cargo.toml" --release --strip symbols --skip-so-check "${open[@]}" -o "$out")
+if [ -n "${ACOMUSIC_QUICK:-}" ]; then
+  bash scripts/android-host.sh "$out" "$tools" "$strip" "${args[@]}" > "$log" 2>&1 || { tail -40 "$log" >&2; exit 1; }
+else
+  rune "${args[@]}" > "$log" 2>&1 || { tail -40 "$log" >&2; exit 1; }
+fi
 
 echo "== Add libacomusic_core.so and sign"
 # rune packs one library per ABI, so the Blood library goes in afterwards.
@@ -65,8 +75,14 @@ built=$(grep -lF "rerun-if-changed=$app/../core/" "$CARGO_TARGET_DIR"/aarch64-li
   { echo "no Blood library built from $app/../core" >&2; exit 1; }
 core=${built%/output}/out/libacomusic_core.so
 "$strip" --strip-all "$core" -o "$libs/libacomusic_core.so"
-cp "$out/acomusic-arm64-v8a.apk" "$out/unaligned.apk"
-(cd "$CARGO_TARGET_DIR/extra" && zip -q -9 "$out/unaligned.apk" lib/arm64-v8a/libacomusic_core.so)
+if [ -n "${ACOMUSIC_QUICK:-}" ]; then
+  "$strip" --strip-all "$CARGO_TARGET_DIR/aarch64-linux-android/release/libacomusic.so" -o "$libs/libacomusic.so"
+  cp "$out/quick-host.apk" "$out/unaligned.apk"
+  (cd "$CARGO_TARGET_DIR/extra" && zip -q0 "$out/unaligned.apk" lib/arm64-v8a/libacomusic{,_core}.so)
+else
+  cp "$out/acomusic-arm64-v8a.apk" "$out/unaligned.apk"
+  (cd "$CARGO_TARGET_DIR/extra" && zip -q -9 "$out/unaligned.apk" lib/arm64-v8a/libacomusic_core.so)
+fi
 "$tools/zipalign" -f -P 16 4 "$out/unaligned.apk" "$apk"
 if [ -n "${ANDROID_KEYSTORE:-}" ]; then
   "$tools/apksigner" sign --ks "$ANDROID_KEYSTORE" --ks-pass env:ANDROID_KEYSTORE_PASSWORD "$apk"
