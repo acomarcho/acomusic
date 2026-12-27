@@ -580,7 +580,9 @@ def nothing_behind_a_message_can_be_reached():
                 after = run("message", *steps, {"x": x + w / 2, "y": y + h / 2} | how, ("wait", 1), size=size)
                 same(r, after, "notice", f"{what} on a message over {steps} {size}")
                 gone = what in ("a press", "a double press", "a long press")
-                assert gone != bool(after.box("notice-words")), f"{what} on a message over {steps} {size}: is it there?"
+                # On a slow computer the song has failed by now too, and says so in a message of its own.
+                there = "a message as long as they get" in after.words.lower() if gone else after.box("notice-words")
+                assert gone != bool(there), f"{what} on a message over {steps} {size}: is it there?"
 
 def closing_with_a_double_press_reaches_nothing():
     # Of the player and of the sheet, by its own buttons. The second half lands on what lay behind.
