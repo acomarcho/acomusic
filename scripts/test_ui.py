@@ -21,11 +21,11 @@ SONGS = json.load(open(f"{ROOT}/app/fixtures/songs.json"))
 MORE = json.load(open(f"{ROOT}/app/fixtures/more.json"))
 YOUTUBE = json.load(open(f"{ROOT}/app/fixtures/youtube.json"))
 ROW = 64
-# Many cases wait on a real clock for saved replies. Keep the old limit on
-# smaller machines and cap the nested lyrics and playlist runs too.
-CPUS = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count() or 1
-SIDE = min(16, max(9, CPUS))
-REAL_CLOCKS = Semaphore(max(10, SIDE))
+# With a real clock, a busy computer draws too late for the next tap. 16 on 16 threads was a third faster, and failed
+# in 2 of 4 runs next to other work.
+REAL_CLOCKS = Semaphore(10)
+# Cases that run at the same time.
+SIDE = 9
 
 
 def row(at, title):
