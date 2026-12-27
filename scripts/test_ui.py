@@ -23,6 +23,7 @@ SONGS = json.load(open(f"{ROOT}/app/fixtures/songs.json"))
 MORE = json.load(open(f"{ROOT}/app/fixtures/more.json"))
 YOUTUBE = json.load(open(f"{ROOT}/app/fixtures/youtube.json"))
 ROW = 64
+READINGS = "japanese-1.bin"
 # Many cases wait on a real clock for saved replies. More at once on computers with more threads, but with a limit, as a busy
 # one draws too late for the next tap.
 SIDE = min(16, max(9, len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count() or 1))
@@ -72,11 +73,11 @@ class Run:
         return {e["path"]: e["rect"] for e in self.all if e["focusable"] or e.get("role") in ("button", "tab", "checkbox", "slider", "textbox")}
 
 
-def words(id):
+def words(id, line="line"):
     """Lyrics no other song has, with a line every 10 seconds from the 5th on."""
-    return {"synced": True, "source": "a test", "lines": [{"ms": 5000 + 10_000 * i, "text": f"{id} line {i}"} for i in range(40)]}
+    return {"synced": True, "source": "a test", "lines": [{"ms": 5000 + 10_000 * i, "text": f"{id} {line} {i}"} for i in range(40)]}
 
-def run(scene, *steps, size="1080x760", searches=(), pages={}, library=None, slow={}, down=(), here=(), live=False, window=None, again=False):
+def run(scene, *steps, size="1080x760", searches=(), pages={}, library=None, slow={}, down=(), here=(), live=False, window=None, line="line", readings=False, again=False):
     """A step is a key to tap, ("double-tap", key), ("type", text), ("key", name), ("scroll", points) in
     the results, ("drag", key, points) from its middle to the right,
     ("flick", key, other) pressing on one and letting go on the other without a move between, ("focus", key), ("file", path) to answer the system's file window with (None cancels), ("wait", seconds), or a dict: an event as
@@ -84,7 +85,8 @@ def run(scene, *steps, size="1080x760", searches=(), pages={}, library=None, slo
     `library` is what an earlier run left in library.json.
     `searches` answers each search or page of one in turn, and `pages` what is asked for by name: "top" for the best matches,
     a page by its id, more songs of a list by its `next`. The lyrics of a song are `words(id)`: after the milliseconds `slow` has for
-    it, not at all for those in `down`, and from the phone, with the song itself, for those in `here`. With `live` the clock is a real one. `window` is the key of a window other than the main one."""
+    it, not at all for those in `down`, and from the phone, with the song itself, for those in `here`. With `live` the clock is a real one. `line` is what
+    each line of the lyrics says, and `readings` puts the file on the phone that Japanese is read with. `window` is the key of a window other than the main one."""
     # With a real clock the app needs a moment to open, or two taps fall into its first frame.
     events, t = [], 1.2 if live else 0.4
     for step in steps:
@@ -113,13 +115,14 @@ def run(scene, *steps, size="1080x760", searches=(), pages={}, library=None, slo
         json.dump(events, open(f"{d}/script.json", "w"))
         os.makedirs(f"{d}/searches/lyrics")
         for song in SONGS:
-            answer = {"err": "can't reach YouTube"} if song["id"] in down else {"ok": words(song["id"])}
+            answer = {"err": "can't reach YouTube"} if song["id"] in down else {"ok": words(song["id"], line)}
             # Without a real clock nobody can tell when they would arrive.
             json.dump(answer | {"wait_ms": slow.get(song["id"], 0) if live else 60_000}, open(f"{d}/searches/lyrics/{song['id']}.json", "w"))
         os.makedirs(f"{d}/data/dev.acomusic.app/songs")
         for id in here:
             shutil.copy(f"{ROOT}/app/fixtures/stairs.m4a", f"{d}/data/dev.acomusic.app/songs/{id}.m4a")
-            json.dump(words(id), open(f"{d}/data/dev.acomusic.app/songs/{id}.lyrics", "w"))
+            json.dump(words(id, line), open(f"{d}/data/dev.acomusic.app/songs/{id}.lyrics", "w"))
+        if readings: shutil.copy(f"{ROOT}/app/romanize/data/{READINGS}", f"{d}/data/dev.acomusic.app/")
         for name, reply in [*enumerate(searches, 1), *pages.items()]:
             json.dump(reply, open(f"{d}/searches/{name}.json", "w"))
         if library: json.dump(library, open(f"{d}/data/dev.acomusic.app/library.json", "w"))
@@ -136,7 +139,7 @@ def run(scene, *steps, size="1080x760", searches=(), pages={}, library=None, slo
         # Once more, but only once: an app that freezes each time still fails.
         if real and not again and late > 5:
             print(f"    the app stood still, {late:.0f} s late. Once more: {scene} {steps}")
-            return run(scene, *steps, size=size, searches=searches, pages=pages, library=library, slow=slow, down=down, here=here, live=live, window=window, again=True)
+            return run(scene, *steps, size=size, searches=searches, pages=pages, library=library, slow=slow, down=down, here=here, live=live, window=window, line=line, readings=readings, again=True)
         return Run(f"{d}/data", open(f"{d}/tree.json").read())
 
 
@@ -615,7 +618,7 @@ def recent_searches_clear_on_a_second_press():
 def every_blank_page_says_what_to_do():
     says = {"empty": "Find music", "visit-failed": "Can't reach YouTube", "visit-empty": "No songs in it", "playlists-none": "No playlists found", "search-none": "No songs found", "search-failed": "Can't reach YouTube", "first-library": "Nothing here yet", "folder-empty": "No music here", "folder-lost": "Can't open this folder",
             "first-album": "No songs yet", "first-offline": "Nothing offline", "first-history": "Nothing played yet", "history-none": "No matches",
-            "queue-one": "Press + on any song", "lyrics-none": "No lyrics for this song", "lyrics-failed": "Can't reach YouTube"}
+            "queue-one": "Press + on any song", "roman-failed": "Couldn't get the Japanese dictionary", "lyrics-none": "No lyrics for this song", "lyrics-failed": "Can't reach YouTube"}
     for scene, words in says.items():
         for size in "1080x760", "360x560":
             assert words in run(scene, size=size).words, (scene, size)
@@ -629,7 +632,7 @@ def blank_pages_lead_on():
     assert r.asked[0]["query"] == "nujabes" and r.count == 20, r.asked
 
 def every_icon_button_has_a_tooltip():
-    for scene in "recent", "results", "visit", "artist", "library", "export", "album", "folder", "folder-now", "offline", "history", "now", "queue", "tune-on", "tune-type":
+    for scene in "recent", "results", "visit", "artist", "library", "export", "album", "folder", "folder-now", "offline", "history", "now", "queue", "roman", "roman-failed", "tune-on", "tune-type":
         icons = [e for e in json.loads(run(scene).words)["elements"] if e.get("role") == "button" and e["rect"][2:] == [44, 44]]
         assert len(icons) > 2 and all(e.get("help") for e in icons), (scene, [e["path"] for e in icons if not e.get("help")])
 
@@ -955,6 +958,54 @@ def the_place_in_the_song_starts_over():
         r = sing("now", "now-lyrics", *far, again, ("wait", 1.5))
         assert r.box("line-0")[1] > 0, (again, r.box("line-0"))
 
+def latin_letters_only_where_there_is_something_to_write():
+    assert "a test" in run("now", "now-lyrics", ("wait", 1), live=True).words, "nobody is credited"
+    for line in "line", "señor, déjà vu", "मैं तुमसे":
+        assert not run("now", "now-lyrics", ("wait", 1), live=True, line=line).box("roman"), line
+    # Off until someone turns it on. Then it stays on, for the next song and after a restart, and says nothing where it isn't needed.
+    r = run("now", "now-lyrics", ("wait", 1), live=True, line="사랑해")
+    assert r.box("roman") and "saranghae" not in r.words and not r.lib["roman"]
+    r = sing_in_latin("now-lyrics", ("wait", 1), "roman", "now-next", line="사랑해")
+    assert "saranghae 3" in r.words and r.lib["roman"] and r.at == 1
+    r = sing_in_latin("now-lyrics", line="我爱你", library=r.lib)
+    assert "wǒ ài nǐ 3" in r.words
+    r = sing_in_latin("now-lyrics", ("wait", 1), "roman", line="我爱你", library=r.lib)
+    assert "wǒ ài nǐ" not in r.words and not r.lib["roman"]
+
+def sing_in_latin(*steps, **more): return run("now", *steps, ("wait", 1.5), live=True, **more)
+
+def japanese_waits_for_its_readings():
+    on = ["now-lyrics", ("wait", 1), "roman"]
+    # Not there, and this computer is offline.
+    r = sing_in_latin(*on, line="今日は")
+    assert "Couldn't get the Japanese dictionary" in r.words and "kyō" not in r.words and r.box("line-0") and r.box("roman-retry")
+    # Pressing it again tries again, and so does turning it off and on.
+    assert sing_in_latin(*on, "roman-retry", line="今日は").box("roman-retry")
+    assert not sing_in_latin(*on, "roman", line="今日は").box("roman-why")
+    # What needs no readings is written all the same.
+    r = sing_in_latin(*on, line="今日は 사랑해")
+    assert "saranghae" in r.words and r.box("roman-why")
+    # A kept song, with nothing from the network at all.
+    r = sing_in_latin(*on, line="今日は", here=ALBUM, down=ALBUM, readings=True)
+    assert "kyō wa 0" in r.words and not r.box("roman-why") and not r.asked_lyrics, r.asked_lyrics
+    # While they are on their way it says so.
+    assert run("roman-busy", ("wait", 1), live=True).box("roman-why")
+    # However many wait for them, the lyrics of the next song come.
+    r = run("roman-busy", *[("wait", 0.5), "now-next"] * 5, ("wait", 1), live=True)
+    assert r.at == 5 and r.box("line-0"), r.at
+
+def latin_letters_keep_the_place_in_the_song():
+    for size in WIDE, PHONE:
+        far = ["now-lyrics", ("wait", 1), ("drag", "seek", 60), ("wait", 1.5)]
+        # Both ways: turned on far into the song, and going far into it while they are on.
+        for steps in [*far, "roman"], [far[0], ("wait", 1), "roman", *far[2:]], [*far, "roman", ("wait", 1), "roman"]:
+            r = sing_in_latin(*steps, line="사랑해", size=size)
+            bright = [i for i in range(40) if (b := r.box(f"line-{i}")) and 150 < b[1] < 500]
+            assert r.box("line-0")[1] < 0 and bright, (size, steps, r.box("line-0"))
+        # A press on a line, or on what is under it, goes there.
+        r = sing_in_latin("now-lyrics", ("wait", 1), "roman", ("wait", 1), "line-2", line="사랑해", size=size)
+        assert re.search(r'"0:2[5-9]"', r.words), (size, re.findall(r'"\d:\d\d"', r.words))
+
 
 def discord_is_off_until_someone_switches_it_on():
     assert not run("library", "nav-settings").lib.get("discord")
@@ -963,7 +1014,8 @@ def discord_is_off_until_someone_switches_it_on():
         assert not run("library", "nav-settings", *press, *press).lib["discord"], press
 
 # The long ones first, so none is left running alone at the end.
-CASES = [a_folder_plays_and_nothing_of_it_is_exported, a_folder_shows_new_files, a_folder_leaves_the_library_and_its_files_stay,
+CASES = [latin_letters_keep_the_place_in_the_song, japanese_waits_for_its_readings, latin_letters_only_where_there_is_something_to_write,
+         a_folder_plays_and_nothing_of_it_is_exported, a_folder_shows_new_files, a_folder_leaves_the_library_and_its_files_stay,
          a_list_plays_on_while_its_songs_arrive, a_list_is_saved_once_and_grows_by_itself, an_artist_has_songs_and_shelves_and_a_place_in_the_library,
          back_leads_to_the_same_place, a_list_that_fails_can_be_asked_for_again, a_whole_list_is_kept_offline, a_wrong_file_or_none_changes_nothing,
          a_double_press_opens_a_page_and_nothing_on_it, missing_songs_can_be_had_later, every_kind_has_a_tab_and_is_asked_for_once,

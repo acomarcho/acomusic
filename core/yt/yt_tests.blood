@@ -178,11 +178,29 @@ test "YouTube's own lyrics are synced and LRCLIB isn't asked" {
     }
 }
 
+/// The same words as YouTube sends them when it doesn't know the times.
+fn without_times(reply: str) -> str { reply.replace("startTimeMilliseconds", "other") }
+
+test "YouTube's words stay when it has no times and LRCLIB doesn't answer" {
+    for status in [404u16, 429] {
+        provide { http.Client.Stub(.empty()) } {
+            http.ClientStubCtrl.on_post("/youtubei/v1/next", 200, NEXT)
+            http.ClientStubCtrl.on_post("/youtubei/v1/browse", 200, without_times(LYRICS))
+            for path in ["/api/get", "/api/search"] { http.ClientStubCtrl.on_get(path, status, "[]") }
+            let l = lyrics(song("Creep", "Radiohead"))?
+            assert !l.synced && l.source == "Musixmatch" && l.lines.len() == 3
+            // Asked again another time only when it said nothing.
+            assert l.again == (status == 429)
+        }
+    }
+}
+
 /// YouTube has no lyrics and LRCLIB answers with `reply`.
 fn only_lrclib(status: u16, reply: str) needs { http.ClientStubCtrl } {
     http.ClientStubCtrl.on_post("/youtubei/v1/next", 200, NEXT)
     http.ClientStubCtrl.on_post("/youtubei/v1/browse", 200, LYRICS_NONE)
     http.ClientStubCtrl.on_get("/api/get", status, reply)
+    http.ClientStubCtrl.on_get("/api/search", if status == 404 || status == 400 { 200 } else { status }, "[]")
 }
 
 test "LRCLIB fills in what YouTube lacks" {
@@ -200,6 +218,14 @@ test "YouTube isn't asked about a file of the user's own" {
         only_lrclib(200, LRCLIB)
         let l = lyrics(acomusic.Song { id: "file:7/a.mp3", ..song("Archie, Marry Me", "Alvvays") })?
         assert l.source == "LRCLIB" && asked("youtubei") == 0
+    }
+}
+
+test "a file of one's own is looked up by its names and length, and YouTube isn't asked" {
+    provide { http.Client.Stub(.empty()) } {
+        only_lrclib(404, LRCLIB_MISSING)
+        let l = lyrics(acomusic.Song { id: "file:1/Alvvays/Archie.mp3", title: "Archie, Marry Me", artist: "Alvvays", secs: 197 })?
+        assert l.lines.is_empty() && asked("youtube") == 0 && asked("/api/get") == 1 && asked("/api/search") == 1
     }
 }
 

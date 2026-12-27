@@ -6,7 +6,7 @@ A small YouTube Music player for Mac, Windows, Linux and Android. No account, no
 
 Search songs, albums, artists, playlists and videos. Open one, play or shuffle all of it, however long it is, and put it in your library as an album of your own.
 
-Keep songs in albums, play an album through, repeat all, one or nothing, follow synced lyrics, and look back through everything you played.
+Keep songs in albums, play an album through, repeat all, one or nothing, follow synced lyrics, also in Latin letters when they are in Japanese, Korean, Chinese, Russian or Ukrainian, and look back through everything you played.
 
 Have music files of your own? Add their folder to the library and play them from there: MP3, M4A, AAC, FLAC, OGG, Opus, WAV and AIFF. New files show up each time you open it. Taking the folder out of the library leaves the files alone.
 
@@ -64,13 +64,14 @@ Most of it is Rune's own runtime. The Blood half, with its own HTTPS client, is 
 |---|---|---|
 | `core/` | [Blood](https://github.com/anomalyco/blood) | Talks to YouTube, fetches songs into files, decides what plays next, keeps albums and history |
 | `app/` | Rust + [Rune](https://github.com/anomalyco/rune) | Draws the screens and lets the system's player read the song file while it grows. The ones of Windows and many Linux systems can't read YouTube's files, so there the app plays them itself |
+| `app/romanize/` | Rust | Writes lyrics in Latin letters, on the device. The first Japanese song needs a file of 3.4 MB, which the app fetches from this repo and keeps |
 | `app/stretch/` | Rust | Changes the pitch and speed of the music, only used when one of them isn't normal, and for every song on Windows and Linux |
 
 All apps share all of it. The two halves meet in three C functions, described in [docs/CONTRACT.md](docs/CONTRACT.md).
 
 What differs between systems is behind one trait, `Platform` in `app/src/platform.rs`: the system's player, media keys, the lock screen, certificates, and where that player behaves in its own way. Each system has a file in `app/src/platform/` with only what is different there. The app gets one handed to it when it starts, and tests hand it a made-up one. To add a system, write its file and name it at the top of `platform.rs`.
 
-There is no server and no yt-dlp. The app asks YouTube directly, or [LRCLIB](https://lrclib.net) for lyrics YouTube doesn't have, and everything it saves stays in its own data folder: small JSON files, and one `.m4a` per song. Covers it has shown are kept in the system's cache folder, at most 1,000 of them or 32 MB. If you switched it on, the app also tells the Discord app on the same computer which song plays.
+There is no server and no yt-dlp. The app asks YouTube directly, or [LRCLIB](https://lrclib.net) for lyrics YouTube doesn't have or knows no times for, or this repo for how Japanese is read, and everything it saves stays in its own data folder: small JSON files, and one `.m4a` per song. Covers it has shown are kept in the system's cache folder, at most 1,000 of them or 32 MB. If you switched it on, the app also tells the Discord app on the same computer which song plays.
 
 Files from a folder are played by the app itself on every system, and a kind it can't read goes to the system's player. `Disk` in `app/src/local.rs` is how the app gets at folders: plain paths on a computer, and on Android the system's own folder access, so the app needs no permission to read storage.
 
@@ -114,4 +115,4 @@ Every pull request runs what `scripts/check.sh` runs on GitHub by itself (`.gith
 
 What was tried, what worked and what didn't: [docs/LOGBOOK.md](docs/LOGBOOK.md).
 
-MIT, see [LICENSE](LICENSE). Icons are from [Lucide](https://lucide.dev) (ISC). Not affiliated with YouTube or Google.
+MIT, see [LICENSE](LICENSE). Icons are from [Lucide](https://lucide.dev) (ISC), and what `app/romanize/` knows about languages is from others too, see its [NOTICE](app/romanize/data/NOTICE). Not affiliated with YouTube or Google.

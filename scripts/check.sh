@@ -23,6 +23,7 @@ start() {
 # build of the same sources stops the first ("superseded by a newer owner").
 failed=()
 start Stretch cargo test --locked --target-dir "$CARGO_TARGET_DIR/stretch" --manifest-path app/stretch/Cargo.toml
+start Romanizer cargo test --locked --target-dir "$CARGO_TARGET_DIR/romanize" --manifest-path app/romanize/Cargo.toml
 # The UI cases tap by a real clock, so all compiling is over before they start.
 if cargo build --locked --manifest-path app/Cargo.toml && cargo test --no-run --locked --manifest-path app/Cargo.toml; then
     start UI python3 -E scripts/test_ui.py

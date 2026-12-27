@@ -1008,3 +1008,62 @@ On top of the folders and the media controls, unless it says something else.
 | Settings, off and on, light and dark, from 1080x760 to 360x560, before those two came in | looked at |
 
 Not tried: what a friend sees, whether the real Discord clears the profile when the app quits, which only hangs up, many pauses in a row there, a real Discord on Windows and Linux, and a computer that sleeps in the middle of a song.
+
+# More lyrics, and lyrics in Latin letters (2026-12-27)
+
+## Goal
+A song whose lyrics are somewhere shows them, with times when anyone has those, and never those of another song. Someone who can't read the script can sing along.
+
+## What was wrong
+YouTube sends the words of many songs in the form it uses for timed lyrics, with every time missing. The app took them for synced, so it lit the last line from start to end. An earlier entry here says YouTube has lyrics synced or not at all. That is only true of the form.
+
+Asked for 62 songs in seven languages, hits and songs few people know. The answers were saved, and the app's own code ran on them:
+
+| Of 62 songs | Before | Now |
+|---|---|---|
+| Have lyrics | 51 | 53 |
+| Have them with times | 23 | 42 |
+| Of another song | 0 | 0 |
+
+34 of them, without the words, are a test: `core/yt/lyrics_set_tests.blood`.
+
+## Decisions
+- LRCLIB is asked for exactly the song, and then searched, also when YouTube has the words without times. Title, version ("Live", "Japanese ver.") and an artist have to be the same, and the length within 2 seconds. Where YouTube has the words, a third of its lines have to be there too. Right ones share half or more and wrong ones none. That also turned down an exact match of LRCLIB's with the words of another song.
+- YouTube's words stay when nothing better comes within a few seconds.
+- Kept songs saved with the old mistake are looked up once more.
+- Not added: Unison had one more of the 62, without times, and wants two links per song. Asking YouTube for names in the song's language found nothing more. The other collections need a key or ask other apps to stay away.
+- The Latin letters are made on the device. Of 33 Japanese, Korean and Chinese songs LRCLIB had only one written that way. Google's service, which others use, isn't meant for apps, would get every song someone looks at and doesn't work offline.
+- `app/romanize/` knows Korean by its rules, Chinese by a table of 149 KB, Russian and Ukrainian by letter. How a kanji is read depends on the words around it, so Japanese needs a dictionary: 3.4 MB, made by `scripts/make-dictionaries.py` from MeCab's IPADIC. It comes from `main` of this repo the first time someone wants it, is checked by its sum, and stays. The file there is never changed or removed, a new one gets the next number, and a test holds it to the sum. A tag or a release would be one more thing to look after. Keeping a Japanese song brings it too.
+- One background job gets the dictionary, however many songs wait for it. Rune's `Latest` runs four at a time in the whole app, so one per song could hold up all lyrics.
+- The switch is a small icon above the lyrics, only there when there is something to write, and off until someone presses it.
+
+## How good the letters are
+Read line by line, on real lyrics:
+
+| | Lines | Wrong |
+|---|---|---|
+| Japanese, 18 songs the word list was improved with | 605 | about 6 |
+| Japanese, 6 songs it had never seen | 200 | 11, of which 8 in 千本桜, which has old spelling |
+
+About half of 333 Korean and 197 Chinese lines were read, and all 49 Russian and Ukrainian ones. The only mistakes seen in them are listed below.
+
+Known mistakes: a kanji sung another way than written (宇宙 as "sora"), rare names, old spelling, now and then a space ("anata totomoni"). Chinese tones are the dictionary's, so 一 and 不 don't change theirs. A Cantonese song written in standard Chinese gets Mandarin. One written in Cantonese gets nothing.
+
+## Lessons
+- Saying "synced" because of the form a reply came in hid this for half of the songs. A picture of the real app far into a song showed it.
+- Rune's `Latest` drops an answer nobody wants, but the job runs on and keeps its place.
+
+## Results
+| Check | Result |
+|---|---|
+| Blood core | 147 of 147 |
+| Rust tests, romanizer | 100 of 100, 11 of 11 |
+| Button tests, headless Linux | 73 of 73 |
+| Mac, `mac-drive.sh roman` in light and dark: Japanese with its dictionary from the network, Korean, Chinese, Russian, a kept song without a network. `change` | pass. After the rebase the dictionary was put in place by hand |
+| Windows 11 laptop, dark and light: the same four scripts, a kept song without a network | pass. All four have proper letters in Windows' own fonts |
+| Android emulator, 16 cases | all pass, but not all in one run. Three failed at first: this had added songs to the test library, which now only the new case gets. One of them, `saving_survives...`, failed once more and then passed. After the rebase only the two lyrics cases ran again, with the dictionary put in place by hand: pass |
+| Android download for arm64, beside a build without this | 8.24 MB, now 8.44 MB |
+
+About `saving_survives...`: when the first piece of a song fails just as someone lets go of it, an empty `.part` file stays, because `save_song` stops before it cleans up. Seen in 1 of 6 tries here and in none of 3 without this change. This change doesn't touch those lines, and it happens before any lyrics are looked up. Not fixed here.
+
+Not tried: a real phone, and someone who knows the languages. The message about the dictionary was only seen with a made-up slow one.

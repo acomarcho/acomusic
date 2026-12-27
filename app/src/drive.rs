@@ -21,7 +21,7 @@ pub static CUT: AtomicBool = AtomicBool::new(false);
 
 /// What the script's thread needs to know about the app.
 #[derive(Default, Clone)]
-struct Seen { at: Option<usize>, playing: bool, loading: bool, waiting: bool, over: bool, pos: f64, lyrics: bool, found: bool, opened: bool, saved: bool, shown: bool, hidden: bool }
+struct Seen { at: Option<usize>, playing: bool, loading: bool, waiting: bool, over: bool, pos: f64, lyrics: bool, roman: bool, found: bool, opened: bool, saved: bool, shown: bool, hidden: bool }
 
 fn arg(name: &str) -> Option<String> {
     let args = rune::extra_args();
@@ -31,6 +31,12 @@ fn arg(name: &str) -> Option<String> {
 /// Silent, unless `--loud` says something else. Rune's Windows player doesn't open the speaker for a silent song, so tests
 /// of that need a little: 0.002 can be measured but not heard.
 pub fn loud() -> f32 { arg("--loud").map_or(0.0, |n| n.parse().expect("a number")) }
+
+/// `--look light` or `--look dark`, for pictures of both without a change to the computer's own setting.
+pub fn dark() -> Option<bool> {
+    static LOOK: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
+    *LOOK.get_or_init(|| arg("--look").map(|look| look == "dark"))
+}
 
 pub fn attach(app: rune::App<App>, handle: AppHandle<App>) -> rune::App<App> {
     let Some(script) = arg("--drive") else { return app };
@@ -92,7 +98,7 @@ fn look(s: &App) -> Seen {
     let friends = friends::see(s);
     Seen {
         at: s.library.at, playing: p.is_playing() && !p.is_loading(), loading: p.is_loading(), waiting: s.waiting,
-        pos: p.time(), lyrics: matches!(s.lyrics(), Some(Ok(_))),
+        pos: p.time(), lyrics: matches!(s.lyrics(), Some(Ok(_))), roman: s.library.roman && s.song().is_some_and(|x| s.roman.lines(x).iter().any(|l| !l.is_empty()) && s.roman.trouble(x).is_none()),
         found: matches!(&s.results(s.tab).found, Load::Ready(r) if !r.songs.is_empty() || !r.links.is_empty()),
         opened: s.opened().is_some_and(|x| !x.songs.is_empty()),
         over: p.at_end(), saved: !s.library.saved.is_empty() && s.library.saved.len() == s.library.kept.len(),
@@ -127,7 +133,7 @@ fn watch(handle: AppHandle<App>, seen: Arc<Mutex<Seen>>, note: impl Fn(&str) + C
 }
 
 /// `playing N`: song N plays and its position moves. `still`: nothing plays. `waiting`: for more of a list. `lyrics`, `found`: they
-/// arrived. `opened`: so did the songs of the page in view. `saved`: every song to keep is there. `over`: the queue played to its end.
+/// arrived. `roman`: the lyrics are there in Latin letters. `opened`: so did the songs of the page in view. `saved`: every song to keep is there. `over`: the queue played to its end.
 /// `shown`: Discord shows this song at this place. `hidden`: it shows nothing.
 fn until(seen: &Mutex<Seen>, what: &str) -> Option<String> {
     let began = Instant::now();
@@ -143,6 +149,7 @@ fn until(seen: &Mutex<Seen>, what: &str) -> Option<String> {
             _ if what == "saved" => s.saved,
             _ if what == "over" => s.over && !s.loading && s.pos > 1.0,
             _ if what == "lyrics" => s.lyrics,
+            _ if what == "roman" => s.roman,
             _ if what == "shown" => s.shown,
             _ if what == "hidden" => s.hidden,
             _ => unknown(what),
@@ -298,6 +305,7 @@ fn act(s: &mut App, tx: &mut Tx, app: &AppHandle<App>, window: Option<u32>, cmd:
             let side = match rest { "lyrics" => Side::Lyrics, "queue" => Side::Queue, "tune" => Side::Tune, "cover" => Side::Cover, _ => unknown(rest) };
             if s.side != side { s.show(side) }
         }
+        "roman" => s.change(Change::Roman(match rest { "on" => true, "off" => false, _ => unknown(rest) })),
         // `tune -3 125`: semitones and percent.
         "tune" => {
             let (semitones, percent) = rest.split_once(' ').expect("two numbers");

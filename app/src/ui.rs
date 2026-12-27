@@ -42,7 +42,10 @@ pub struct Theme {
 
 pub fn theme<S>(cx: &Cx<S>) -> Theme {
     let c = Color::srgb;
-    if cx.system_dark() {
+    let dark = cx.system_dark();
+    #[cfg(feature = "drive")]
+    let dark = crate::drive::dark().unwrap_or(dark);
+    if dark {
         Theme { bg: c(0x0a0a0a), raised: c(0x161616), hover: c(0x1f1f1f), line: c(0x262626), text: c(0xededed), dim: c(0x8f8f8f), faint: c(0x454545) }
     } else {
         Theme { bg: c(0xffffff), raised: c(0xf6f6f6), hover: c(0xededed), line: c(0xe6e6e6), text: c(0x171717), dim: c(0x707070), faint: c(0xc4c4c4) }

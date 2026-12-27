@@ -1,0 +1,65 @@
+namespace acomusic
+
+const FILE: str = "how words are read"
+
+fn from(status: u16, body: str) -> Result<str, SongError> needs { std.sys.Fs } {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_get("/readings", status, body)
+        try file_from("https://a.test/readings", std.enc.hex_32(std.crypto.sha256(std.bytes.of_str(FILE))), "d/readings")
+    }
+}
+
+test "the readings come once, and only whole" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("d")?
+        for (status, body) in [(200u16, "how words"), (200, "<html>log in</html>"), (200, ""), (404, FILE)] {
+            assert from(status, body).err() == .Some(.YouTube { why: .Network { why: "not the readings" } })
+            assert !std.sys.Fs.exists("d/readings")?
+        }
+        assert from(200, FILE)? == "d/readings"
+        assert std.sys.Fs.read_text("d/readings")? == FILE
+        // There already, so nobody is asked.
+        assert from(500, "")? == "d/readings"
+    }
+}
+
+test "the file in this repo is the one the app expects" {
+    // From core/, where the tests run. When this fails, put the old file back and give the new one the next number.
+    let file = provide { std.sys.SystemFs } { std.sys.Fs.read("../app/romanize/data/$READINGS")? }
+    assert std.enc.hex_32(std.crypto.sha256(file)) == READINGS_SHA256
+}
+
+test "without a network the readings are an error the app can show" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
+        std.sys.Fs.make_dir_all("d")?
+        assert call("d", r#"{"op":"readings"}"#).starts_with("{\"err\":")
+        let asked = http.ClientStubCtrl.requests().len()
+        assert call("d", r#"{"op":"readings","get":false}"#).starts_with("{\"err\":") && http.ClientStubCtrl.requests().len() == asked
+        std.sys.write_text("d/$READINGS", FILE)?
+        assert call("d", r#"{"op":"readings"}"#) == "{\"ok\":\"d/$READINGS\"}"
+    }
+}
+
+test "only Japanese has kana" {
+    for text in ["ありがとう", "love song を", "ラブ"] { assert has_kana(text) }
+    for text in ["", "love", "사랑해", "我愛你", "любовь", "♪", "é", "羅密歐・茱麗葉"] { assert !has_kana(text) }
+}
+
+/// Keeps a song whose lyrics have `line`, and says how often the readings were asked for.
+fn asked_when_kept(line: str) -> u64 needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("d")?
+    provide { http.Client.Stub(.empty()), OneSong } {
+        acomusic.yt.only_sound(200, acomusic.yt.LRCLIB.replace("You've expressed explicitly your contempt for matrimony", line))
+        http.ClientStubCtrl.on_get("/cover", 200, "a picture")
+        let _ = call("d", "{\"op\":\"keep\",\"songs\":[${json(ID)}]}")
+        for _ in 0..6 { let _ = call("d", "{\"op\":\"save\",\"song\":${json(ID)}}") }
+        // It is there with its lyrics either way.
+        assert (std.sys.Fs.read_text("d/songs/$ID.lyrics") ?? "").contains(line)
+        http.ClientStubCtrl.requests().filter({ r => r.url == READINGS_URL }).len()
+    }
+}
+
+test "a Japanese song that is kept brings the readings along" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } { assert asked_when_kept("今日は")? == 1 }
+    provide { std.sys.MemFs, std.sys.Clock.Test } { assert asked_when_kept("오늘은")? == 0 }
+}

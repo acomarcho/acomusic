@@ -39,6 +39,7 @@ A list of YouTube comes in pages of 100. `next` asks for the page after the song
 `set_tune {tune: {semitones, percent}}` changes the pitch and speed of the music, `state.tune`. It keeps semitones from -7 to 7 and percent from 50 to 200, and stays until the next change, also after a restart.
 
 `set_discord {on}` remembers whether friends on Discord see what plays, `state.discord`. It starts as false. The app does the talking to Discord, on computers only.
+`set_roman {on}` says whether lyrics are also written in Latin letters, `state.roman`. It stays until the next change too.
 
 `missing` says that the current song can't be fetched now. If the Offline page plays and a later song in the queue is on the device, that one becomes current. Otherwise nothing changes, and the app keeps trying.
 
@@ -57,6 +58,8 @@ Import goes by title, and for albums saved from YouTube by `from`, whatever they
 `fetch {id}` adds the next piece of a song to its file and answers `{"file","have","bytes"}`. Call it until `have` equals `bytes`, or stop at any point: the next call goes on from there, also after a restart. `save {song}` does the same for a song to keep, and with the last piece also saves its cover and lyrics. When YouTube takes the network for a bot's five times, both answer with an error without asking it, for 10 minutes at a time. `ask_again`, `play`, `play_list` and `jump` end that.
 
 Files live in `dir/songs`: `ID.part` while a song grows, `ID.m4a` when it is whole, `ID.link` in between, `ID.jpg` and `ID.lyrics` for kept songs. Songs nobody keeps are a cache of at most 256 MB.
+
+`readings` answers the path of `dir/japanese-1.bin`, which says how Japanese words are read, and gets it from this repo first when it isn't there. With `get` false it only looks. The file is checked against a SHA-256 in `core/readings.blood` before it is saved. A Japanese song that is kept brings it along. `app/romanize/` reads it.
 
 `"refused":true` on an error means YouTube won't play the song at all, `"full":true` that the disk is full.
 

@@ -1,0 +1,197 @@
+/// Lyrics from LRCLIB, a free collection anyone can add to. It knows songs by their names and length, not by YouTube's id.
+///
+/// First it is asked for exactly this song. Often its names are written another way there, "Doc & Richard Watson" for
+/// "Richard Watson & Doc Watson", so then it searches, and only what fits is taken. The words of another song are worse
+/// than none: the title has to be the same, an artist has to be on both, and the lengths may differ by 2 seconds. When
+/// YouTube has the words but not their times, they also have to be the same words.
+namespace acomusic.yt
+
+const LRCLIB_API: str = "https://lrclib.net/api"
+
+const NOTHING: Lyrics = Lyrics { synced: false, source: "", lines: [] }
+
+/// `known` are the words YouTube has for it, if any.
+fn from_lrclib(song: acomusic.Song, known: Vec<Line>) -> Lyrics needs { http.Client } fails { Error } {
+    let exact = ask_lrclib("/get?duration=${song.secs}&", song.title, song.artist, !known.is_empty())?
+    let found = NOTHING
+    if exact is .Some(record) {
+        // Known to have no words.
+        if record.get_view("instrumental") is .Some(.Bool { value: true }) { return found }
+        found = words(record)
+        if !same_words(found.lines, known) { found = NOTHING }
+    }
+    if found.synced || song.secs == 0 { return found }
+    let rows = match try ask_lrclib("/search?", names(song.title, song.artist).to_ask(), credited(song.artist)[0], !known.is_empty() || !found.lines.is_empty()) {
+        .Ok(rows) => rows
+        // Words without times are better than an error.
+        .Err(e) => if found.lines.is_empty() { fail e } else { return found }
+    }
+    match best(rows ?? return found, song, known) {
+        .Some(l) if l.synced || found.lines.is_empty() => l
+        _ => found
+    }
+}
+
+/// `.None` when it doesn't have the song.
+fn ask_lrclib(path: str, title: str, artist: str, hurry: bool) -> Option<std.json.Value> needs { http.Client } fails { Error } {
+    let url = "$LRCLIB_API${path}track_name="
+    std.url.encode_component(mut url, title)
+    url.push("&artist_name=")
+    std.url.encode_component(mut url, artist)
+    let r = send(http.ClientRequest.get(url), "", hurry)?
+    // 400 is its answer to a song without a length, or longer than an hour.
+    if r.status == 404 || r.status == 400 { return .None }
+    if !r.is_ok() { fail .Network { why: "LRCLIB status ${r.status}" } }
+    .Some(parse(r)?)
+}
+
+fn words(record: std.json.Value) -> Lyrics {
+    let timed = from_lrc(text(record, "syncedLyrics") ?? "")
+    if has_times(timed) { return Lyrics { synced: true, source: "LRCLIB", lines: move timed } }
+    let plain = text(record, "plainLyrics") ?? ""
+    if plain.trim().is_empty() { return NOTHING }
+    Lyrics { synced: false, source: "LRCLIB", lines: [Line { ms: 0, text: l.clone() } for l in plain.lines()] }
+}
+
+/// The words of the row that is this song. With times if there are any, then the nearest in length.
+fn best(rows: std.json.Value, song: acomusic.Song, known: Vec<Line>) -> Option<Lyrics> {
+    let top: Option<Lyrics> = .None
+    let top_off = 0.0
+    for i in 0..rows.len() {
+        let .Some(row) = rows.at_view(i) else { break }
+        let off = length_off(row, song)
+        if off > 2.0 || !same_song(row, song) { continue }
+        let found = words(row)
+        if found.lines.is_empty() || !same_words(found.lines, known) { continue }
+        let better = match top { .Some(t) => if found.synced == t.synced { off < top_off } else { found.synced }, .None => true }
+        if better { top = .Some(move found); top_off = off }
+    }
+    top
+}
+
+/// How many seconds longer or shorter it is.
+fn length_off(row: std.json.Value, song: acomusic.Song) -> f64 {
+    let secs = (row.get_view("duration") ?? return 1e9).as_f64() ?? return 1e9
+    let off = secs - song.secs.to_f64()
+    if off < 0.0 { 0.0 - off } else { off }
+}
+
+fn same_song(row: std.json.Value, song: acomusic.Song) -> bool {
+    let (title, artist) = (text(row, "trackName") ?? "", text(row, "artistName") ?? "")
+    if version(title) != version(song.title) || !names(song.title, song.artist).same(names(title, artist)) { return false }
+    let (all, artists) = (bare(artist), [bare(a) for a in credited(artist)])
+    // A long name may also stand among others that are joined in some other way. A short one, like "IU", is in too many words.
+    credited(song.artist).any({ a => { let b = bare(a); artists.contains(b) || b.len() >= 8 && all.contains(b) } })
+}
+
+/// Whether a third of the known lines are among the others. Of 28 songs the right ones shared half or more, however they
+/// broke their lines, and wrong ones none.
+fn same_words(lines: Vec<Line>, known: Vec<Line>) -> bool {
+    let all = std.text.join([bare(l.text) for l in lines], "")
+    let telling = [bare(l.text) for l in known if l.text != "♪" && !bare(l.text).is_empty()]
+    telling.filter({ w => all.contains(w) }).len() * 3 >= telling.len()
+}
+
+/// What a title may be called elsewhere. "アイドル - Idol" goes by either. What is in brackets can be the title in another
+/// language or anything else, so by itself it doesn't make two songs the same.
+@derive(Eq, Show)
+struct Names { main: Vec<str>, aside: Vec<str> }
+
+/// `main` is never empty.
+fn names(title: str, artist: str) -> Names {
+    let (outside, inside) = brackets(title)
+    let parts = [p.trim() for p in in_parts(outside) if !bare(p).is_empty()]
+    // "Taylor Swift - Cruel Summer" is by her, and no song called "Taylor Swift".
+    let by = [bare(a) for a in credited(artist)]
+    let own = [p.clone() for p in parts if !by.contains(bare(p))]
+    if own.is_empty() { own = move parts }
+    let main: Vec<str> = []
+    for p in own { if main.is_empty() || !about_the_recording(p) { main.push(p.clone()) } }
+    if main.is_empty() { main.push(title.clone()) }
+    Names { main: move main, aside: [n.trim() for n in inside if !bare(n).is_empty() && !about_the_recording(n)] }
+}
+
+/// The title in its own script if it has one, which most have there, whatever else YouTube puts next to it.
+fn Names.to_ask(n: Names) -> str {
+    n.main.find({ x => not_latin(x) }) ?? n.aside.find({ x => not_latin(x) }) ?? n.main[0].clone()
+}
+
+fn not_latin(name: str) -> bool {
+    for c in name.chars() { if c >= 0x370 && !(c >= 0x2000 && c < 0x2100) { return true } }
+    false
+}
+
+fn Names.same(a: Names, b: Names) -> bool {
+    let (ours, theirs) = ([bare(n) for n in a.main], [bare(n) for n in b.main])
+    ours.any({ n => theirs.contains(n) || b.aside.any({ x => bare(x) == n }) }) || a.aside.any({ x => theirs.contains(bare(x)) })
+}
+
+/// By themselves these say nothing about which.
+const VERSION: Vec<str> = ["ver", "version", "versión", "original", "album", "single"]
+
+/// Words that say which recording of a song it is. These may have other words or times.
+const VERSIONS: Vec<str> = ["live", "vivo", "remix", "acoustic", "demo", "karaoke", "instrumental", "inst", "cover"]
+
+/// These are the same recording.
+const LABELS: Vec<str> = ["feat", "ft", "official", "video", "mv", "audio", "lyrics", "from", "remaster", "remastered"]
+
+/// Says something about the recording, and is no title.
+fn about_the_recording(part: str) -> bool { in_words(part).any({ w => VERSION.contains(w) || VERSIONS.contains(w) || LABELS.contains(w) }) }
+
+/// Which version a title is of, "japanese" for "TT (Japanese ver.)", or "" for the usual one.
+fn version(title: str) -> str {
+    let (outside, inside) = brackets(title)
+    let sides = in_parts(outside)
+    let parts = move inside
+    for i in 1..sides.len() { parts.push(sides[i].clone()) }
+    let said: Vec<str> = []
+    for p in parts {
+        let words = in_words(p)
+        if !words.any({ w => VERSION.contains(w) || VERSIONS.contains(w) }) { continue }
+        for w in words { if !LABELS.contains(w) && !VERSION.contains(w) && !said.contains(w) { said.push(w.clone()) } }
+    }
+    said.sort()
+    std.text.join(said, " ")
+}
+
+fn in_words(part: str) -> Vec<str> {
+    let line = std.text.lower(part)
+    for mark in [".", ",", ":", "\"", "“", "”", "'", "’"] { line = line.replace(mark, " ") }
+    [w.clone() for w in line.split(" ") if !w.is_empty()]
+}
+
+/// The artists in one line of them.
+fn credited(artists: str) -> Vec<str> {
+    let line = artists.clone()
+    for mark in [", ", " feat. ", " and ", " x ", "、", ";", " • ", " / "] { line = line.replace(mark, "&") }
+    let all = [a.trim() for a in line.split("&") if !bare(a).is_empty()]
+    if all.is_empty() { [artists.clone()] } else { all }
+}
+
+/// "One - Two" is two.
+fn in_parts(title: str) -> Vec<str> { [p.clone() for p in title.replace(" – ", " - ").replace(" / ", " - ").split(" - ")] }
+
+/// Splits off what is in brackets of any kind.
+fn brackets(title: str) -> (str, Vec<str>) {
+    let outside = ""
+    let inside: Vec<str> = []
+    let depth: u64 = 0
+    for c in title.chars() {
+        let one = std.text.from_scalar(c)
+        if "([（【「『".contains(one) { depth += 1; inside.push(""); outside.push(" ") }
+        else if ")]）】」』".contains(one) { if depth > 0 { depth -= 1 } }
+        else if depth > 0 { inside[inside.len() - 1].push(one) }
+        else { outside.push(one) }
+    }
+    (outside, inside)
+}
+
+/// Only its letters and digits, in lower case.
+fn bare(name: str) -> str {
+    let out = ""
+    for c in std.text.lower(name).chars() {
+        let mark = c < 0x30 || c > 0x39 && c < 0x61 || c > 0x7A && c < 0xC0 || c >= 0x2000 && c < 0x2100 || c >= 0x3000 && c < 0x3005 || c >= 0x3008 && c < 0x3021 || c >= 0xFF00 && c < 0xFF10
+        if !mark { out.push(std.text.from_scalar(c)) }
+    }
+    out
+}

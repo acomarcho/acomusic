@@ -43,6 +43,8 @@ pub enum Request {
     SetTune { tune: Tune }
     /// Whether friends on Discord see what plays.
     SetDiscord { on: bool }
+    /// Whether lyrics are also written in Latin letters, for every song from now on.
+    SetRoman { on: bool }
     CreateAlbum { title: str }
     RenameAlbum { id: u64, title: str }
     DeleteAlbum { id: u64 }
@@ -75,6 +77,8 @@ pub enum Request {
     /// One step of getting such a song. It is there when `have` reaches `bytes`.
     Save { song: Song }
     Lyrics { song: Song }
+    /// Answers with the path of the file that says how Japanese is read, and with `get` gets it first if need be.
+    Readings { get: bool = true }
 }
 
 /// `start` tells the player to begin the current song from the top. `saved` lists the kept songs that
@@ -153,6 +157,7 @@ fn handle(dir: str, move req: Request) -> str needs { std.sys.Fs, std.sys.Clock,
         .Fetch { id, soon } => return std.json.encode(got(try fetch(dir, id, soon))?)
         .Save { song } => return std.json.encode(got(try save_song(dir, song))?)
         .Lyrics { song } => return std.json.encode(online(try lyrics(dir, song))?)
+        .Readings { get } => return std.json.encode(got(try readings(dir, get))?)
         _ => {}
     }
     match req {
@@ -190,7 +195,7 @@ fn online<T>(move r: Result<T, acomusic.yt.Error>) -> T fails { ApiError } {
     }
 }
 
-fn got(move r: Result<Piece, SongError>) -> Piece fails { ApiError } {
+fn got<T>(move r: Result<T, SongError>) -> T fails { ApiError } {
     match move r {
         .Ok(v) => v
         .Err(why) => fail .Song { why }
@@ -207,7 +212,7 @@ fn stored<T>(move r: Result<T, StoreError>) -> T fails { ApiError } {
 /// Changes the state and says whether the current song should start from the top.
 fn apply(mut s: State, move req: Request) -> bool fails { ApiError } {
     match move req {
-        .Load | .Played | .Missing | .Export { .. } | .History { .. } | .Search { .. } | .Open { .. } | .Rest { .. } | .More { .. } | .Fetch { .. } | .AskAgain | .Save { .. } | .Lyrics { .. } => false
+        .Load | .Played | .Missing | .Export { .. } | .History { .. } | .Search { .. } | .Open { .. } | .Rest { .. } | .More { .. } | .Fetch { .. } | .AskAgain | .Save { .. } | .Lyrics { .. } | .Readings { .. } => false
         .Play { songs, at } => s.queue.play(move songs, at, .None)
         .PlayList { list, at, mix } => {
             let (songs, rest) = match list {
@@ -301,6 +306,7 @@ fn apply(mut s: State, move req: Request) -> bool fails { ApiError } {
         .SetRepeat { mode } => { s.queue.repeat = mode; false }
         .SetTune { tune } => { s.tune = tune.within(); false }
         .SetDiscord { on } => { s.discord = on; false }
+        .SetRoman { on } => { s.roman = on; false }
         .CreateAlbum { title } => {
             s.albums.push(Album { id: s.next_id, title: move title })
             s.next_id += 1
