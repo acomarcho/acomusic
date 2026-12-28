@@ -404,7 +404,7 @@ impl Playback {
         };
         let joins = next.deck.is_tuned();
         let (heard, there, state) = (deck.time(), next.deck.time(), next.deck.state());
-        // A call may pause it, and any can fail.
+        // It may be over already, and any can fail.
         if !next.deck.is_playing() || matches!(state, PlayerState::Failed(_)) {
             self.alone();
             return Some(CALM);

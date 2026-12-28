@@ -25,7 +25,7 @@ impl Platform for Android {
     fn has_volume(&self) -> bool { false }
 
     /// Rune sets the volume only between two writes to the speaker, and a write waits for room.
-    fn habits(&self) -> Habits { Habits { slow_volume: Duration::from_millis(100), ..Habits::default() } }
+    fn habits(&self) -> Habits { Habits { slow_volume: Duration::from_millis(150), ..Habits::default() } }
 
     fn speak(&self, run: Arc<Run>) {
         RUNS.lock().unwrap().push(run);

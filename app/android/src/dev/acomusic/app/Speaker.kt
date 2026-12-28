@@ -2,6 +2,7 @@ package dev.acomusic.app
 
 import android.media.AudioAttributes
 import android.media.AudioFormat
+import android.media.AudioTimestamp
 import android.media.AudioTrack
 import android.os.Process
 import java.nio.ByteBuffer
@@ -38,8 +39,13 @@ object Speaker {
             .build()
         try {
             val sound = ByteBuffer.allocateDirect(STEP * FRAME).order(ByteOrder.nativeOrder())
+            val stamp = AudioTimestamp()
+            // Counted where it leaves the speaker, like Rune's player does, or the two are apart when they change places.
+            // Android can't tell that right after the start.
+            fun heard() = if (track.getTimestamp(stamp)) stamp.framePosition + (System.nanoTime() - stamp.nanoTime) * rate / 1_000_000_000
+                else track.playbackHeadPosition.toLong() and 0xffffffffL
             track.play()
-            while (fill(run, sound, STEP, track.playbackHeadPosition.toLong() and 0xffffffffL)) {
+            while (fill(run, sound, STEP, heard())) {
                 sound.rewind()
                 check(track.write(sound, sound.capacity(), AudioTrack.WRITE_BLOCKING) == sound.capacity())
             }
