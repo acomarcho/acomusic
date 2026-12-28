@@ -5,7 +5,7 @@ use rune::AppHandle;
 use std::{sync::{Arc, Mutex}, time::{Duration, Instant}};
 
 /// The bytes of a picture's file.
-pub type Bytes = Arc<Vec<u8>>;
+pub type Bytes = Arc<[u8]>;
 
 enum State { Busy, Here, Failed(Instant) }
 
@@ -47,7 +47,7 @@ impl<F: Fn(&str) -> Option<Vec<u8>> + Copy + Send + 'static> Cover<F> {
             // Another song is on by now.
             if now.link != link { return }
             let Some(bytes) = bytes else { now.state = State::Failed(Instant::now()); return };
-            (now.state, now.picture) = (State::Here, Some(Arc::new(bytes)));
+            (now.state, now.picture) = (State::Here, Some(bytes.into()));
             drop(now);
             came()
         });
@@ -86,12 +86,12 @@ mod tests {
         std::thread::sleep(AGAIN);
         assert!(cover.of("b", "bad", came(&tell)).is_none());
         told.recv_timeout(Duration::from_secs(5)).unwrap();
-        assert_eq!(**cover.of("b", "bad", came(&tell)).unwrap(), *b"bad");
+        assert_eq!(*cover.of("b", "bad", came(&tell)).unwrap(), *b"bad");
         assert_eq!(ASKED.load(Relaxed), 3);
         // Saved by now, so the link is another. The picture stays until the new one is here.
-        assert_eq!(**cover.of("b", "file", came(&tell)).unwrap(), *b"bad");
+        assert_eq!(*cover.of("b", "file", came(&tell)).unwrap(), *b"bad");
         told.recv_timeout(Duration::from_secs(5)).unwrap();
-        assert_eq!(**cover.of("b", "file", came(&tell)).unwrap(), *b"file");
+        assert_eq!(*cover.of("b", "file", came(&tell)).unwrap(), *b"file");
         assert!(cover.of("c", "slow", came(&tell)).is_none(), "the picture of another song");
     }
 }

@@ -1,5 +1,5 @@
 //! Windows. YouTube's files come in fragments, with an edit list and without an index of the fragments (`mfra`). In those
-//! Windows finds no sound, only the end, and its player keeps silent without an error: rune#12158.
+//! Windows finds no sound, only the end, so its player can't play them (rune#12158).
 
 #[path = "windows_panel.rs"]
 mod panel;

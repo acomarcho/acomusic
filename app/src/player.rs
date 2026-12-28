@@ -3,7 +3,7 @@
 //! At another pitch or speed our own player takes over (see `tuned.rs`), or always where the system's can't read
 //! YouTube's files. What else differs between systems is in `platform.rs`.
 
-use crate::{App, ab::Loop, core::{self, Repeat, Song, Trouble}, hang::{self, Alarm, Hang}, local::{self, Local}, music, platform::{News, Player, System}, sound::{Reader, Sound}, tuned::{NORMAL, Tuned}};
+use crate::{App, ab::Loop, alarm::Alarm, core::{self, Repeat, Song, Trouble}, local::{self, Local}, music, platform::{News, Player, System}, sound::{Reader, Sound}, tuned::{NORMAL, Tuned}};
 use acomusic_stretch::Tune;
 use rune::{AppHandle, PlayerState};
 use std::{sync::{Arc, atomic::{AtomicU64, Ordering::Relaxed}}, time::{Duration, Instant, SystemTime}};
@@ -27,7 +27,7 @@ pub fn wait(tries: usize) -> Duration {
 const REPAIR: Duration = Duration::from_secs(30);
 
 /// A player with the song in it, and the reader to let go before it. A player that waits for bytes can't close.
-struct Deck { system: System, player: Kind, reader: Arc<Reader>, fade: f32, gain: f32 }
+struct Deck { player: Kind, reader: Arc<Reader>, fade: f32, gain: f32 }
 
 enum Kind { Plain(Box<dyn Player>), Tuned(Tuned) }
 use Kind::{Plain, Tuned as Own};
@@ -42,7 +42,7 @@ impl Deck {
     fn new(system: System, sound: &Arc<Sound>, tuned: bool, gain: f32, news: News) -> Option<Deck> {
         let reader = Reader::new(sound.clone());
         let player = if tuned { Own(Tuned::new(system, &reader, news)?) } else { Plain(system.player(&reader, news)?) };
-        let mut deck = Deck { system, player, reader, fade: 1.0, gain };
+        let mut deck = Deck { player, reader, fade: 1.0, gain };
         deck.glide(gain);
         Some(deck)
     }
@@ -78,9 +78,6 @@ impl Deck {
         let volume = self.fade * self.gain * if cfg!(feature = "drive") { drive_loud() } else { 1.0 };
         if let Plain(p) = &mut self.player { p.set_volume(volume) }
     }
-
-    /// The place that is heard.
-    fn heard(&self) -> f64 { self.time() - if self.is_tuned() { 0.0 } else { self.system.lag() } }
 }
 
 impl Drop for Deck {
@@ -96,8 +93,6 @@ struct Next {
     began: Instant,
     apart: Vec<f64>,
     fades: bool,
-    /// Its place when the fade was due.
-    from: f64,
 }
 
 /// Back at normal pitch and speed for this long, the system's player takes over again. Dragging a slider
@@ -105,6 +100,11 @@ struct Next {
 const CALM: Duration = Duration::from_secs(1);
 /// How far ahead the other player starts, in seconds, because starting takes a moment.
 const LEAD: f64 = 0.15;
+/// How often to look at both for one measurement, 10 ms apart, how much the looks may differ, and how close is close
+/// enough, in seconds.
+const LOOKS: usize = 12;
+const WOBBLE: f64 = 0.05;
+const CLOSE: f64 = 0.008;
 /// How far the volume of the system's player goes at once, out of 1. All the way takes about 30 ms.
 const GLIDE: f32 = 0.1;
 /// The system's player jumps again when it is further away than this. Ours plays a bit faster or slower to make up for
@@ -167,7 +167,6 @@ pub struct Playback {
     seen: (u64, u64, bool, bool, bool, bool, f64, f64, bool, Around),
     /// The position at the last change, and when that was. By the clock on the wall, which goes on while the computer sleeps.
     told: Option<(f64, SystemTime)>,
-    hang: Hang,
     /// Rings when `watch` wants to look again.
     alarm: Option<Alarm>,
 }
@@ -303,7 +302,7 @@ impl Playback {
     /// Repeats a part of the song from now on. Music outside of it goes to its start.
     pub fn set_loop(&mut self, looped: Option<Loop>, handle: &AppHandle<App>) {
         self.tell_loop(looped);
-        let (at, all) = (self.heard(), self.duration());
+        let (at, all) = (self.time(), self.duration());
         // Ours gets there by itself, without a break.
         let gets_there = self.is_playing() && self.deck.as_ref().is_some_and(Deck::is_tuned);
         if let Some(l) = looped && !gets_there && !l.holds(at, all) { self.seek(l.from, handle) }
@@ -325,7 +324,7 @@ impl Playback {
     pub fn turn_back(&mut self, handle: &AppHandle<App>) -> bool {
         let Some(l) = self.looped.filter(|_| self.is_playing() && self.deck.as_ref().is_some_and(|d| !d.is_tuned())) else { return false };
         let end = l.end(self.duration());
-        let there = self.from < end && self.heard() >= end;
+        let there = self.from < end && self.time() >= end;
         if there { self.seek(l.from, handle) }
         there
     }
@@ -383,7 +382,7 @@ impl Playback {
         const SOON: Option<Duration> = Some(Duration::from_millis(10));
         if self.turn_back(handle) { return None }
         let ends = self.looped.map(|l| l.end(self.duration()));
-        let (misfit, wants_tuned, tune, habits) = (self.is_misfit(), self.wants_tuned(), self.tune(), self.system.habits());
+        let (misfit, wants_tuned, tune) = (self.is_misfit(), self.wants_tuned(), self.tune());
         if !misfit && !self.next.as_ref().is_some_and(|n| n.fades) || !self.is_playing() {
             self.alone();
             return None;
@@ -400,12 +399,12 @@ impl Playback {
             new.set_volume(0.0);
             new.seek(deck.time() + LEAD + if wants_tuned { 0.0 } else { self.lead });
             new.play();
-            self.next = Some(Next { deck: new, began: Instant::now(), apart: vec![], fades: false, from: 0.0 });
+            self.next = Some(Next { deck: new, began: Instant::now(), apart: vec![], fades: false });
             return SOON;
         };
         let joins = next.deck.is_tuned();
-        let (heard, there, state) = (deck.heard(), next.deck.heard(), next.deck.state());
-        // Rune pauses its players when an Android app leaves the screen, and any can fail.
+        let (heard, there, state) = (deck.time(), next.deck.time(), next.deck.state());
+        // It may be over already, and any can fail.
         if !next.deck.is_playing() || matches!(state, PlayerState::Failed(_)) {
             self.alone();
             return Some(CALM);
@@ -414,10 +413,10 @@ impl Playback {
         let Own(own) = &mut own.player else { return None };
         if next.fades {
             let loud = own.volume();
+            let slow = self.system.habits().slow_volume;
             // Not before the system's player took its volume, or both are quiet for a moment.
-            if !joins && there != next.from { own.set_volume(0.0) }
-            // One that is slow to take it is asked early for coming in.
-            plain.set_volume(if habits.slow_volume && !joins { 1.0 } else { 1.0 - loud });
+            if !joins && next.began.elapsed() >= slow { own.set_volume(0.0) }
+            plain.set_volume(if !joins && !slow.is_zero() { 1.0 } else { 1.0 - loud });
             if loud == if joins { 1.0 } else { 0.0 } { self.deck = self.next.take().map(|n| n.deck) }
             return SOON;
         }
@@ -428,22 +427,22 @@ impl Playback {
         if state != PlayerState::Playing || !own.is_steady() { return SOON }
         // How far the system's player is ahead of ours.
         next.apart.push(if joins { heard - there } else { there - heard });
-        if next.apart.len() < habits.looks { return SOON }
+        if next.apart.len() < LOOKS { return SOON }
         let apart = std::mem::take(&mut next.apart);
         let (low, high) = apart.iter().fold((f64::MAX, f64::MIN), |(low, high), x| (low.min(*x), high.max(*x)));
         // One that hasn't really started stands still, and the distance grows.
-        if high - low > habits.wobble { return SOON }
+        if high - low > WOBBLE { return SOON }
         if !joins && high.abs() > FAR {
             self.lead -= high;
             plain.seek(own.time() + LEAD + self.lead);
             return SOON;
         }
-        if high.abs() > habits.close { own.shift(high); return SOON }
+        if high.abs() > CLOSE { own.shift(high); return SOON }
         // Ours would be past the end of the loop already, so it takes over at its start.
         if joins && ends.is_some_and(|end| (0.0..1.0).contains(&(end - heard))) { return SOON }
         #[cfg(feature = "drive")]
         eprintln!("changing players at {heard:.3}, {:.1} ms apart, after {:.2} s", high * 1000.0, next.began.elapsed().as_secs_f64());
-        (next.fades, next.from) = (true, there);
+        (next.fades, next.began) = (true, Instant::now());
         if joins {
             own.set_tune(tune);
             own.set_loop(self.looped);
@@ -470,12 +469,7 @@ impl Playback {
     }
 
     pub fn is_loading(&self) -> bool {
-        self.loading || matches!(self.state(), Some(PlayerState::Loading)) || self.is_starved()
-    }
-
-    /// The music has caught up with what is here of the song.
-    fn is_starved(&self) -> bool {
-        self.sound.as_ref().is_some_and(|s| s.part() < 1.0 && s.part() * self.duration() < self.time() + 0.5)
+        self.loading || matches!(self.state(), Some(PlayerState::Loading))
     }
 
     pub fn has_failed(&self) -> bool {
@@ -505,8 +499,7 @@ impl Playback {
     /// The song played to its end, and nothing has started since.
     pub fn at_end(&self) -> bool { self.over }
 
-    /// True once each time a song reaches its end. Its player goes, because Rune's Android player keeps
-    /// a processor core busy after the end (rune#11948) and can report the same end again after a jump (rune#11947).
+    /// True once each time a song reaches its end. Its player goes, and a replay opens the file again.
     pub fn ended(&mut self) -> bool {
         let ended = matches!(self.state(), Some(PlayerState::Ended));
         if ended { self.finish() }
@@ -527,37 +520,16 @@ impl Playback {
         self.is_playing() || self.loading && self.on
     }
 
-    /// The sound comes from a system's player that may hang, out of a file that is all here, so it has no reason to stand still.
-    fn must_move(&self) -> bool {
-        self.system.habits().hangs && self.on && self.is_playing() && !self.is_loading() && self.is_whole()
-            && self.next.is_none() && self.deck.as_ref().is_some_and(|d| !d.is_tuned())
-    }
-
-    /// True once when a song hangs just before its end, which then counts as its end.
-    /// `held` is while a finger is on the position line. The song then waits for where the finger lets go.
-    pub fn hung(&mut self, held: bool) -> bool {
-        let hung = self.hangs(held);
-        if hung { self.finish() }
-        hung
-    }
-
-    fn hangs(&mut self, held: bool) -> bool {
-        if held || !self.must_move() { self.hang.forget(); return false }
-        let at = self.time();
-        self.hang.look(at, self.duration() - at, Instant::now())
-    }
-
-    /// Looks again when the song should be over. No frames run while the screen is off, and a song that hangs makes no news.
+    /// Looks again when the system's player gets to the end of a loop. That makes no news, and no frames run while the
+    /// screen is off.
     pub fn watch(&mut self, handle: &AppHandle<App>) {
-        // Nor does the end of a loop.
-        let turn = self.looped.filter(|_| self.is_playing() && self.deck.as_ref().is_some_and(|d| !d.is_tuned()))
-            .map(|l| l.end(self.duration()) - self.heard()).filter(|left| *left > 0.0).map(Duration::from_secs_f64);
-        let hang = self.must_move().then(|| hang::next_look(self.duration() - self.time()));
-        let Some(wait) = turn.into_iter().chain(hang).min() else { return };
+        let Some(l) = self.looped.filter(|_| self.is_playing() && self.deck.as_ref().is_some_and(|d| !d.is_tuned())) else { return };
+        let left = l.end(self.duration()) - self.time();
+        if left <= 0.0 { return }
         self.alarm.get_or_insert_with(|| {
             let handle = handle.clone();
             Alarm::new(move || handle.update_if(|s: &mut App, _| s.follow_sound()))
-        }).set(Instant::now() + wait);
+        }).set(Instant::now() + Duration::from_secs_f64(left));
     }
 
     pub fn toggle(&mut self, handle: &AppHandle<App>) {
@@ -574,36 +546,22 @@ impl Playback {
         if self.next.take().is_some() && let Some(d) = &mut self.deck { d.set_volume(1.0) }
     }
 
-    /// Plays on from where it is. While Rune's Android player waits for bytes, play makes it forget a jump
-    /// and tell the old position, so then a successor starts there.
+    /// Plays on from where it is.
     fn resume(&mut self, handle: &AppHandle<App>) {
-        if self.is_starved() || self.is_misfit() { return self.seek(self.time(), handle) }
+        if self.is_misfit() { return self.seek(self.time(), handle) }
         if let Some(d) = &mut self.deck { d.play() }
     }
 
     /// Nothing came for minutes. Pauses, unless there is still music left to hear.
     fn rest(&mut self) {
-        if self.deck.is_some() && !self.is_starved() { return }
+        if self.deck.is_some() && !self.is_loading() { return }
         self.on = false;
         if let Some(d) = &mut self.deck { d.pause() }
-    }
-
-    /// Music plays on when the app leaves the screen, also where that pauses the system's player.
-    pub fn keep_on(&mut self, handle: &AppHandle<App>) {
-        if self.system.habits().stops_when_hidden && self.on && !self.has_failed()
-            && let Some(d) = &mut self.deck && !d.is_playing() {
-            // Rune skips a play that changes nothing, and it doesn't count its own pause as a change.
-            d.pause();
-            self.resume(handle);
-        }
     }
 
     pub fn time(&self) -> f64 {
         self.deck.as_ref().map_or(self.from, |d| d.time())
     }
-
-    /// The place that is heard, which the system's player may be ahead of.
-    pub fn heard(&self) -> f64 { self.deck.as_ref().map_or(self.from, Deck::heard).max(0.0) }
 
     pub fn duration(&self) -> f64 {
         self.deck.as_ref().and_then(Deck::duration).filter(|told| *told > 0.0).unwrap_or(self.secs)
@@ -613,13 +571,12 @@ impl Playback {
         self.jumps += 1;
         self.from = secs;
         self.alone();
-        // Rune's Android player doesn't hear about a jump while it waits for bytes, so it gets a successor.
-        if (self.over || self.is_starved() || self.is_misfit()) && let Some(sound) = self.sound.clone() { self.put_on(&sound, handle) }
+        if (self.over || self.is_misfit()) && let Some(sound) = self.sound.clone() { self.put_on(&sound, handle) }
         else if let Some(d) = &mut self.deck { d.seek(secs) }
     }
 
     /// True once after the song, its length, playing, loading, failing or something around it changes, a jump, or when the position isn't
-    /// where a clock running since then would be. Rune's Android player tells an old one right after play.
+    /// where a clock running since then would be.
     pub fn changed(&mut self, around: Around) -> bool {
         if let Some(Deck { player: Own(p), .. }) = &self.deck && p.turned() { self.jumps += 1 }
         let now = (self.id.load(Relaxed), self.jumps, self.is_on(), self.is_playing(), self.is_loading(), self.has_failed(), self.speed(), self.duration(), self.looped.is_some(), around);

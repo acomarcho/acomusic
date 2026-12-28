@@ -56,34 +56,6 @@ fn a_system_that_cant_read_the_files_leaves_them_to_our_player() {
 }
 
 #[test]
-fn music_goes_on_where_leaving_the_screen_pauses_it() {
-    for stops_when_hidden in [true, false] {
-        let (mut s, _one, seen) = on(Habits { stops_when_hidden, ..Habits::default() });
-        s.follow_sound();
-        seen.lock().unwrap().plays = false;
-        s.follow_sound();
-        assert_eq!(s.playback.is_playing(), stops_when_hidden);
-        // A pause that someone asked for stays.
-        if stops_when_hidden { s.toggle() }
-        s.follow_sound();
-        assert!(!s.playback.is_playing());
-    }
-}
-
-#[test]
-fn a_song_that_hangs_before_its_end_makes_room_for_the_next() {
-    for hangs in [true, false] {
-        let (mut s, _one, _) = on(Habits { hangs, ..Habits::default() });
-        let first = s.song().unwrap().id.clone();
-        s.seek(8.5);
-        s.follow_sound();
-        std::thread::sleep(Duration::from_millis(2100));
-        s.follow_sound();
-        assert_eq!(s.song().unwrap().id != first, hangs);
-    }
-}
-
-#[test]
 fn the_system_is_told_once_about_each_change() {
     let (mut s, _one, seen) = on(Habits::default());
     let song = s.song().unwrap().id.clone();

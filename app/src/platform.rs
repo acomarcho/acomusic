@@ -4,8 +4,8 @@
 //! one more pair of lines under "Which one this is". Tests hand the app a made-up one (see `player_tests.rs`).
 
 use crate::{App, core::{Repeat, Song}, local::{Disk, Paths}, sound::Reader, tuned::{self, Run}};
-use rune::{AppHandle, PlayerState};
-use std::{ops::Deref, sync::Arc};
+use rune::{AppHandle, MediaSource, PlayerState};
+use std::{ops::Deref, sync::Arc, time::Duration};
 
 // Which one this is.
 #[cfg(target_os = "macos")]
@@ -46,19 +46,20 @@ pub trait Platform: Sync {
 
     /// The system's own player with a song in it.
     fn player(&self, reader: &Arc<Reader>, news: News) -> Option<Box<dyn Player>> {
-        let player = rune::Player::audio(reader.source());
+        let player = rune::Player::audio(self.source(reader)?);
+        player.set_background_playback(true);
         player.set_waker(news);
         Some(Box::new(player))
     }
+
+    /// How that player gets at the song.
+    fn source(&self, reader: &Arc<Reader>) -> Option<MediaSource> { Some(reader.source()) }
 
     /// Where that player behaves in its own way.
     fn habits(&self) -> Habits { Habits::default() }
 
     /// The app has a volume of its own. A phone has buttons for that.
     fn has_volume(&self) -> bool { true }
-
-    /// Seconds between the place that player tells and the one that is heard.
-    fn lag(&self) -> f64 { 0.0 }
 
     /// Sends the sound of our own player to the speaker, on another thread.
     fn speak(&self, run: Arc<Run>) {
@@ -98,24 +99,15 @@ pub trait Player {
 pub struct Habits {
     /// It finds the sound in YouTube's files. If it can't, our own player plays every song.
     pub reads_youtube: bool,
-    /// Two players trade places while the music goes on. How often to look at both for one measurement, 10 ms apart, how
-    /// much the looks may differ, and how close is close enough, in seconds.
-    pub looks: usize,
-    pub wobble: f64,
-    pub close: f64,
-    /// It takes a new volume only between two steps of its position, so it has to be asked early.
-    pub slow_volume: bool,
-    /// A song may stand still just before its end and never get there. See `hang.rs`.
-    pub hangs: bool,
-    /// It is paused when the app leaves the screen, and has to be told to go on.
-    pub stops_when_hidden: bool,
     /// Endings of files that it plays and our own player can't read.
     pub more_kinds: &'static [&'static str],
+    /// How late it takes a new volume, so it has to be asked early.
+    pub slow_volume: Duration,
 }
 
 impl Default for Habits {
     fn default() -> Habits {
-        Habits { reads_youtube: true, looks: 12, wobble: 0.05, close: 0.008, slow_volume: false, hangs: false, stops_when_hidden: false, more_kinds: &[] }
+        Habits { reads_youtube: true, more_kinds: &[], slow_volume: Duration::ZERO }
     }
 }
 
@@ -166,6 +158,6 @@ impl Player for rune::Player {
     fn set_volume(&mut self, volume: f32) { rune::Player::set_volume(self, volume) }
     fn time(&self) -> f64 { rune::Player::time(self) }
     fn duration(&self) -> Option<f64> { rune::Player::duration(self) }
-    fn state(&self) -> PlayerState { rune::Player::state(self) }
+    fn state(&self) -> PlayerState { if self.is_buffering() { PlayerState::Loading } else { rune::Player::state(self) } }
     fn is_playing(&self) -> bool { rune::Player::is_playing(self) }
 }

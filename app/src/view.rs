@@ -72,8 +72,8 @@ pub fn root(s: &App, cx: &mut Cx<App>) -> El {
         if playing { body.child(bar_small(s, &f)).child(nav(s, &f)) } else { body.child(nav(s, &f)) }
     };
     // A press goes to the topmost thing that listens for one, and a background doesn't. So a page under the player must
-    // stop listening, or the player's empty parts hand their presses to it. A screen reader still reads what is inert.
-    let body = if s.open && playing { body.inert().a11y_hidden() } else { body };
+    // stop listening, or the player's empty parts hand their presses to it. A screen reader skips it too.
+    let body = if s.open && playing { body.inert() } else { body };
     let mut root = el().w_full().h_full().fill(f.t.bg)
         .children(handle(&f))
         .child(body.pt(f.safe[0]).pr(f.safe[1]).pb(f.safe[2]).pl(f.safe[3]));

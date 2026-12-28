@@ -2,7 +2,7 @@
 //! player only ever sees a local file, and a slow or lost network is a wait and never an error.
 
 use crate::{core::Piece, track::Track};
-use rune::{ByteStream, MediaSource, MediaStream};
+use rune::{ByteStream, MediaSource, MediaStream, ReadCancel};
 use std::{fs::File, io::{self, Read, Seek, SeekFrom}, path::{Path, PathBuf}, sync::{Arc, Condvar, Mutex, MutexGuard, atomic::{AtomicBool, Ordering::Relaxed}}};
 
 pub struct Sound {
@@ -110,11 +110,17 @@ impl ByteStream for Reader {
     fn mime(&self) -> &str { self.sound.local.as_ref().map_or("audio/mp4", |l| l.mime) }
     fn ext(&self) -> &str { self.sound.local.as_ref().map_or("m4a", |l| &l.ext) }
 
-    fn read_at(&self, offset: u64, dst: &mut [u8]) -> io::Result<usize> {
+    fn read_at(&self, offset: u64, dst: &mut [u8]) -> io::Result<usize> { self.read_at_cancellable(offset, dst, &ReadCancel::new()) }
+
+    /// A jump cancels a read that still waits for bytes.
+    fn read_at_cancellable(&self, offset: u64, dst: &mut [u8], cancel: &ReadCancel) -> io::Result<usize> {
         if offset >= self.sound.bytes || dst.is_empty() { return Ok(0) }
-        let missing = |have: &mut u64| *have <= offset && !self.closed.load(Relaxed);
-        let have = *self.sound.grew.wait_while(self.sound.have(), missing).unwrap();
-        if self.closed.load(Relaxed) { return Err(io::ErrorKind::Interrupted.into()) }
+        let sound = self.sound.clone();
+        // Under the lock, for the same reason as in `close`.
+        let _wakes = cancel.on_cancel(move || { let _have = sound.have(); sound.grew.notify_all() });
+        let stopped = || self.closed.load(Relaxed) || cancel.is_cancelled();
+        let have = *self.sound.grew.wait_while(self.sound.have(), |have| *have <= offset && !stopped()).unwrap();
+        if stopped() { return Err(io::ErrorKind::Interrupted.into()) }
         let room = dst.len().min((have - offset) as usize);
         let mut file = self.sound.file.lock().unwrap();
         file.seek(SeekFrom::Start(offset))?;
@@ -157,6 +163,20 @@ mod tests {
         thread::sleep(Duration::from_millis(50));
         reader.close();
         assert!(waiting.join().unwrap().is_err());
+        std::fs::remove_file(first.file).unwrap();
+    }
+
+    #[test]
+    fn a_jump_frees_the_read_that_waits_and_only_that_one() {
+        let first = piece("jump", 10);
+        let reader = Reader::new(Sound::open(&first).unwrap());
+        let cancel = ReadCancel::new();
+        let waiting = { let (reader, cancel) = (reader.clone(), cancel.clone()); thread::spawn(move || reader.read_at_cancellable(50, &mut [0; 8], &cancel)) };
+        thread::sleep(Duration::from_millis(50));
+        assert!(!waiting.is_finished());
+        cancel.cancel();
+        assert_eq!(waiting.join().unwrap().unwrap_err().kind(), io::ErrorKind::Interrupted);
+        assert_eq!(reader.read_at(4, &mut [0; 64]).unwrap(), 6);
         std::fs::remove_file(first.file).unwrap();
     }
 }

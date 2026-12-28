@@ -41,12 +41,6 @@ class Screen : RuneActivity() {
         if (what == Folders.CHOSEN) Folders.hear(applicationContext, data?.data) else super.onActivityResult(what, result, data)
     }
 
-    override fun onStop() {
-        super.onStop()
-        // Rune has just paused the player and dropped its own message about it.
-        Sound.press(Sound.CHECK, 0)
-    }
-
     companion object {
         /** The one on screen, which can ask someone to choose. */
         @Volatile var now: Screen? = null
@@ -66,8 +60,8 @@ class App : Application() {
     }
 
     /**
-     * Rune's player asks for the sound by itself, but when a call takes it, it goes quiet and still
-     * says it is playing. Without an answer here it doesn't ask, and `Sound` does it instead.
+     * Android gives the sound to one asker at a time, also inside an app. Rune's player would ask for itself and take it
+     * from our own player. Without an answer here it doesn't, and `Sound` asks once for both.
      */
     override fun getSystemService(name: String): Any? = if (name == AUDIO_SERVICE) null else super.getSystemService(name)
 

@@ -1,7 +1,7 @@
 //! The media keys and the panel Windows shows for them, which reach the app whatever is in front.
 //! Rune's own media keys only work while its window has focus.
 
-use crate::{App, core::Repeat, hang::Alarm, platform::{Playing, cover::{self, Bytes, Cover}}, remote::Ask};
+use crate::{App, core::Repeat, alarm::Alarm, platform::{Playing, cover::{self, Bytes, Cover}}, remote::Ask};
 use rune::{AppHandle, WindowHandle, raw_window_handle::RawWindowHandle};
 use rune_core::com::{ComInterface, ComPtr, ComResult, FreeThreaded, Guid, HResult, IInspectableVtbl, IUnknown, winrt::{TypedEventHandlerCom, ro_activate_instance, ro_get_activation_factory, with_hstring_ref}};
 use std::{ffi::c_void, sync::{Arc, Mutex, OnceLock}, time::{Duration, Instant}};
@@ -196,7 +196,7 @@ pub fn show(now: &Playing) {
 }
 
 /// The song: its names and its cover.
-fn describe(c: &ComPtr<Controls>, now: &Playing, art: Option<&Vec<u8>>) -> ComResult<()> {
+fn describe(c: &ComPtr<Controls>, now: &Playing, art: Option<&[u8]>) -> ComResult<()> {
     let (mut updater, mut music) = (std::ptr::null_mut(), std::ptr::null_mut());
     // SAFETY: documented calls, and what they return is owned by us. A text is copied during the call it is given to.
     unsafe {

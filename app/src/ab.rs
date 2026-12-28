@@ -155,7 +155,7 @@ fn here(t: Theme, which: End) -> El {
     let label = match which { From => "Start here", To => "End here" };
     letter(t, &which.key("here"), label, which.letter()).on_press(move |s: &mut App| {
         s.typing = None;
-        let at = s.playback.heard();
+        let at = s.playback.time();
         which.set(s, at);
     })
 }
