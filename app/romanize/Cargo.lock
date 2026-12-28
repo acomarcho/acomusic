@@ -12,4 +12,4 @@ dependencies = [
 [[package]]
 name = "rune-deflate"
 version = "0.1.0"
-source = "git+https://github.com/anomalyco/rune?rev=26f9694c0cb41c75427a5924301b03078d5aad33#26f9694c0cb41c75427a5924301b03078d5aad33"
+source = "git+https://github.com/anomalyco/rune?rev=57c5d5a05d6c788f51a8f48553ec98b795e6a042#57c5d5a05d6c788f51a8f48553ec98b795e6a042"

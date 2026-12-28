@@ -34,6 +34,8 @@ mod playlist;
 #[cfg(any(target_os = "macos", windows, test))]
 #[cfg_attr(target_os = "linux", allow(dead_code))]
 mod cover;
+#[cfg(any(target_os = "macos", windows))]
+mod panel;
 
 /// Called when something happened to the sound, from any thread.
 pub type News = Arc<dyn Fn() + Send + Sync>;

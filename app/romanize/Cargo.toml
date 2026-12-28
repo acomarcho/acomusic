@@ -6,7 +6,7 @@ license = "MIT"
 description = "Writes lyrics in Latin letters, the way they are sung."
 
 [dependencies]
-rune-deflate = { git = "https://github.com/anomalyco/rune", rev = "26f9694c0cb41c75427a5924301b03078d5aad33" }
+rune-deflate = { git = "https://github.com/anomalyco/rune", rev = "57c5d5a05d6c788f51a8f48553ec98b795e6a042" }
 
 [profile.test]
 opt-level = 2

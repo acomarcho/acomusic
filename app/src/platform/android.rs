@@ -24,7 +24,7 @@ impl Platform for Android {
 
     fn has_volume(&self) -> bool { false }
 
-    /// Rune sets the volume only between two writes to the speaker, and a write waits for room.
+    /// Android plays a new volume a moment after Rune sets it, and our own fades are counted where they are heard.
     fn habits(&self) -> Habits { Habits { slow_volume: Duration::from_millis(150), ..Habits::default() } }
 
     fn speak(&self, run: Arc<Run>) {

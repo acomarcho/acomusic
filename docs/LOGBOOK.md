@@ -1139,3 +1139,16 @@ Rune at `26f9694c0` on all four systems, without the workarounds it no longer ne
 - Rune's place on Android is now counted where the sound leaves the speaker. Ours was counted where it enters the mixer, so the music moved by 95 ms at a change of players, though both told the same place. `Speaker.kt` counts like Rune now, and it is 32 ms. Before all this it was 50. Each is the middle of 12 to 15 changes in recordings, and single ones are much further off.
 - With twice as many jobs as cores, `repeat_one_at_another_pitch_and_speed` and `test_mpris.py` fail about every second time, also with the app from before. Look at the load before looking for a bug.
 - The late volume and the wrong place passed every test. Only recordings of the emulator's sound showed them.
+
+# Rune's media session on Windows (2026-12-28)
+
+## Decisions
+- Rune at `57c5d5a05`, the first one with repeat in `MediaSession` (rune#13223).
+- **Gone:** our 254 lines of Windows' media controls. The Mac and Windows share `platform/panel.rs` now.
+- **Rune's player is still asked early for its volume on Android** (`slow_volume`). Rune sets it at once now (rune#13222), but in recordings all 4 changes back to it were silent for 50 to 60 ms without this. With it 8 of 8 are clean.
+- **Linux keeps `mpris.rs`.** Desktops can set our speed over MPRIS. Rune's `Rate` can only be read (rune#13252).
+- **Android keeps the session in `Sound.kt`.** It asks Android to keep the place of "next" empty on the last song, or repeat would move there. Rune can't ask for that (rune#13253).
+
+## Lessons
+- Rune's session switches Windows' controls off while it is "stopped", and the play key with them. So a song that failed counts as paused, and the key tries it again.
+- A second `MediaSession` for the same window would switch the first one off when it goes, so `listen` opens only one.
