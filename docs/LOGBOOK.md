@@ -1121,3 +1121,20 @@ The sound was recorded from a silent sound card on Linux, with the real app, rea
 | Android emulator: a loop behind the notification and with the screen off, repeat one at another pitch, the notification, lyrics at another pitch | pass |
 
 The Mac played without a sound. Nobody has listened yet. Not tried: a real mouse wheel or trackpad, a screen reader, a real phone.
+
+# The newest Rune, and what it made unnecessary (2026-12-28)
+
+## Goal
+Rune at `26f9694c0` on all four systems, without the workarounds it no longer needs. Nobody should notice, except where something got better.
+
+## Decisions
+- **Gone, because Rune does it now:** our own Apple player on the Mac (rune#11950) and most of the Now Playing panel's code there, the watch for songs that hang before their end (rune#12038), the nudge after leaving the screen (rune#11938), a new player for a jump or a play while the music waits for bytes (rune#12710), the guess of how far Rune's place is ahead of the sound (rune#12708), `css-grid` (rune#12037) and hiding inert parts from screen readers (rune#12503).
+- **Rune's player is still asked early for its volume on Android** (`slow_volume`). Without that, one of four changes back to it was silent for 50 ms: rune#13222.
+- **`App.kt` still hides Android's audio service from Rune.** Android gives the sound to one asker, also inside an app, so Rune's player would take it from ours. Without this, the music paused itself after 0.05 s.
+- **Only the Mac's panel uses Rune's `MediaSession`.** It has no repeat, which Windows, Linux and Android show: rune#13223.
+- **Our own decoder stays for YouTube on Windows and Linux** (rune#12158, rune#12504).
+- **A player still goes at the end of its song.** That is one way to replay everywhere, no longer a workaround.
+
+## Lessons
+- Rune's place on Android is now counted where the sound leaves the speaker. Ours was counted where it enters the mixer, so the music moved by 70 to 110 ms at each change of players, though both told the same place. `Speaker.kt` counts like Rune now, and it is 10 to 34 ms. Before all this it was 10 to 140 ms.
+- Both of these passed every test. Only recordings of the emulator's sound showed them.
