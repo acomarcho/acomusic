@@ -337,7 +337,7 @@ pub fn knows() -> String {
 
 /// The title and speed that macOS's Now Playing panel was last given.
 pub fn panel() -> Option<(String, f64)> {
-    // SAFETY: documented getters on the main thread, on a dictionary that `mac_panel.rs` filled.
+    // SAFETY: documented getters on the main thread, on a dictionary that `panel.rs` filled.
     unsafe {
         let center: Id = msg_send![class!(MPNowPlayingInfoCenter), defaultCenter];
         let info: Id = msg_send![center, nowPlayingInfo];

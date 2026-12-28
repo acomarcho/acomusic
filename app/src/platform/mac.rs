@@ -1,12 +1,9 @@
 //! macOS: songs as playlists, the Now Playing panel, and the certificates of the Mac.
 
-#[path = "mac_panel.rs"]
-mod panel;
-
-use super::{Answer, Platform, Playing, certs::Certs, playlist};
+use super::{Answer, Platform, Playing, certs::Certs, panel, playlist};
 use crate::{App, core, sound::Reader, tray};
 use rune::{AppHandle, MediaSource};
-use std::sync::{Arc, atomic::{AtomicBool, Ordering::Relaxed}};
+use std::sync::Arc;
 
 unsafe extern "C" {
     fn acomusic_certs(out: *mut u8, cap: usize) -> i64;
@@ -24,7 +21,7 @@ impl Platform for Mac {
         // Ready before the first song is asked for.
         CERTS.refresh();
         // The system hands over media keys itself, so taking Rune's too would act twice.
-        panel::listen(handle);
+        panel::listen(handle, 0);
         tray::start(handle);
         // Closing the window leaves the music on. A Dock click or the icon in the menu bar brings it back, Cmd+Q quits.
         app.keep_running()
@@ -34,11 +31,7 @@ impl Platform for Mac {
         Some(match reader.path() { Some(file) => MediaSource::File(file.into()), None => MediaSource::Url(playlist::link(reader)?) })
     }
 
-    fn show_playing(&self, now: &Playing) {
-        // The panel is another app's until something plays here. After that it also hears of a song that failed.
-        static OURS: AtomicBool = AtomicBool::new(false);
-        if OURS.fetch_or(now.loaded, Relaxed) || now.loaded { panel::show(now) }
-    }
+    fn show_playing(&self, now: &Playing) { panel::show(now) }
 
     fn ask_server(&self, ask: &dyn Fn(&[u8]) -> Option<Answer>) -> Option<Answer> { CERTS.ask(ask) }
 }

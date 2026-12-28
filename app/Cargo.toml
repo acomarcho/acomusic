@@ -16,19 +16,19 @@ drive = []
 
 [dependencies]
 # Only what the app draws and plays with. Everything else in Rune's defaults stays out of the binary.
-rune = { git = "https://github.com/anomalyco/rune", rev = "26f9694c0cb41c75427a5924301b03078d5aad33", default-features = false, features = [
+rune = { git = "https://github.com/anomalyco/rune", rev = "57c5d5a05d6c788f51a8f48553ec98b795e6a042", default-features = false, features = [
     "full-runtime", "text-full", "text-edit", "icons", "jpeg", "png", "media", "virtual-list",
 ] }
-rune-audio = { git = "https://github.com/anomalyco/rune", rev = "26f9694c0cb41c75427a5924301b03078d5aad33" }
+rune-audio = { git = "https://github.com/anomalyco/rune", rev = "57c5d5a05d6c788f51a8f48553ec98b795e6a042" }
 acomusic-stretch = { path = "stretch" }
 # Titles, lengths and covers of the user's own files.
 lofty = { version = "0.26.0", default-features = false }
 acomusic-romanize = { path = "romanize" }
-rune-json = { git = "https://github.com/anomalyco/rune", rev = "26f9694c0cb41c75427a5924301b03078d5aad33" }
+rune-json = { git = "https://github.com/anomalyco/rune", rev = "57c5d5a05d6c788f51a8f48553ec98b795e6a042" }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-rune-objc = { git = "https://github.com/anomalyco/rune", rev = "26f9694c0cb41c75427a5924301b03078d5aad33", features = ["foundation"] }
-rune = { git = "https://github.com/anomalyco/rune", rev = "26f9694c0cb41c75427a5924301b03078d5aad33", default-features = false, features = [
+rune-objc = { git = "https://github.com/anomalyco/rune", rev = "57c5d5a05d6c788f51a8f48553ec98b795e6a042", features = ["foundation"] }
+rune = { git = "https://github.com/anomalyco/rune", rev = "57c5d5a05d6c788f51a8f48553ec98b795e6a042", default-features = false, features = [
     # `native-file-dialog` is the system's save and open window, for album files.
     # `macos-standard-menus` gives the Edit and Window menus, and with them Cmd+W and Cmd+M.
     "accessibility", "embedded-sans", "layer-effects", "direct-metal", "native-file-dialog", "macos-media", "macos-standard-menus",
@@ -36,17 +36,16 @@ rune = { git = "https://github.com/anomalyco/rune", rev = "26f9694c0cb41c75427a5
 
 # Android draws with the phone's own font. Covers need the full shader set.
 [target.'cfg(target_os = "android")'.dependencies]
-rune = { git = "https://github.com/anomalyco/rune", rev = "26f9694c0cb41c75427a5924301b03078d5aad33", default-features = false, features = ["accessibility", "direct-vulkan", "uber-shaders"] }
-rune-core = { git = "https://github.com/anomalyco/rune", rev = "26f9694c0cb41c75427a5924301b03078d5aad33", default-features = false }
+rune = { git = "https://github.com/anomalyco/rune", rev = "57c5d5a05d6c788f51a8f48553ec98b795e6a042", default-features = false, features = ["accessibility", "direct-vulkan", "uber-shaders"] }
+rune-core = { git = "https://github.com/anomalyco/rune", rev = "57c5d5a05d6c788f51a8f48553ec98b795e6a042", default-features = false }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # For the desktop's media controls. Rune itself uses it too.
-rune-dbus = { git = "https://github.com/anomalyco/rune", rev = "26f9694c0cb41c75427a5924301b03078d5aad33" }
-rune = { git = "https://github.com/anomalyco/rune", rev = "26f9694c0cb41c75427a5924301b03078d5aad33", default-features = false, features = ["direct-vulkan", "embedded-sans", "layer-effects", "native-file-dialog", "svg", "x11"] }
+rune-dbus = { git = "https://github.com/anomalyco/rune", rev = "57c5d5a05d6c788f51a8f48553ec98b795e6a042" }
+rune = { git = "https://github.com/anomalyco/rune", rev = "57c5d5a05d6c788f51a8f48553ec98b795e6a042", default-features = false, features = ["direct-vulkan", "embedded-sans", "layer-effects", "native-file-dialog", "svg", "x11"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-rune = { git = "https://github.com/anomalyco/rune", rev = "26f9694c0cb41c75427a5924301b03078d5aad33", default-features = false, features = ["accessibility", "direct-dx12", "embedded-sans", "layer-effects", "native-file-dialog", "windows-media"] }
-rune-core = { git = "https://github.com/anomalyco/rune", rev = "26f9694c0cb41c75427a5924301b03078d5aad33", default-features = false }
+rune = { git = "https://github.com/anomalyco/rune", rev = "57c5d5a05d6c788f51a8f48553ec98b795e6a042", default-features = false, features = ["accessibility", "direct-dx12", "embedded-sans", "layer-effects", "native-file-dialog", "windows-media"] }
 
 [profile.dev]
 debug = "line-tables-only"
