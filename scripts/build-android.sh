@@ -69,7 +69,7 @@ else
 fi
 
 echo "== Add libacomusic_core.so and sign"
-# rune packs one library per ABI, so the Blood library goes in afterwards.
+# rune can pack more libraries out of a folder, but this one only comes out of the build it runs itself.
 # Other worktrees may build in the same folder. Each build's `output` names the sources it came from.
 built=$(grep -lF "rerun-if-changed=$app/../core/" "$CARGO_TARGET_DIR"/aarch64-linux-android/release/build/acomusic-*/output | xargs ls -t | head -1) ||
   { echo "no Blood library built from $app/../core" >&2; exit 1; }

@@ -1,13 +1,11 @@
-//! macOS: Apple's own player, the Now Playing panel, and the certificates of the Mac.
+//! macOS: songs as playlists, the Now Playing panel, and the certificates of the Mac.
 
 #[path = "mac_panel.rs"]
 mod panel;
-#[path = "mac_player.rs"]
-mod player;
 
-use super::{Answer, News, Platform, Player, Playing, certs::Certs, playlist};
+use super::{Answer, Platform, Playing, certs::Certs, playlist};
 use crate::{App, core, sound::Reader, tray};
-use rune::AppHandle;
+use rune::{AppHandle, MediaSource};
 use std::sync::{Arc, atomic::{AtomicBool, Ordering::Relaxed}};
 
 unsafe extern "C" {
@@ -32,9 +30,8 @@ impl Platform for Mac {
         app.keep_running()
     }
 
-    fn player(&self, reader: &Arc<Reader>, news: News) -> Option<Box<dyn Player>> {
-        let link = match reader.path() { Some(file) => file_link(file.to_str()?), None => playlist::link(reader)? };
-        Some(Box::new(player::Apple::new(&link, news)?))
+    fn source(&self, reader: &Arc<Reader>) -> Option<MediaSource> {
+        Some(match reader.path() { Some(file) => MediaSource::File(file.into()), None => MediaSource::Url(playlist::link(reader)?) })
     }
 
     fn show_playing(&self, now: &Playing) {
@@ -44,9 +41,4 @@ impl Platform for Mac {
     }
 
     fn ask_server(&self, ask: &dyn Fn(&[u8]) -> Option<Answer>) -> Option<Answer> { CERTS.ask(ask) }
-}
-
-fn file_link(path: &str) -> String {
-    let safe = |b: u8| b.is_ascii_alphanumeric() || b"/-._~".contains(&b);
-    path.bytes().fold("file://".into(), |link, b| if safe(b) { link + &char::from(b).to_string() } else { format!("{link}%{b:02X}") })
 }

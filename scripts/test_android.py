@@ -379,8 +379,7 @@ def network_lost_and_back():
     until("sound by itself after the network is back", lambda: playing("1st samurai"), 45)
 
 def ends_and_replays():
-    """Rune#11947: a player that ended could stay silent after a replay. It gets a successor now, and so does that
-    one. After the last end the app must be quiet."""
+    """Plays a song to its end and again, twice. After the last end the app must be quiet."""
     start(at=3, title="dead season")
     for i in range(3):
         near_the_end(88)

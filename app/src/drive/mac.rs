@@ -239,7 +239,7 @@ pub fn choose(path: &str) {
     use std::cell::RefCell;
     thread_local!(static CHOSEN: RefCell<String> = const { RefCell::new(String::new()) });
     extern "C" fn url(_: Id, _: rune_objc::Sel) -> Id {
-        let url = CHOSEN.with_borrow(|path| NSURL::file_url_with_path(&NSString::from_str(path)));
+        let url = CHOSEN.with_borrow(|path| NSURL::file_url_with_path(&NSString::from_str(path))).unwrap();
         // SAFETY: a live NSURL. Never released: a scripted run ends soon.
         unsafe { msg_send![&*url, retain] }
     }

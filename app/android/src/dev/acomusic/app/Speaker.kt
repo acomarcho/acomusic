@@ -27,9 +27,6 @@ object Speaker {
 
     private fun speak(run: Long) {
         val rate = rate(run)
-        // Rune's player keeps two of the smallest 16-bit buffers full. Its position is the start of the last packet in
-        // there, of 1024 frames.
-        lag((AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_16BIT) * 2 / 4 - 1024) * 1000 / rate)
         val least = AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_FLOAT)
         val track = AudioTrack.Builder()
             .setAudioAttributes(AudioAttributes.Builder()
@@ -53,7 +50,6 @@ object Speaker {
 
     /** All in `platform/android.rs`. */
     @JvmStatic external fun next(): Long
-    @JvmStatic external fun lag(ms: Int)
     @JvmStatic external fun rate(run: Long): Int
     @JvmStatic external fun fill(run: Long, to: ByteBuffer, frames: Int, heard: Long): Boolean
     @JvmStatic external fun close(run: Long, broke: Boolean)

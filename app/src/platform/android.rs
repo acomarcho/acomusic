@@ -1,5 +1,5 @@
 //! Android: tells `Sound.kt` what is playing and does what its buttons ask, and hands `Speaker.kt` the sound of our own
-//! player. Rune's player has habits here that need care.
+//! player.
 
 mod folders;
 
@@ -7,7 +7,7 @@ use super::{Habits, Platform, Playing};
 use crate::{App, local::Disk, remote::Ask, tuned::Run};
 use rune::AppHandle;
 use rune_core::android_ffi::{JNIEnv, jboolean, jclass, jint, jlong, jobject, jstring};
-use std::sync::{Arc, Condvar, Mutex, atomic::{AtomicU32, Ordering::Relaxed}};
+use std::{sync::{Arc, Condvar, Mutex}, time::Duration};
 
 static APP: Mutex<Option<AppHandle<App>>> = Mutex::new(None);
 /// The latest news for `Sound.kt`, until it takes it.
@@ -24,13 +24,8 @@ impl Platform for Android {
 
     fn has_volume(&self) -> bool { false }
 
-    /// Rune's player fills its buffer in bursts, about every 0.12 s, and its position goes in such steps too. Right after
-    /// a step it is right, which is when it is furthest ahead.
-    fn habits(&self) -> Habits {
-        Habits { looks: 36, wobble: 0.2, close: 0.015, slow_volume: true, hangs: true, stops_when_hidden: true, ..Habits::default() }
-    }
-
-    fn lag(&self) -> f64 { f64::from(LAG.load(Relaxed)) / 1000.0 }
+    /// Rune sets the volume only between two writes to the speaker, and a write waits for room.
+    fn habits(&self) -> Habits { Habits { slow_volume: Duration::from_millis(100), ..Habits::default() } }
 
     fn speak(&self, run: Arc<Run>) {
         RUNS.lock().unwrap().push(run);
@@ -59,8 +54,6 @@ impl Platform for Android {
 /// Sound that waits for `Speaker.kt` to play it.
 static RUNS: Mutex<Vec<Arc<Run>>> = Mutex::new(vec![]);
 static RUN_NEWS: Condvar = Condvar::new();
-/// Milliseconds between what Rune's player tells as its position and what is heard.
-static LAG: AtomicU32 = AtomicU32::new(0);
 
 /// Waits for the next sound to play and hands it over. `Speaker.kt` gives it back to `fill`, and at last to `close`.
 #[unsafe(no_mangle)]
@@ -68,9 +61,6 @@ extern "system" fn Java_dev_acomusic_app_Speaker_next(_: *mut JNIEnv, _: jclass)
     let mut runs = RUN_NEWS.wait_while(RUNS.lock().unwrap(), |runs| runs.is_empty()).unwrap();
     Arc::into_raw(runs.remove(0)) as jlong
 }
-
-#[unsafe(no_mangle)]
-extern "system" fn Java_dev_acomusic_app_Speaker_lag(_: *mut JNIEnv, _: jclass, ms: jint) { LAG.store(ms.max(0) as u32, Relaxed) }
 
 #[unsafe(no_mangle)]
 extern "system" fn Java_dev_acomusic_app_Speaker_rate(_: *mut JNIEnv, _: jclass, run: jlong) -> jint {
@@ -131,8 +121,7 @@ extern "system" fn Java_dev_acomusic_app_Sound_press(_: *mut JNIEnv, _: jclass, 
             3 => Ask::Next,
             4 => Ask::Previous,
             5 => Ask::To(ms as f64 / 1000.0),
-            6 => Ask::TurnRepeat,
-            _ => { s.follow_sound(); return }
+            _ => Ask::TurnRepeat,
         });
     });
 }

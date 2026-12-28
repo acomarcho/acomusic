@@ -1,6 +1,7 @@
 //! acomusic: a small YouTube Music client. Blood does the thinking, Rune does the drawing.
 
 mod ab;
+mod alarm;
 mod core;
 mod covers;
 #[cfg(not(target_os = "android"))]
@@ -8,7 +9,6 @@ mod discord;
 #[cfg(feature = "drive")]
 mod drive;
 mod found;
-mod hang;
 mod icons;
 mod index;
 mod library;
@@ -576,7 +576,7 @@ impl App {
     pub fn follow_sound(&mut self) -> bool {
         self.note_play();
         self.playback.turn_back(&self.handle);
-        if self.playback.ended() || self.playback.hung(self.drag.is_some()) {
+        if self.playback.ended() {
             // A loop has no end, and what comes after the song waits.
             if let Some(l) = self.playback.looped() { self.playback.on = true; self.seek(l.from) } else { self.change(Change::Ended) }
         }
@@ -584,7 +584,6 @@ impl App {
             if self.playback.is_doubtful() { self.stuck(core::Trouble { refused: true, ..CANT_PLAY.into() }) }
             else { self.play_from(self.playback.time()) }
         }
-        self.playback.keep_on(&self.handle);
         self.playback.watch(&self.handle);
         let news = self.playback.changed((self.waiting, self.has_next(), self.library.repeat));
         if news { self.tell_system() }
