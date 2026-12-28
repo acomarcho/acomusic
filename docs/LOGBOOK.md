@@ -1136,5 +1136,6 @@ Rune at `26f9694c0` on all four systems, without the workarounds it no longer ne
 - **A player still goes at the end of its song.** That is one way to replay everywhere, no longer a workaround.
 
 ## Lessons
-- Rune's place on Android is now counted where the sound leaves the speaker. Ours was counted where it enters the mixer, so the music moved by 70 to 110 ms at each change of players, though both told the same place. `Speaker.kt` counts like Rune now, and it is 10 to 34 ms. Before all this it was 10 to 140 ms.
-- Both of these passed every test. Only recordings of the emulator's sound showed them.
+- Rune's place on Android is now counted where the sound leaves the speaker. Ours was counted where it enters the mixer, so the music moved by 95 ms at a change of players, though both told the same place. `Speaker.kt` counts like Rune now, and it is 32 ms. Before all this it was 50. Each is the middle of 12 to 15 changes in recordings, and single ones are much further off.
+- With twice as many jobs as cores, `repeat_one_at_another_pitch_and_speed` and `test_mpris.py` fail about every second time, also with the app from before. Look at the load before looking for a bug.
+- The late volume and the wrong place passed every test. Only recordings of the emulator's sound showed them.
