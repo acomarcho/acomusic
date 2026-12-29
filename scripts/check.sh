@@ -27,6 +27,7 @@ start Romanizer cargo test --locked --target-dir "$CARGO_TARGET_DIR/romanize" --
 # The UI cases tap by a real clock, so all compiling is over before they start.
 if cargo build --locked --manifest-path app/Cargo.toml && cargo test --no-run --locked --manifest-path app/Cargo.toml; then
     start UI python3 -E scripts/test_ui.py
+    start Updates python3 -E scripts/test_update.py
     start Rust cargo test --locked --manifest-path app/Cargo.toml
 else
     failed+=(Build)

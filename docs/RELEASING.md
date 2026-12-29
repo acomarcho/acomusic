@@ -6,6 +6,8 @@
 2. Tag it: `git tag v1.2.3 && git push origin v1.2.3`
 3. About 15 minutes later there is a draft under Releases with all downloads. Try them, then press Publish.
 
+Publishing also tells everyone's app. It reads `SHA256SUMS` of the newest release, takes the version from the file names in it, and offers the download that fits. So don't rename the downloads or leave that file out. A draft or a pre-release stays unseen. To take a bad release back, make it a pre-release: whoever didn't get it yet is offered nothing, and the others need a higher version.
+
 Nothing of yours is needed for it, no Mac and no Windows computer. `.github/workflows/release.yml` rents them from GitHub, which is free for a public repo. A pull request that changes the build makes the same files without a release, at the bottom of its workflow run.
 
 A fork needs a key of its own for Android, once. Android only updates an app when the new one has the same key, so keep a copy.
@@ -37,6 +39,10 @@ scripts/release.sh                         # everything this computer can make, 
 - To add a system: write `scripts/build-NAME.sh` that puts `acomusic-VERSION-NAME...` in `dist/`, add what it needs to `scripts/setup.sh`, and add a line to `matrix` in the workflow.
 
 The Mac and Windows apps aren't signed by Apple or Microsoft. That needs paid accounts, so both systems ask before the first start.
+
+## Trying an update before a release
+
+Test builds take a folder in place of GitHub: `ACOMUSIC_RELEASES=folder`, with a download in it, named as in a release with a higher version. `scripts/mac/update.txt` presses the button, restarts, and runs again in the new version. On Linux `scripts/test_update.py` does all of that by itself.
 
 ## Desktop test builds
 

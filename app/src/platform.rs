@@ -5,8 +5,8 @@
 
 use crate::{App, core::{Repeat, Song}, local::{Disk, Paths}, sound::Reader, tuned::{self, Run}};
 use bar::{Bar, NoBar};
-use rune::{AppHandle, MediaSource, PlayerState};
-use std::{ops::Deref, sync::Arc, time::Duration};
+use rune::{AppHandle, MediaSource, PlayerState, Tx};
+use std::{io, ops::Deref, path::Path, sync::Arc, time::Duration};
 
 // Which one this is.
 #[cfg(target_os = "macos")]
@@ -40,6 +40,8 @@ mod panel;
 // Phones have no Discord that listens.
 #[cfg(not(target_os = "android"))]
 pub mod discord;
+#[cfg(not(target_os = "android"))]
+mod swap;
 pub mod bar;
 
 /// Called when something happened to the sound, from any thread.
@@ -91,9 +93,36 @@ pub trait Platform: Sync {
     /// How to get at the folders of music on this device.
     fn disk(&self) -> &'static dyn Disk { &Paths }
 
+    /// How a new version of the app gets in the place of this one.
+    fn updates(&self) -> &'static dyn Updates { &Untouched }
+
     /// Lets `ask` talk to a server, with the certificates to trust. With none, the core looks them up itself. `None` when
     /// they weren't enough.
     fn ask_server(&self, ask: &dyn Fn(&[u8]) -> Option<Answer>) -> Option<Answer> { ask(&[]) }
+}
+
+pub trait Updates: Sync {
+    /// How the name of the download ends that fits this installation. `None` when the app can't change it, and then people
+    /// get the page with all downloads. May look at the disk.
+    fn kind(&self) -> Option<&'static str>;
+
+    /// Puts this download in place while the app runs, for the next start. Either all of it works or nothing changes.
+    /// `Interrupted` when someone said no. Takes seconds.
+    fn install(&self, file: &Path) -> io::Result<()>;
+
+    /// What someone should know while that happens, if anything.
+    fn note(&self) -> &'static str { "" }
+
+    /// Starts the new version after this one.
+    fn restart(&self, tx: &mut Tx) { tx.relaunch() }
+}
+
+/// For an installation that is someone else's to change.
+pub struct Untouched;
+
+impl Updates for Untouched {
+    fn kind(&self) -> Option<&'static str> { None }
+    fn install(&self, _: &Path) -> io::Result<()> { Err(io::ErrorKind::Unsupported.into()) }
 }
 
 pub trait Friends: Sync {

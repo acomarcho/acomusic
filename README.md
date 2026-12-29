@@ -20,6 +20,8 @@ Close the window and the music plays on, on a Mac and on Windows. A small icon i
 
 Press the arrow on a song or a whole album to have it offline, with its cover and lyrics. When the network goes away while a song plays, the music waits and goes on from the same spot.
 
+The app asks GitHub a few times a day whether there is a new version, and says so in the settings. One press there gets it, one more restarts. Nothing is downloaded without that press, and the settings have a switch to stop asking.
+
 On a computer, friends on Discord can see what you listen to: title, artist, cover and how far along the song is. This is off until you switch it on in the settings, and pausing takes it away.
 
 Changing phones? Export albums from the library, one, some or all, into a small JSON file, and import it on the other device. Albums that are there already are not doubled.
@@ -102,6 +104,7 @@ Before the first build in a new Linux checkout, `scripts/seed-linux.sh /path/to/
 ```sh
 (cd core && blood check && blood test)      # queue, albums, history, song files, saved YouTube replies
 cargo build --manifest-path app/Cargo.toml && scripts/test_ui.py    # taps through the real app
+scripts/test_update.py                       # the app replaces itself with a new version, on Linux
 scripts/test_mpris.py                        # Linux' media controls, with a desktop bus and a silent speaker of its own
 scripts/test_certs.py                        # an https server on this machine, with certificates the app holds
 scripts/shots.sh OUT_DIR 390x844             # a picture of every screen

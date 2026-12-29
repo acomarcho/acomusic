@@ -3,7 +3,7 @@
 //!
 //! `acomusic --drive SCRIPT --log FILE`, one command a line. See scripts/mac/*.txt.
 
-use crate::{App, Load, Page, Side, core::{self, Change, Kind, Repeat, Source}};
+use crate::{App, Load, Page, Side, core::{self, Change, Kind, Repeat, Source}, updates::{Step, VERSION}};
 use rune::{AppHandle, Tx};
 use std::{fs::File, io::Write, sync::{Arc, Mutex, atomic::{AtomicBool, Ordering::Relaxed}}, thread::sleep, time::{Duration, Instant}};
 
@@ -21,7 +21,7 @@ pub static CUT: AtomicBool = AtomicBool::new(false);
 
 /// What the script's thread needs to know about the app.
 #[derive(Default, Clone)]
-struct Seen { at: Option<usize>, playing: bool, loading: bool, waiting: bool, over: bool, pos: f64, lyrics: bool, roman: bool, found: bool, opened: bool, saved: bool, shown: bool, hidden: bool }
+struct Seen { at: Option<usize>, playing: bool, loading: bool, waiting: bool, over: bool, pos: f64, lyrics: bool, roman: bool, found: bool, opened: bool, saved: bool, shown: bool, hidden: bool, ready: bool }
 
 fn arg(name: &str) -> Option<String> {
     let args = rune::extra_args();
@@ -43,7 +43,10 @@ pub fn attach(app: rune::App<App>, handle: AppHandle<App>) -> rune::App<App> {
     // A script plays, skips and saves. Never with the library of whoever uses this computer.
     assert!(std::env::var_os("RUNE_DIRS_ROOT").is_some_and(|root| !root.is_empty()), "set RUNE_DIRS_ROOT to a folder for this run");
     let script = std::fs::read_to_string(script).expect("read the script");
-    let log = Arc::new(Mutex::new(File::create(arg("--log").expect("--log")).expect("create the log")));
+    // After an update the new version runs the same script, and goes on in the same log.
+    let again = std::env::var_os("RUNE_RELAUNCH_AFTER").is_some();
+    let log = File::options().create(true).write(true).append(again).truncate(!again).open(arg("--log").expect("--log"));
+    let log = Arc::new(Mutex::new(log.expect("create the log")));
     let mut started = false;
     app.on_ready(move |window| {
         if std::mem::replace(&mut started, true) { return }
@@ -103,6 +106,7 @@ fn look(s: &App) -> Seen {
         opened: s.opened().is_some_and(|x| !x.songs.is_empty()),
         over: p.at_end(), saved: !s.library.saved.is_empty() && s.library.saved.len() == s.library.kept.len(),
         shown: friends == Some(true), hidden: friends.is_none(),
+        ready: s.updates.newer.as_ref().is_some_and(|x| x.step == Step::Ready),
     }
 }
 
@@ -134,7 +138,7 @@ fn watch(handle: AppHandle<App>, seen: Arc<Mutex<Seen>>, note: impl Fn(&str) + C
 
 /// `playing N`: song N plays and its position moves. `still`: nothing plays. `waiting`: for more of a list. `lyrics`, `found`: they
 /// arrived. `roman`: the lyrics are there in Latin letters. `opened`: so did the songs of the page in view. `saved`: every song to keep is there. `over`: the queue played to its end.
-/// `shown`: Discord shows this song at this place. `hidden`: it shows nothing.
+/// `shown`: Discord shows this song at this place. `hidden`: it shows nothing. `ready`: a new version is in place.
 fn until(seen: &Mutex<Seen>, what: &str) -> Option<String> {
     let began = Instant::now();
     let limit = began + Duration::from_secs(match what { "over" | "saved" => 120, _ => 25 });
@@ -152,6 +156,7 @@ fn until(seen: &Mutex<Seen>, what: &str) -> Option<String> {
             _ if what == "roman" => s.roman,
             _ if what == "shown" => s.shown,
             _ if what == "hidden" => s.hidden,
+            _ if what == "ready" => s.ready,
             _ => unknown(what),
         };
         if done {
@@ -322,6 +327,11 @@ fn act(s: &mut App, tx: &mut Tx, app: &AppHandle<App>, window: Option<u32>, cmd:
         "knows" => note(&format!("the panel knows: {}", shot::knows())),
         // `discord on` and `off` is the switch, `start` and `quit` is Discord itself, `log` says what it saw.
         "discord" => friends::act(s, rest, note),
+        // A press on the row in the settings. The newest version has nothing to press, and ends the script.
+        "update" => {
+            note(&format!("this is {VERSION}, newer: {:?}", s.updates.newer.as_ref().map(|x| (&x.update.version, &x.step))));
+            if s.updates.newer.is_some() { s.press_update(tx) } else { tx.quit() }
+        }
         "network" => CUT.store(match rest { "off" => true, "on" => false, _ => unknown(rest) }, Relaxed),
         "close" => tx.close_window(),
         "menu" => note(&shot::menu().join(", ")),

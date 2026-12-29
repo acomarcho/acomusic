@@ -26,6 +26,7 @@ mod tray;
 mod tune;
 mod tuned;
 mod ui;
+mod updates;
 mod view;
 mod volume;
 mod words;
@@ -55,7 +56,6 @@ pub enum Page {
     /// Pick the albums to export.
     Export,
     History,
-    /// Where there is nothing to set, there is no way to it.
     Settings,
 }
 
@@ -157,6 +157,9 @@ pub struct App {
     pub volume: volume::Loudness,
     /// A short message that goes away by itself.
     pub notice: Option<(String, Instant)>,
+    /// Where a press on it leads.
+    pub leads: Option<Page>,
+    pub updates: updates::Updates,
     /// How many things lay over the page in the last frame.
     layers: usize,
     /// One of them was just closed, and until this second presses do nothing.
@@ -232,6 +235,8 @@ impl App {
             taken_out: Default::default(),
             drag: None,
             notice: None,
+            leads: None,
+            updates: Default::default(),
             layers: 0,
             closing: None,
             sure: false,
@@ -290,8 +295,24 @@ impl App {
 
     /// For what starts with a title, which keeps its small letter.
     fn say_as_is(&mut self, what: String) {
+        self.leads = None;
         self.notice = Some((what, Instant::now()));
         self.handle.wake();
+    }
+
+    /// A message that opens this page when it is pressed.
+    fn say_and_lead(&mut self, what: String, page: Page) {
+        self.say(what);
+        self.leads = Some(page);
+    }
+
+    /// The message was pressed.
+    pub fn press_notice(&mut self) {
+        self.notice = None;
+        if let Some(page) = self.leads.take() {
+            (self.open, self.sheet) = (false, Sheet::None);
+            self.go(page);
+        }
     }
 
     /// Takes the message away when its time is over. True when it did.
@@ -788,6 +809,8 @@ impl App {
 }
 
 pub fn start() {
+    // A new version is asked for this before it takes the place of the old one, so it surely starts here.
+    if std::env::args().nth(1).is_some_and(|x| x == "--version") { return println!("acomusic {}", updates::VERSION) }
     let system = System::default();
     if system.runs_already() { return }
     let spec = AppSpec {
@@ -802,6 +825,7 @@ pub fn start() {
     let handle = app.handle();
     let app = system.attach(app, &handle);
     tray::start(&handle);
+    updates::watch(handle.clone());
     #[cfg(feature = "drive")]
     let app = drive::attach(app, handle.clone());
     app.on_quit(|s: &mut App, _| s.save_volume()).init(move || App::new(handle, system)).run();

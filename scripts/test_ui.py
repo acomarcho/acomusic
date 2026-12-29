@@ -1103,6 +1103,19 @@ def discord_is_off_until_someone_switches_it_on():
         assert run("library", "nav-settings", *press).lib["discord"], press
         assert not run("library", "nav-settings", *press, *press).lib["discord"], press
 
+
+def new_versions_are_looked_for_until_someone_switches_that_off():
+    r = run("library", "nav-settings")
+    assert r.lib["updates"] and "acomusic " in r.words
+    assert not run("library", "nav-settings", "updates").lib["updates"]
+    assert run("library", "nav-settings", "updates", "updates").lib["updates"]
+
+
+def the_message_about_a_new_version_leads_to_it():
+    assert "Update to 9.9.9" in run("update-news", "notice-words").words
+    # Any other message only goes away.
+    assert "Check for updates" not in run("message", "notice-words").words
+
 # The long ones first, so none is left running alone at the end.
 CASES = [latin_letters_keep_the_place_in_the_song, japanese_waits_for_its_readings, latin_letters_only_where_there_is_something_to_write,
          a_folder_plays_and_nothing_of_it_is_exported, a_folder_shows_new_files, a_folder_leaves_the_library_and_its_files_stay,
@@ -1127,7 +1140,8 @@ CASES = [latin_letters_keep_the_place_in_the_song, japanese_waits_for_its_readin
          sliders_stop_at_semitones_and_twentieths, what_is_changed_shows_beside_the_artist, exact_values_can_be_typed_and_nonsense_changes_nothing,
          a_loop_is_set_by_ear_by_hand_and_by_typing, a_loop_always_makes_sense, a_loop_goes_with_its_song_or_when_it_is_off,
          the_volume_slider_comes_and_goes, the_volume_has_a_wheel_keys_and_mute,
-         small_steps_and_keys, back_to_normal_and_kept_for_the_next_song, discord_is_off_until_someone_switches_it_on]
+         small_steps_and_keys, back_to_normal_and_kept_for_the_next_song, discord_is_off_until_someone_switches_it_on,
+         new_versions_are_looked_for_until_someone_switches_that_off, the_message_about_a_new_version_leads_to_it]
 
 def check(case):
     began = time.monotonic()

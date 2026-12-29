@@ -1,7 +1,9 @@
 //! Windows. YouTube's files come in fragments, with an edit list and without an index of the fragments (`mfra`). In those
 //! Windows finds no sound, only the end, so its player can't play them (rune#12158).
 
-use super::{Friends, Habits, Platform, Playing, bar::{self, Bar, Edge, Icon, Menu}, discord::DISCORD, panel};
+mod update;
+
+use super::{Friends, Habits, Platform, Playing, Updates, bar::{self, Bar, Edge, Icon, Menu}, discord::DISCORD, panel};
 use crate::{App, tray};
 use rune::{AppHandle, SharedWindowSpec, WindowHandle, WindowOptions, raw_window_handle::RawWindowHandle};
 
@@ -11,6 +13,7 @@ impl Platform for Windows {
     fn runs_already(&self) -> bool { !rune::is_headless() && !rune::single_instance(if cfg!(feature = "drive") { "dev.acomusic.app.drive" } else { "dev.acomusic.app" }) }
 
     fn attach(&self, app: rune::App<App>, handle: &AppHandle<App>) -> rune::App<App> {
+        update::tidy();
         // The one Explorer shows for the exe, see build.rs.
         rune::set_app_icon_resource(1);
         let handle = handle.clone();
@@ -24,6 +27,8 @@ impl Platform for Windows {
     fn show_playing(&self, now: &Playing) { panel::show(now) }
 
     fn friends(&self) -> Option<&'static dyn Friends> { Some(&*DISCORD) }
+
+    fn updates(&self) -> &'static dyn Updates { &update::Program }
 
     fn bar(&self) -> &'static dyn Bar { &Windows }
 

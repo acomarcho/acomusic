@@ -318,16 +318,17 @@ fn a_phone_keeps_its_own_volume() {
     }
 }
 
-/// A phone has no Discord to talk to, so there is nothing to set and no way to an empty page.
+/// A phone has no Discord to talk to, so that isn't in its settings.
 #[test]
-fn settings_are_there_where_the_system_has_something_to_set() {
+fn settings_are_only_about_what_the_system_has() {
     let (_there, discord) = both();
-    for (friends, tab) in [(None, false), (Some(&*Box::leak(Box::new(discord)) as &dyn Friends), true)] {
-        let (s, _one, _) = with(Habits::default(), friends);
+    for (friends, there) in [(None, false), (Some(&*Box::leak(Box::new(discord)) as &dyn Friends), true)] {
+        let (mut s, _one, _) = with(Habits::default(), friends);
+        s.go(Page::Settings);
         let mut rt = rune::Runtime::new(s, view::root, (390.0, 780.0), rune::Env::new(true, 2.0));
         for _ in 0..5 { rt.frame(1.0 / 60.0); }
         let names = rt.accessibility_json().to_string();
-        assert!(names.contains("Library"));
-        assert_eq!(names.contains("Settings"), tab);
+        assert!(names.contains("Check for updates"));
+        assert_eq!(names.contains("Show on Discord"), there);
     }
 }

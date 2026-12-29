@@ -1,0 +1,137 @@
+/// Finds and gets new versions of the app. A release comes with `SHA256SUMS`, which lists its downloads. Their names have the
+/// version in them, so that one small file says all there is to know, also for releases from before the app looked for any.
+///
+/// `from` is the page of all releases. Putting the download in place is up to the app, as each system has its own way.
+namespace acomusic
+
+const SUMS: str = "SHA256SUMS"
+const UPDATE_PIECE: u64 = 1_048_576
+
+/// `sha256` is that of the download that fits, and empty when there is none. `news` is true the first time.
+@derive(std.Json, Eq, Show)
+pub struct Update { pub version: str, pub sha256: str = "", pub news: bool = false }
+
+@derive(Eq, Show)
+pub enum UpdateError {
+    Network
+    /// The release was taken back, or the file isn't the one that was promised.
+    Gone
+    Disk { full: bool }
+}
+
+/// A version that is newer than `have`, if there is one. `kind` is how the name of the download that fits ends, such as
+/// "mac.dmg", or empty.
+pub fn newer(dir: str, from: str, have: str, kind: str) -> Option<Update> needs { std.sys.Fs, http.Client } fails { UpdateError } {
+    let got = web("$from/latest/download/$SUMS", "")?
+    let sums = std.text.from_utf8_slice(got.body) ?? fail .Gone
+    let found: Option<Update> = .None
+    for line in sums.split("\n") {
+        // The checksum, two spaces, and the name.
+        let parts = line.split("  ")
+        if parts.len() != 2 || !parts[1].starts_with("acomusic-") { continue }
+        let version = parts[1].split("-")[1].clone()
+        if number_of(version).is_none() { continue }
+        let fits = !kind.is_empty() && parts[1] == file_name(version, kind)
+        if fits || found.is_none() { found = .Some(Update { version, sha256: if fits { parts[0].clone() } else { "" } }) }
+    }
+    let new = found ?? fail .Gone
+    let folder = std.path.join(dir, "update")
+    if !is_newer(new.version, have) {
+        // The last one is in place by now.
+        clear(folder, "")
+        return .None
+    }
+    let seen = std.path.join(dir, "update-seen")
+    new.news = (std.sys.Fs.read_text(seen) ?? "") != new.version
+    if new.news { std.sys.write_text(seen, new.version) ?? () }
+    clear(folder, file_name(new.version, kind))
+    .Some(new)
+}
+
+/// Gets the next piece of the download, and goes on where it stopped, also after the app was closed. Once `have` is `bytes`
+/// it is whole, and the one that was promised.
+pub fn get_update(dir: str, from: str, version: str, kind: str, sha256: str) -> Piece needs { std.sys.Fs, http.Client } fails { UpdateError } {
+    // It becomes part of a path.
+    if number_of(version).is_none() || kind.contains("/") { fail .Gone }
+    let name = file_name(version, kind)
+    let file = std.path.join(dir, "update/$name")
+    let half = "$file.part"
+    try {
+        std.sys.Fs.make_dir_all(std.path.join(dir, "update"))?
+        let part = std.sys.Fs.open(half, .ReadWriteCreate)?
+        defer std.sys.Fs.close_quiet(move part)
+        std.sys.Fs.lock(part, .Exclusive)?
+        // Looked at again each time, as anyone could have changed it since.
+        if exists(file) {
+            if is_file(file, sha256) {
+                std.sys.Fs.remove(half) ?? ()
+                let bytes = std.sys.Fs.stat(file)?.len
+                return Piece { file, have: bytes, bytes }
+            }
+            std.sys.Fs.remove(file)?
+        }
+        let have = std.sys.Fs.size(part)?
+        let bytes = match try web("$from/download/v$version/$name", "bytes=$have-${have + UPDATE_PIECE - 1}") {
+            .Ok(got) => {
+                let bytes = whole_size(got) ?? fail .Network
+                if got.body.is_empty() || have + got.body.len() > bytes { fail .Network }
+                have += std.sys.Fs.write_at(part, have, got.body)?
+                bytes
+            }
+            // Nothing comes after the last piece. The app ended before the file got its name.
+            .Err(.Gone) if have > 0 => have
+            .Err(e) => fail e
+        }
+        if have < bytes { return Piece { file, have, bytes } }
+        if !is_file(half, sha256) {
+            std.sys.Fs.truncate(part, 0)?
+            fail .Gone
+        }
+        std.sys.Fs.sync(part, .Ordered)?
+        std.sys.Fs.rename(half, file)?
+        Piece { file, have, bytes }
+    } catch {
+        std.sys.IoError { kind, .. } => fail .Disk { full: kind == .Other { code: 28 } }
+        _ => ?
+    }
+}
+
+fn file_name(version: str, kind: str) -> str { "acomusic-$version-$kind" }
+
+fn is_file(path: str, sha256: str) -> bool needs { std.sys.Fs } {
+    std.enc.hex_32(std.crypto.sha256(std.sys.Fs.read(path) ?? return false)) == sha256
+}
+
+/// Removes downloads of other versions.
+fn clear(folder: str, name: str) needs { std.sys.Fs } {
+    for f in std.sys.Fs.list(folder) ?? [] {
+        if name.is_empty() || !f.name.starts_with(name) { std.sys.Fs.remove(std.path.join(folder, f.name)) ?? () }
+    }
+}
+
+fn web(url: str, range: str) -> http.ClientResponse needs { http.Client } fails { UpdateError } {
+    let got = acomusic.yt.send(http.ClientRequest.get(url), range) ?? fail .Network
+    if got.status == 404 || got.status == 416 { fail .Gone }
+    if !got.is_ok() { fail .Network }
+    got
+}
+
+/// From "bytes 0-99/13241833".
+fn whole_size(got: http.ClientResponse) -> Option<u64> {
+    let parts = got.headers.get("content-range")?.split("/")
+    if parts.len() != 2 { return .None }
+    .Some(std.num.parse_u64(parts[1]) ?? return .None)
+}
+
+/// "1.2.3" as numbers.
+fn number_of(version: str) -> Option<Vec<u64>> {
+    let all: Vec<u64> = []
+    for part in version.split(".") { all.push(std.num.parse_u64(part) ?? return .None) }
+    if all.len() == 3 { .Some(all) } else { .None }
+}
+
+fn is_newer(new: str, have: str) -> bool {
+    let (new, have) = (number_of(new) ?? return false, number_of(have) ?? return false)
+    for i in 0..3 { if new[i] != have[i] { return new[i] > have[i] } }
+    false
+}

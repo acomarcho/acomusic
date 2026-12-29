@@ -1,6 +1,8 @@
-//! macOS: songs as playlists, the Now Playing panel, the menu bar, and the certificates of the Mac.
+//! macOS: songs as playlists, the Now Playing panel, the menu bar, the certificates of the Mac, and new versions.
 
-use super::{Answer, Friends, Platform, Playing, bar::{self, Bar, Icon, Menu, Screen}, certs::Certs, discord::DISCORD, panel, playlist};
+mod update;
+
+use super::{Answer, Friends, Platform, Playing, Updates, bar::{self, Bar, Icon, Menu, Screen}, certs::Certs, discord::DISCORD, panel, playlist};
 use crate::{App, core, sound::Reader};
 use rune::{AppHandle, MediaSource, SharedWindowSpec, WindowOptions};
 use std::sync::Arc;
@@ -33,6 +35,8 @@ impl Platform for Mac {
     fn show_playing(&self, now: &Playing) { panel::show(now) }
 
     fn friends(&self) -> Option<&'static dyn Friends> { Some(&*DISCORD) }
+
+    fn updates(&self) -> &'static dyn Updates { &update::Bundle }
 
     fn bar(&self) -> &'static dyn Bar { &Mac }
 

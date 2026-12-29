@@ -2,7 +2,6 @@ package dev.acomusic.app
 
 import android.app.Application
 import android.content.Intent
-import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import dev.rune.RuneActivity
@@ -27,13 +26,14 @@ class Now(line: String) {
 }
 
 class Screen : RuneActivity() {
-    override fun onCreate(state: Bundle?) {
-        super.onCreate(state)
+    override fun onResume() {
+        super.onResume()
         now = this
+        Updates.back(this)
     }
 
-    override fun onDestroy() {
-        super.onDestroy()
+    override fun onPause() {
+        super.onPause()
         if (now === this) now = null
     }
 

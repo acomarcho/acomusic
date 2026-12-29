@@ -157,6 +157,16 @@ test "Discord hears nothing until someone switches it on, and that stays" {
     }
 }
 
+test "new versions are looked for until someone switches that off" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
+        std.sys.Fs.make_dir_all("d")?
+        std.sys.write_text("d/library.json", r#"{"queue":{"songs":[],"at":null},"albums":[],"next_id":2}"#)?
+        assert call("d", r#"{"op":"load"}"#).contains(r#""updates":true"#)
+        assert call("d", r#"{"op":"set_updates","on":false}"#).contains("\"start\":false")
+        assert call("d", r#"{"op":"load"}"#).contains(r#""updates":false"#)
+    }
+}
+
 test "the volume stays in reach and is remembered" {
     provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
         std.sys.Fs.make_dir_all("d")?

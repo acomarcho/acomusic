@@ -2,8 +2,9 @@
 //! player.
 
 mod folders;
+mod update;
 
-use super::{Habits, Platform, Playing};
+use super::{Habits, Platform, Playing, Updates};
 use crate::{App, local::Disk, remote::Ask, tuned::Run};
 use rune::AppHandle;
 use rune_core::android_ffi::{JNIEnv, jboolean, jclass, jint, jlong, jobject, jstring};
@@ -33,6 +34,8 @@ impl Platform for Android {
     }
 
     fn disk(&self) -> &'static dyn Disk { &folders::Folders }
+
+    fn updates(&self) -> &'static dyn Updates { &update::Package }
 
     fn show_playing(&self, now: &Playing) {
         let ms = |secs: f64| (secs * 1000.0) as u64;

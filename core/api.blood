@@ -43,6 +43,8 @@ pub enum Request {
     SetTune { tune: Tune }
     /// Whether friends on Discord see what plays.
     SetDiscord { on: bool }
+    /// Whether the app looks for new versions of itself.
+    SetUpdates { on: bool }
     /// Whether lyrics are also written in Latin letters, for every song from now on.
     SetRoman { on: bool }
     SetVolume { volume: Volume }
@@ -80,6 +82,10 @@ pub enum Request {
     Lyrics { song: Song }
     /// Answers with the path of the file that says how Japanese is read, and with `get` gets it first if need be.
     Readings { get: bool = true }
+    /// Answers with an [[Update]], or null when `have` is the newest. See `updates.blood`.
+    Newer { from: str, have: str, kind: str }
+    /// Gets the next piece of it.
+    GetUpdate { from: str, version: str, kind: str, sha256: str }
 }
 
 /// `start` tells the player to begin the current song from the top. `saved` lists the kept songs that
@@ -96,6 +102,7 @@ pub enum ApiError {
     Store { why: StoreError }
     YouTube { why: acomusic.yt.Error }
     Song { why: SongError }
+    Update { why: UpdateError }
 }
 
 /// Answers `{"ok":..}` or `{"err":".."}`. Never traps on bad input. `"refused":true` says that trying
@@ -120,6 +127,11 @@ pub fn call(dir: str, body: str) -> str needs { std.sys.Fs, std.sys.Clock, http.
             .YouTube { why } => trouble(why)
         }
         ApiError.YouTube { why } => trouble(why)
+        ApiError.Update { why } => match why {
+            .Network => "{\"err\":\"can't reach GitHub\"}"
+            .Gone => "{\"err\":\"this version can't be had\",\"refused\":true}"
+            .Disk { full } => if full { "{\"err\":\"no space left\",\"full\":true}" } else { "{\"err\":\"can't save on this device\"}" }
+        }
     }
 }
 
@@ -159,6 +171,8 @@ fn handle(dir: str, move req: Request) -> str needs { std.sys.Fs, std.sys.Clock,
         .Save { song } => return std.json.encode(got(try save_song(dir, song))?)
         .Lyrics { song } => return std.json.encode(online(try lyrics(dir, song))?)
         .Readings { get } => return std.json.encode(got(try readings(dir, get))?)
+        .Newer { from, have, kind } => return std.json.encode(updated(try newer(dir, from, have, kind))?)
+        .GetUpdate { from, version, kind, sha256 } => return std.json.encode(updated(try get_update(dir, from, version, kind, sha256))?)
         _ => {}
     }
     match req {
@@ -203,6 +217,13 @@ fn got<T>(move r: Result<T, SongError>) -> T fails { ApiError } {
     }
 }
 
+fn updated<T>(move r: Result<T, UpdateError>) -> T fails { ApiError } {
+    match move r {
+        .Ok(v) => v
+        .Err(why) => fail .Update { why }
+    }
+}
+
 fn stored<T>(move r: Result<T, StoreError>) -> T fails { ApiError } {
     match move r {
         .Ok(v) => v
@@ -213,7 +234,7 @@ fn stored<T>(move r: Result<T, StoreError>) -> T fails { ApiError } {
 /// Changes the state and says whether the current song should start from the top.
 fn apply(mut s: State, move req: Request) -> bool fails { ApiError } {
     match move req {
-        .Load | .Played | .Missing | .Export { .. } | .History { .. } | .Search { .. } | .Open { .. } | .Rest { .. } | .More { .. } | .Fetch { .. } | .AskAgain | .Save { .. } | .Lyrics { .. } | .Readings { .. } => false
+        .Load | .Played | .Missing | .Export { .. } | .History { .. } | .Search { .. } | .Open { .. } | .Rest { .. } | .More { .. } | .Fetch { .. } | .AskAgain | .Save { .. } | .Lyrics { .. } | .Readings { .. } | .Newer { .. } | .GetUpdate { .. } => false
         .Play { songs, at } => s.queue.play(move songs, at, .None)
         .PlayList { list, at, mix } => {
             let (songs, rest) = match list {
@@ -307,6 +328,7 @@ fn apply(mut s: State, move req: Request) -> bool fails { ApiError } {
         .SetRepeat { mode } => { s.queue.repeat = mode; false }
         .SetTune { tune } => { s.tune = tune.within(); false }
         .SetDiscord { on } => { s.discord = on; false }
+        .SetUpdates { on } => { s.updates = on; false }
         .SetRoman { on } => { s.roman = on; false }
         .SetVolume { volume } => { s.volume = volume.within(); false }
         .CreateAlbum { title } => {

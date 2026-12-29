@@ -1,0 +1,149 @@
+namespace acomusic
+
+const RELEASES: str = "https://a.test/releases"
+const APP_BYTES: u64 = 2 * UPDATE_PIECE + 5000
+
+fn sha(bytes: Vec<u8>) -> str { std.enc.hex_32(std.crypto.sha256(bytes)) }
+
+fn put_sums(text: str) needs { http.ClientStubCtrl } {
+    http.ClientStubCtrl.clear_routes()
+    http.ClientStubCtrl.on_get("/releases/latest/download/SHA256SUMS", 200, text)
+}
+
+/// The list of a release, as `sha256sum` writes it.
+fn sums(version: str) -> str { "aa11  acomusic-$version-android.apk\nbb22  acomusic-$version-mac.dmg\ncc33  acomusic-$version-windows-setup.exe\n" }
+
+/// Answers for a part of the download as GitHub does. "bad" on the disk swaps in other bytes.
+layer Download: http.Client needs { http.Client, http.ClientStubCtrl, std.sys.Fs } {
+    fn open(req: http.ClientRequest) -> http.OpenedResponse fails { http.ClientError } {
+        if !req.url.contains("/releases/download/v0.5.0/acomusic-0.5.0-mac.dmg") { return http.Client.open(req)? }
+        let ends = (req.headers.get("range") ?? "bytes=0-0").split("=")[1].split("-")
+        let from = std.num.parse_u64(ends[0]) ?? 0
+        if from >= APP_BYTES {
+            http.ClientStubCtrl.add_route(http.StubRoute.ok(.Get, .Exact { path: "/past-the-end" }, 416, http.ClientHeaders.new(), []))
+            return http.Client.open(http.ClientRequest.get("https://a.test/past-the-end"))?
+        }
+        let to = std.num.min((std.num.parse_u64(ends[1]) ?? 0) + 1, APP_BYTES)
+        let path = "/piece/${http.ClientStubCtrl.requests().len()}"
+        let body = bytes_of(if exists("bad") { from + 1 } else { from }, if exists("bad") { to + 1 } else { to })
+        let headers = http.ClientHeaders.new()
+        headers.append("content-range", "bytes $from-${to - 1}/$APP_BYTES") ?? ()
+        http.ClientStubCtrl.add_route(http.StubRoute.ok(.Get, .Exact { path: path.clone() }, 206, move headers, move body))
+        http.Client.open(http.ClientRequest.get("https://a.test$path"))?
+    }
+    ..
+}
+
+test "only a newer version is offered, with the download that fits" {
+    provide { std.sys.MemFs, http.Client.Stub(.empty()) } {
+        std.sys.Fs.make_dir_all("d")?
+        for (new, have, offered) in [("0.5.0", "0.4.1", true), ("0.10.0", "0.9.9", true), ("1.0.0", "0.9.9", true), ("0.4.1", "0.4.1", false), ("0.4.0", "0.4.1", false), ("0.9.0", "0.10.0", false)] {
+            put_sums(sums(new))
+            let got = newer("d", RELEASES, have, "mac.dmg")?
+            assert got.is_some() == offered
+            if got is .Some(up) { assert up.version == new && up.sha256 == "bb22" }
+        }
+    }
+}
+
+test "a release without a fitting download is still news, once" {
+    provide { std.sys.MemFs, http.Client.Stub(.empty()) } {
+        std.sys.Fs.make_dir_all("d")?
+        put_sums(sums("0.5.0"))
+        assert newer("d", RELEASES, "0.4.1", "linux-riscv.tar.gz")? == .Some(Update { version: "0.5.0", news: true })
+        assert newer("d", RELEASES, "0.4.1", "")? == .Some(Update { version: "0.5.0", news: false })
+        put_sums(sums("0.6.0"))
+        assert newer("d", RELEASES, "0.4.1", "")? == .Some(Update { version: "0.6.0", news: true })
+    }
+}
+
+test "something else than the list is no version" {
+    provide { std.sys.MemFs, http.Client.Stub(.empty()) } {
+        std.sys.Fs.make_dir_all("d")?
+        for text in ["", "<html>log in</html>", "aa  other-9.9.9-mac.dmg", "aa  acomusic-9.9-mac.dmg", "aa  acomusic-../../9-mac.dmg", "aa  acomusic-"] {
+            put_sums(text)
+            assert (try newer("d", RELEASES, "0.4.1", "mac.dmg")).err() == .Some(.Gone)
+        }
+        http.ClientStubCtrl.clear_routes()
+        assert (try newer("d", RELEASES, "0.4.1", "mac.dmg")).is_err()
+    }
+}
+
+fn next(sha256: str) -> Piece needs { std.sys.Fs, http.Client } fails { UpdateError } { get_update("d", RELEASES, "0.5.0", "mac.dmg", sha256)? }
+
+test "a download comes in pieces, goes on where it stopped, and is checked at the end" {
+    provide { std.sys.MemFs, http.Client.Stub(.empty()), Download } {
+        std.sys.Fs.make_dir_all("d")?
+        let whole = bytes_of(0, APP_BYTES)
+        let sha256 = sha(whole.clone())
+        assert next(sha256)?.have == UPDATE_PIECE && next(sha256)?.have == 2 * UPDATE_PIECE
+        assert !exists("d/update/acomusic-0.5.0-mac.dmg")
+        assert next(sha256)? == Piece { file: "d/update/acomusic-0.5.0-mac.dmg", have: APP_BYTES, bytes: APP_BYTES }
+        assert std.sys.Fs.read("d/update/acomusic-0.5.0-mac.dmg")? == whole
+        // There already, so nobody is asked.
+        let asked = http.ClientStubCtrl.request_count()
+        assert next(sha256)?.have == APP_BYTES && http.ClientStubCtrl.request_count() == asked
+        assert std.sys.Fs.list("d/update")?.len() == 1
+        // Someone changed it since.
+        std.sys.write_text("d/update/acomusic-0.5.0-mac.dmg", "other")?
+        assert next(sha256)?.have == UPDATE_PIECE
+    }
+}
+
+test "a download that isn't the promised one is thrown away" {
+    provide { std.sys.MemFs, http.Client.Stub(.empty()), Download } {
+        std.sys.Fs.make_dir_all("d")?
+        let sha256 = sha(bytes_of(0, APP_BYTES))
+        let _ = next(sha256)?
+        std.sys.write_text("bad", "")?
+        let _ = next(sha256)?
+        assert (try next(sha256)).err() == .Some(.Gone)
+        assert !exists("d/update/acomusic-0.5.0-mac.dmg")
+        std.sys.Fs.remove("bad")?
+        for _ in 0..2 { let _ = next(sha256)? }
+        assert next(sha256)?.have == APP_BYTES
+    }
+}
+
+test "a download that has all its pieces but not its name yet is checked and gets it" {
+    provide { std.sys.MemFs, http.Client.Stub(.empty()), Download } {
+        std.sys.Fs.make_dir_all("d/update")?
+        let sha256 = sha(bytes_of(0, APP_BYTES))
+        let half = "d/update/acomusic-0.5.0-mac.dmg.part"
+        std.sys.Fs.write(half, bytes_of(0, APP_BYTES))?
+        assert next(sha256)? == Piece { file: "d/update/acomusic-0.5.0-mac.dmg", have: APP_BYTES, bytes: APP_BYTES }
+        assert !exists(half)
+        // Other bytes: the next try starts over.
+        std.sys.Fs.remove("d/update/acomusic-0.5.0-mac.dmg")?
+        std.sys.Fs.write(half, bytes_of(1, APP_BYTES + 1))?
+        assert (try next(sha256)).err() == .Some(.Gone)
+        assert next(sha256)?.have == UPDATE_PIECE
+    }
+}
+
+test "old downloads go, and no version leads out of the folder" {
+    provide { std.sys.MemFs, http.Client.Stub(.empty()) } {
+        std.sys.Fs.make_dir_all("d/update")?
+        for name in ["acomusic-0.4.9-mac.dmg", "acomusic-0.5.0-mac.dmg.part"] { std.sys.write_text("d/update/$name", "x")? }
+        put_sums(sums("0.5.0"))
+        let _ = newer("d", RELEASES, "0.4.1", "mac.dmg")?
+        assert [f.name.clone() for f in std.sys.Fs.list("d/update")?] == ["acomusic-0.5.0-mac.dmg.part"]
+        let _ = newer("d", RELEASES, "0.5.0", "mac.dmg")?
+        assert std.sys.Fs.list("d/update")?.is_empty()
+        for (version, kind) in [("../../x", "mac.dmg"), ("0.5.0", "/../../x")] {
+            assert (try get_update("d", RELEASES, version, kind, "aa")).err() == .Some(.Gone)
+        }
+    }
+}
+
+test "the app asks and hears it in its own words" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
+        std.sys.Fs.make_dir_all("d")?
+        let ask = r#"{"op":"newer","from":"https://a.test/releases","have":"0.4.1","kind":"mac.dmg"}"#
+        assert call("d", ask) == r#"{"err":"can't reach GitHub"}"#
+        put_sums(sums("0.5.0"))
+        assert call("d", ask) == r#"{"ok":{"version":"0.5.0","sha256":"bb22","news":true}}"#
+        put_sums(sums("0.4.1"))
+        assert call("d", ask) == r#"{"ok":null}"#
+    }
+}
