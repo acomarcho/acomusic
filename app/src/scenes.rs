@@ -165,6 +165,7 @@ fn roman(s: &mut App, words: fn(&Song) -> Result<core::Lyrics, core::Trouble>, r
     s.change(Change::Play { songs: songs(), at: 0 });
     (s.open, s.side, s.words.source) = (true, Side::Lyrics, words);
     s.roman.source = readings;
+    s.roman.ear = |_, _| Ok("nihongo no uta\nasu ni nareba kitto\nsora mo hareru darou".into());
     s.roman.patience = std::time::Duration::ZERO;
     s.change(Change::Roman(true));
 }

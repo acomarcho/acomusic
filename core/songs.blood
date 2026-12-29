@@ -233,7 +233,7 @@ fn save_extras(dir: str, song: Song) needs { std.sys.Fs, http.Client } fails { S
         }
     }
     let found = (try acomusic.yt.lyrics(song)).ok()
-    if found is .Some(l) { bring_readings(dir, l) }
+    if found is .Some(l) { bring_readings(dir, song, l) }
     std.sys.write_text(song_file(dir, song.id, "lyrics"), match found { .Some(l) => std.json.encode(l), .None => "" }) ?? ()
 }
 
@@ -252,6 +252,17 @@ pub fn lyrics(dir: str, song: Song) -> acomusic.yt.Lyrics needs { std.sys.Fs, ht
     found
 }
 
+/// How a song is sung, asked for once: that never changes, and VocaDB wants apps to remember what it said. With nothing
+/// there, someone may still type it, so the next time asks again.
+pub fn sung(dir: str, song: Song, words: Vec<str>) -> str needs { std.sys.Fs, http.Client } fails { acomusic.yt.Error } {
+    let path = song_file(dir, song.id, "sung")
+    let saved = std.sys.Fs.read_text(path) ?? ""
+    if !saved.is_empty() { return saved }
+    let typed = acomusic.yt.sung(song, words)?
+    if is_id(song.id) && !typed.is_empty() { std.sys.write_text(path, typed) ?? () }
+    typed
+}
+
 /// Deletes the files of a song that is no longer kept. One in use stays as a cached song.
 fn drop_files(dir: str, id: str) needs { std.sys.Fs } {
     if !is_id(id) { return }
@@ -261,7 +272,7 @@ fn drop_files(dir: str, id: str) needs { std.sys.Fs } {
             defer std.sys.Fs.close_quiet(move part)
             std.sys.Fs.lock(part, .ExclusiveNonBlocking)?
         }
-        for ending in ["part", "link", "m4a", "jpg", "lyrics"] { std.sys.Fs.remove(song_file(dir, id, ending)) ?? () }
+        for ending in ["part", "link", "m4a", "jpg", "lyrics", "sung"] { std.sys.Fs.remove(song_file(dir, id, ending)) ?? () }
     } catch { std.sys.IoError { .. } => () }
 }
 

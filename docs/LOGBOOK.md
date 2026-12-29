@@ -1212,3 +1212,40 @@ Where the app can't be changed, as in a package manager's folder or on the disk 
 - A Mac app in `/Applications` that macOS asks to approve first ("App Management"). If it says no, the press opens the page.
 - Windows with Smart App Control on, which blocks unsigned programs.
 - From 2027 Android wants developers to register, also for apps from outside a store. Without that, updates and new installs will need extra steps.
+
+# Kanji the way they are sung (2026-12-29)
+
+## Goal
+The Latin letters are what one hears. In アスノヨゾラ哨戒班 the app wrote "ashita yo" and "ika shiyō", and the singer sings "asu yo" and "dō shiyō".
+
+## What was wrong
+A dictionary gives one reading, made from newspapers. In printed lyrics that say how 明日 is read, "ashita" and "asu" are equally common (171 and 168, [Yao](https://shijieyao.github.io/files/ba_thesis.pdf)), and the sentence doesn't tell which.
+
+## How it works
+1. The lyrics are written with the dictionary, at once.
+2. `core/yt/vocadb.blood` asks VocaDB for the title. It takes the entry that shares a third of the lines and has a version in Latin letters, typed by someone.
+3. `app/romanize/src/sung.rs` lays each line along that text. The kana hold the place, and what is between them is how the kanji are sung. Only that is taken. A line that isn't found keeps the dictionary's readings.
+4. The answer is kept beside the song. The end of the lyrics says "Readings from VocaDB".
+
+Without an entry, 明日 is "ashita/asu". 如何 before し, す, も, か and や is "dō".
+
+## Looked at and left out
+- **LRCLIB in Latin letters**: 2 of 40 songs had that.
+- **The time a line takes**: one syllable is 0.17 s, and the same line differs by that much from one time to the next.
+- **Listening to the song**: possible, but the models are 100 MB and more, or not free to use, and none was tested on singing for this.
+- **A bigger dictionary or a language model**: 40 MB and more, and it still can't know 明日.
+- **UtaTen, NetEase, QQ Music, Musixmatch**: their terms forbid it or they want a key.
+
+## Results
+| | |
+|---|---|
+| Songs with an entry | 38 of 57 well known ones. Nearly all Vocaloid songs, about half of the others |
+| 28 songs it was made with | 94 of 1,418 lines changed |
+| 10 songs it had never seen | 54 of 446 lines changed |
+
+All changed lines were read, by comparing them with the words and not by ear. Most are clear corrections: 身体 "karada", 宇宙 "sora", 開かない "akanai", 皆 "minna". About ten are worse or odd: mistakes in what was typed ("attarui"), or a word the typed text leaves out.
+
+## Known gaps
+- VocaDB says its lyrics belong to their authors, as with every lyrics site. The app shows none of them, only its own letters with other readings. The text is kept on the device.
+- VocaDB asks apps not to send thousands of requests a day. Each person asks from their own address, once per song that has an entry.
+- Songs without an entry are as good as the dictionary.

@@ -647,6 +647,13 @@ pub fn lyrics(song: &Song) -> Result<Lyrics, Trouble> {
     call_online(req, read)
 }
 
+/// A Japanese song as someone heard it, in Latin letters, or nothing when nobody typed it. A saved one needs no network.
+pub fn sung(song: &Song, lyrics: &Lyrics) -> Result<String, Trouble> {
+    let words = Value::Array(lyrics.lines.iter().map(|l| Value::from(l.1.clone())).collect());
+    if !cover_file(&song.id).with_extension("sung").exists() { offline()? }
+    call_online(json!({ "op": "sung", "song": song.json(), "words": words }), |n| Some(n.as_str()?.to_owned()))
+}
+
 /// How Japanese is read. The core gets the file the first time.
 pub fn readings() -> Result<Readings, Trouble> {
     let file = call_online(json!({ "op": "readings", "get": offline().is_ok() }), |n| Some(PathBuf::from(n.as_str()?)))?;

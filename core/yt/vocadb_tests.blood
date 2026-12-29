@@ -1,0 +1,44 @@
+namespace acomusic.yt
+
+const SONG: acomusic.Song = acomusic.Song { id: "9RfVp-GhKfs", title: "明日の歌 - Asu no Uta", artist: "Someone", secs: 100, art: "" }
+
+fn entry(original: str, typed: str) -> str {
+    let typed = if typed.is_empty() { "" } else { ",{\"translationType\":\"Romanized\",\"cultureCodes\":[\"\"],\"value\":${std.json.encode(typed)}}" }
+    "{\"name\":\"明日の歌\",\"lyrics\":[{\"translationType\":\"Original\",\"cultureCodes\":[\"ja\"],\"value\":${std.json.encode(original)}}$typed]}"
+}
+
+fn answer(rows: Vec<str>) -> str needs { http.Client, http.ClientStubCtrl } {
+    http.ClientStubCtrl.on_get("/api/songs", 200, "{\"items\":[${std.text.join(rows, ",")}]}")
+    sung(SONG, ["明日になれば", "♪", "空も晴れる", "歩いて行こう"]) ?? "failed"
+}
+
+test "how a song is sung comes from the one with the same words" {
+    let ours = entry("明日になれば　空も晴れる\n歩いて行こう", "asu ni nareba")
+    let cases: Vec<(Vec<str>, str)> = [
+        ([ours.clone()], "asu ni nareba"),
+        // Another song by that name, and one that only shares a little.
+        ([entry("雨が降る", "ame ga furu"), ours.clone()], "asu ni nareba"),
+        ([entry("雨が降る", "ame ga furu")], ""),
+        // Nobody typed it, or only for another entry of the same song.
+        ([entry("明日になれば", "")], ""),
+        ([entry("明日になれば\n空も晴れる", ""), entry("明日になれば", "asu")], "asu"),
+        ([], ""),
+    ]
+    for (rows, want) in cases {
+        provide { http.Client.Stub(.empty()) } {
+            assert answer(rows) == want
+            // It is asked by its Japanese name, and told who asks.
+            let asked = http.ClientStubCtrl.requests()
+            assert asked.len() == 1 && asked[0].url.ends_with("query=%E6%98%8E%E6%97%A5%E3%81%AE%E6%AD%8C")
+        }
+    }
+}
+
+test "an answer that isn't one is an error" {
+    for (status, body) in [(500u16, "{}"), (200, "<html>log in</html>")] {
+        provide { http.Client.Stub(.empty()) } {
+            http.ClientStubCtrl.on_get("/api/songs", status, body)
+            assert (try sung(SONG, ["明日"])).is_err()
+        }
+    }
+}

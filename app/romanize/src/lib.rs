@@ -8,8 +8,12 @@ mod chinese;
 mod cyrillic;
 mod japanese;
 mod korean;
+mod sung;
+
+use japanese::{Part, latin};
 
 pub use japanese::Readings;
+pub use sung::Sung;
 
 /// What a song is written in. A song can mix them, such as Korean with a line of Japanese.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -53,12 +57,13 @@ impl Scripts {
     /// Whether there is anything to write in Latin letters.
     pub fn any(&self) -> bool { *self != Scripts::default() }
 
-    /// Each line as it is sung, or nothing for one that is in Latin letters already. Japanese stays as it is without `readings`.
-    pub fn romanize<'a>(&self, lines: impl Iterator<Item = &'a str>, readings: Option<&Readings>) -> Vec<String> {
+    /// Each line as it is sung, or nothing for one that is in Latin letters already. Japanese stays as it is without
+    /// `readings`. With `sung`, its kanji are read the way someone heard them.
+    pub fn romanize<'a>(&self, lines: impl Iterator<Item = &'a str>, readings: Option<&Readings>, mut sung: Option<Sung>) -> Vec<String> {
         let pinyin = self.chinese.then(chinese::Pinyin::new);
         lines.map(|line| {
-            let mut out = Line::default();
-            let line = &if self.japanese { people(line) } else { line.to_owned() };
+            let line = &if self.japanese { as_said(line) } else { line.to_owned() };
+            let mut pieces = Vec::new();
             let mut rest = &line[..];
             while let Some(c) = rest.chars().next() {
                 let japanese = |s| matches!(s, Sort::Han | Sort::Kana) && self.japanese;
@@ -66,26 +71,55 @@ impl Scripts {
                 let same = |c: char| { let s = sort(c); s == first || japanese(s) && japanese(first) };
                 let (run, after) = rest.split_at(rest.find(|c| !same(c)).unwrap_or(rest.len()));
                 match first {
-                    s if japanese(s) => match readings { Some(r) => r.read(run, line[..line.len() - rest.len()].ends_with(char::is_numeric)).iter().for_each(|w| out.word(w)), None => out.plain(run) },
-                    Sort::Han => match &pinyin { Some(p) => p.read(run).for_each(|w| out.word(w)), None => out.plain(run) },
-                    Sort::Hangul if self.korean => out.word(&korean::read(run)),
-                    Sort::Cyrillic => match self.cyrillic { Some(l) => out.word(&l.read(run)), None => out.plain(run) },
-                    _ => out.plain(run),
+                    s if japanese(s) => match readings { Some(r) => pieces.extend(r.read(run, line[..line.len() - rest.len()].ends_with(char::is_numeric)).into_iter().map(Piece::Japanese)), None => pieces.push(Piece::Plain(run)) },
+                    Sort::Han => match &pinyin { Some(p) => pieces.extend(p.read(run).map(|w| Piece::Word(w.to_string()))), None => pieces.push(Piece::Plain(run)) },
+                    Sort::Hangul if self.korean => pieces.push(Piece::Word(korean::read(run))),
+                    Sort::Cyrillic => pieces.push(match self.cyrillic { Some(l) => Piece::Word(l.read(run)), None => Piece::Plain(run) }),
+                    _ => pieces.push(Piece::Plain(run)),
                 }
                 rest = after;
+            }
+            let heard = sung.as_mut().is_some_and(|s| s.correct(&mut pieces));
+            let mut out = Line::default();
+            for piece in &pieces {
+                match piece {
+                    Piece::Japanese(w) => out.word(&if heard { spell(w) } else { either(w) }),
+                    Piece::Word(w) => out.word(w),
+                    Piece::Plain(p) => out.plain(p),
+                }
             }
             out.done()
         }).collect()
     }
 }
 
-/// 1人 and 2人 are "hitori" and "futari", and only from three on is it the number and "nin".
-fn people(line: &str) -> String {
+/// What a line is made of.
+enum Piece<'a> {
+    Japanese(Vec<Part>),
+    /// Read in some other language.
+    Word(String),
+    Plain(&'a str),
+}
+
+fn spell(word: &[Part]) -> String { latin(&word.iter().map(|p| &*p.said).collect::<String>()) }
+
+/// The same for a word nobody heard. Songs have 明日 as "ashita" and as "asu" equally often, and nothing in the words
+/// tells which, so it says both.
+fn either(word: &[Part]) -> String {
+    let said = spell(word);
+    let asu: Vec<Part> = word.iter().map(|p| if p.kanji && p.said == "アシタ" { Part { said: "アス".into(), kanji: true } } else { p.clone() }).collect();
+    if asu == word { said } else { format!("{said}/{}", spell(&asu)) }
+}
+
+/// Words that the dictionary only gets right in kana or as a word. 1人 and 2人 are "hitori" and "futari", and only from
+/// three on is it the number and "nin". 如何 is "dō" before these, as in 如何しよう, and else "ikaga" or "ika".
+fn as_said(line: &str) -> String {
     let mut out = String::new();
     for c in line.chars() {
         let mut before = out.chars().rev();
         let number = match before.next() { Some('1' | '１') => '一', Some('2' | '２') => '二', _ => '\0' };
         if c == '人' && number != '\0' && !before.next().is_some_and(char::is_numeric) { out.pop(); out.push(number) }
+        if "しすもかや".contains(c) && out.ends_with("如何") { out.truncate(out.len() - "如何".len()); out.push_str("どう") }
         out.push(c);
     }
     out

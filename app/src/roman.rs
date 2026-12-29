@@ -1,7 +1,7 @@
 //! Lyrics in Latin letters under the original, for someone who can't read its script. See `romanize/` for how that is done.
 
 use crate::{App, core::{self, Lyrics, Song, Trouble}};
-use acomusic_romanize::{Readings, Scripts};
+use acomusic_romanize::{Readings, Scripts, Sung};
 use rune::{Latest, Tx, Waker};
 use std::{sync::Arc, time::{Duration, Instant}};
 
@@ -21,10 +21,19 @@ pub struct Roman {
     pub patience: Duration,
     /// Where the readings come from. Pictures and tests bring their own.
     pub source: fn() -> Result<Readings, Trouble>,
+    /// Asks for one song at a time, or a slow answer for each of a few songs in a row would hold up all lyrics.
+    listener: Latest<Heard>,
+    heard: Option<Heard>,
+    /// Where it comes from how a song is sung.
+    pub ear: fn(&Song, &Lyrics) -> Result<String, Trouble>,
 }
 
+/// A song in Latin letters by someone who heard it. Nothing when there is none.
+struct Heard { song: String, typed: String }
+
 /// One line for each of the lyrics, empty where there is nothing to add. With `trouble` the Japanese ones are missing.
-struct Written { song: String, lines: Vec<String>, trouble: Option<Trouble> }
+/// `heard`: with the readings of someone who heard it.
+struct Written { song: String, lines: Vec<String>, trouble: Option<Trouble>, heard: bool }
 
 pub fn scripts(lyrics: &Lyrics) -> Scripts { Scripts::of(lyrics.lines.iter().map(|l| &*l.1)) }
 
@@ -32,15 +41,34 @@ impl Roman {
     /// `waker` makes a frame, for the lines to be picked up.
     pub fn new(waker: Waker) -> Roman {
         Roman {
-            writer: Latest::new(waker.clone()), written: None, finder: Latest::new(waker), readings: None,
+            writer: Latest::new(waker.clone()), written: None, finder: Latest::new(waker.clone()), readings: None,
             since: None, slow: false, patience: Duration::from_secs(1), source: core::readings,
+            listener: Latest::new(waker), heard: None, ear: core::sung,
         }
+    }
+
+    /// Asks how the song in view is sung. It is written without that first, and again when the answer is there.
+    fn listen(&mut self, wanted: Option<(&Song, &Lyrics)>) {
+        if let Some(heard) = self.listener.take() { self.heard = Some(heard) }
+        let Some((song, lyrics)) = wanted.filter(|(song, lyrics)| !self.listener.is_busy() && self.typed(song).is_none() && scripts(lyrics).japanese) else { return };
+        let ear = self.ear;
+        // Without an answer the dictionary has to do.
+        self.listener.request((song.clone(), lyrics.clone()), move |(song, lyrics)| Heard { typed: ear(&song, &lyrics).unwrap_or_default(), song: song.id });
+    }
+
+    /// How this song is sung. `None` before anyone was asked.
+    fn typed(&self, song: &Song) -> Option<&str> { self.heard.as_ref().filter(|h| h.song == song.id).map(|h| &*h.typed) }
+
+    /// Whether there is nothing left to do for this song.
+    fn done(&self, song: &Song) -> bool {
+        self.of(song).is_some_and(|w| w.heard || w.trouble.is_some() || self.typed(song).is_none_or(str::is_empty))
     }
 
     /// Call before each frame with the lyrics to write, if any. True when something came in.
     fn follow(&mut self, wanted: Option<(&Song, &Lyrics)>, tx: &mut Tx) -> bool {
+        self.listen(wanted);
         let was = self.slow;
-        let Some((song, lyrics)) = wanted.filter(|(song, _)| self.of(song).is_none()) else {
+        let Some((song, lyrics)) = wanted.filter(|(song, _)| !self.done(song)) else {
             // Nobody waits any more. Lines on their way may still land, for when someone comes back to them. The readings
             // are on the disk by then, and why they didn't come may no longer be true.
             if self.finder.take().is_some() { self.finder.cancel() }
@@ -64,9 +92,10 @@ impl Roman {
         }
         (self.since, self.slow) = (None, false);
         let (lyrics, readings) = (lyrics.clone(), self.readings.clone().filter(|_| scripts.japanese));
-        self.writer.request_if_changed(&song.id, move |song| {
+        let typed = self.typed(song).filter(|t| !t.is_empty()).map(str::to_owned);
+        self.writer.request_if_changed(&(song.id.clone(), typed.is_some()), move |(song, heard)| {
             let (readings, trouble) = match readings { None => (None, None), Some(Ok(r)) => (Some(r), None), Some(Err(t)) => (None, Some(t)) };
-            Written { song, lines: scripts.romanize(lyrics.lines.iter().map(|l| &*l.1), readings.as_deref()), trouble }
+            Written { song, lines: scripts.romanize(lyrics.lines.iter().map(|l| &*l.1), readings.as_deref(), typed.as_deref().map(Sung::new)), trouble, heard }
         });
         let written = self.writer.take();
         let news = written.is_some();
@@ -81,6 +110,9 @@ impl Roman {
 
     /// Why the Japanese ones are missing.
     pub fn trouble(&self, song: &Song) -> Option<&Trouble> { self.of(song)?.trouble.as_ref() }
+
+    /// Whether someone who heard this song says how it is read.
+    pub fn heard(&self, song: &Song) -> bool { self.of(song).is_some_and(|w| w.heard && w.trouble.is_none()) }
 
     /// Forgets what was written, for lyrics that are new.
     pub fn forget(&mut self) {

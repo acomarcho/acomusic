@@ -63,6 +63,8 @@ Files live in `dir/songs`: `ID.part` while a song grows, `ID.m4a` when it is who
 
 `readings` answers the path of `dir/japanese-1.bin`, which says how Japanese words are read, and gets it from this repo first when it isn't there. With `get` false it only looks. The file is checked against a SHA-256 in `core/readings.blood` before it is saved. A Japanese song that is kept brings it along. `app/romanize/` reads it.
 
+`sung {song, words}` answers a Japanese song in Latin letters as someone at VocaDB typed it, or `""`. `words` are the lines of its lyrics, and a third of them have to be the same there. The answer is kept in `dir/songs/ID.sung`, and a song that is kept brings it along. `app/romanize/` takes only the readings of the kanji from it.
+
 `"refused":true` on an error means YouTube won't play the song at all, `"full":true` that the disk is full.
 
 `"soon":true` on a `fetch` asks for a small piece, for when someone waits for sound.

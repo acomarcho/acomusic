@@ -20,13 +20,13 @@ const WAIT_AGAIN: http.ClientTimeout = http.ClientTimeout { connect_ms: 8000, he
 /// For something that is nice to have, while something else could be shown already.
 const WAIT_LITTLE: http.ClientTimeout = http.ClientTimeout { connect_ms: 3000, headers_ms: 3000, idle_ms: 3000 }
 
-/// LRCLIB lets apps that say their name ask more often.
+/// LRCLIB lets apps that say their name ask more often, and VocaDB wants to know who asks.
 const APP: str = "acomusic (https://github.com/acomarcho/acomusic)"
 
 /// Sends as a browser and follows redirects, which audio links sometimes need. `range` can be "".
 fn send(move req: http.ClientRequest, range: str, hurry: bool = false) -> http.ClientResponse needs { http.Client } fails { Error } {
     try {
-        let agent = if req.url.starts_with(LRCLIB_API) { APP } else { AGENT }
+        let agent = if req.url.starts_with(LRCLIB_API) || req.url.starts_with(VOCADB_API) { APP } else { AGENT }
         let r = req.with_timeout(if hurry { WAIT_LITTLE } else { WAIT }).with_header("user-agent", agent)?
         if !range.is_empty() { r = r.with_header("range", range)? }
         let first = try http.execute_with_redirects(r.clone(), http.RedirectConfig {})

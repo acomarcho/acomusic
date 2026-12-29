@@ -53,6 +53,8 @@ fn asked_when_kept(line: str) -> u64 needs { std.sys.Fs, std.sys.Clock } fails {
         http.ClientStubCtrl.on_get("/cover", 200, "a picture")
         let _ = call("d", "{\"op\":\"keep\",\"songs\":[${json(ID)}]}")
         for _ in 0..6 { let _ = call("d", "{\"op\":\"save\",\"song\":${json(ID)}}") }
+        // How it is sung is asked along with them.
+        assert http.ClientStubCtrl.requests().any({ r => r.url.starts_with("https://vocadb.net/") }) == has_kana(line)
         // It is there with its lyrics either way.
         assert (std.sys.Fs.read_text("d/songs/$ID.lyrics") ?? "").contains(line)
         http.ClientStubCtrl.requests().filter({ r => r.url == READINGS_URL }).len()
@@ -62,4 +64,18 @@ fn asked_when_kept(line: str) -> u64 needs { std.sys.Fs, std.sys.Clock } fails {
 test "a Japanese song that is kept brings the readings along" {
     provide { std.sys.MemFs, std.sys.Clock.Test } { assert asked_when_kept("今日は")? == 1 }
     provide { std.sys.MemFs, std.sys.Clock.Test } { assert asked_when_kept("오늘은")? == 0 }
+}
+
+test "how a song is sung is asked once, and again while nobody typed it" {
+    let ask = "{\"op\":\"sung\",\"song\":${json(ID)},\"words\":[\"今日は\"]}"
+    let typed = r#"{"items":[{"lyrics":[{"translationType":"Original","value":"今日は"},{"translationType":"Romanized","value":"kyou wa"}]}]}"#
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        std.sys.Fs.make_dir_all("d/songs")?
+        for (body, want) in [(r#"{"items":[]}"#, "{\"ok\":\"\"}"), (typed, "{\"ok\":\"kyou wa\"}"), ("broken", "{\"ok\":\"kyou wa\"}")] {
+            provide { http.Client.Stub(.empty()) } {
+                http.ClientStubCtrl.on_get("/api/songs", 200, body)
+                assert call("d", ask) == want
+            }
+        }
+    }
 }
