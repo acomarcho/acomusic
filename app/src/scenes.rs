@@ -3,7 +3,7 @@
 //! Everything else goes through the same core calls as the app. The Mac's test builds can show them too,
 //! see `scene` in drive.rs. Left out of shipped builds.
 
-use crate::{App, Load, Page, Sheet, Side, core::{self, Change, Found, Kind, Link, Opened, Song, Source}, found::Visit, library::Inside};
+use crate::{App, Load, Page, Sheet, Side, core::{self, Change, Found, Kind, Link, Opened, Song, Source}, found::Visit, library::Inside, updates::{Newer, Step}};
 #[cfg(feature = "dev")]
 use std::io::Write;
 
@@ -199,6 +199,14 @@ fn files() -> Vec<Song> {
     songs
 }
 
+fn newer() -> core::Update { core::Update { version: "9.9.9".into(), sha256: "aa".into(), news: true } }
+
+fn update(s: &mut App, step: Step) {
+    playing(s);
+    s.go(Page::Settings);
+    s.updates.newer = Some(Newer { update: newer(), step });
+}
+
 /// A loop around where the music is.
 fn looped(s: &mut App, semitones: i64, percent: i64) {
     tune(s, semitones, percent);
@@ -389,6 +397,16 @@ pub const ALL: &[(&str, fn(&mut App))] = &[
         playing(s);
         s.change(Change::Discord(true));
         s.go(Page::Settings);
+    }),
+    ("update", |s| update(s, Step::Found)),
+    ("update-coming", |s| update(s, Step::Coming(0.43))),
+    ("update-placing", |s| update(s, Step::Placing)),
+    ("update-ready", |s| update(s, Step::Ready)),
+    ("update-failed", |s| update(s, Step::Failed("can't reach GitHub".into()))),
+    ("update-page", |s| update(s, Step::Page)),
+    ("update-news", |s| {
+        playing(s);
+        s.found_update(Some(newer()));
     }),
     ("add", |s| {
         playing(s);

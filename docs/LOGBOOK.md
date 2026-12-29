@@ -1170,3 +1170,41 @@ Shared code never asks which system it runs on. It says what it wants, and what 
 - Two worktrees with one `CARGO_TARGET_DIR` can mix up their build scripts: the older one was built with the other's, without an error. Give each its own.
 - `nonactivating_panel` is one of Rune's options for the Mac, but it also tells Windows which windows a second start may bring back. In the first try it was only in the Mac's file. Then a second start on Windows closed the panel and left the app without any window (rune#13328). Only running the real thing twice showed that.
 - On a locked Windows computer no menu opens and pictures of the screen show the lock screen.
+
+# Updates (2026-12-29)
+
+## Goal
+The app says when there is a new version, and installs it with one press on every system.
+
+## How it works
+1. `core/updates.blood` gets `SHA256SUMS` of the newest release. The names in it have the version, so older releases work too and there is no limit on asking, unlike GitHub's API (60 an hour for each address).
+2. A press gets the download in pieces of 1 MB. It goes on where it stopped. The checksum has to be right.
+3. `Platform::updates` puts it in place while the music goes on. The next start is the new version.
+
+| System | How | Tried |
+|---|---|---|
+| Linux | The new program is renamed over the old one. The icon and menu entry stay | `scripts/test_update.py` |
+| Mac | The new app is copied out of the image next to the old one, and both change places in one step | Real app, 0.4.1 to a made-up 9.9.9 |
+| Windows, one file | The running exe is renamed, the new one gets its name. The next start removes the old one | Real app |
+| Windows, installed | The running exe is renamed, then the installer runs with `/S` | Real app |
+| Android | `PackageInstaller`. Android checks the key, may ask first, and closes the app | Emulator, Android 15 |
+
+Where the app can't be changed, as in a package manager's folder or on the disk image, a press opens the page of the release instead. The same when installing fails: the old version stays.
+
+## Decisions
+- **Rune's own updater stays out.** It replaces the whole folder the app is in, which would be `~/.local` or Downloads here, needs other files in each release, and has no Android.
+- **A new program must start before it gets the place of the old one**, with `--version`. That catches one that needs a newer system.
+- **No signature of our own.** Https and the checksum say that the file is what GitHub has, which is what someone gets who downloads by hand. A key in GitHub's secrets would fall with the account it should protect against. One that is kept off GitHub would help, at the price of a step by hand in each release. On Android the app's key does this already.
+- **Nothing is downloaded without a press.** Some have slow or paid networks.
+
+## Lessons
+- Linux and Windows don't let anyone write to a running program, but renaming works everywhere.
+- After the rename Linux no longer knows the running program by its old name, so Rune's `relaunch` would not start the new one. The app remembers its place at the start.
+- Windows doesn't warn about a new exe that the app got by itself. The warning is for files from a browser.
+- Blood's client takes only https and public addresses, so a server on this computer can't stand in for GitHub. The core's tests have made-up answers, and `cargo test --lib -- --ignored github` asks the real one.
+- When a new version is installed on Windows but doesn't start, the old one comes back, but Windows' list of apps shows the new number until the next update.
+
+## Not tried
+- A Mac app in `/Applications` that macOS asks to approve first ("App Management"). If it says no, the press opens the page.
+- Windows with Smart App Control on, which blocks unsigned programs.
+- From 2027 Android wants developers to register, also for apps from outside a store. Without that, updates and new installs will need extra steps.

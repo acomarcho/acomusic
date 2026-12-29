@@ -19,7 +19,7 @@ static DESK: Mutex<Desk> = Mutex::new(Desk { last: 0, jobs: VecDeque::new(), wai
 static JOBS: Condvar = Condvar::new();
 
 /// Has `Folders.kt` do something. The answer comes later.
-fn ask(what: &str, place: &str, key: &str) -> mpsc::Receiver<Answer> {
+pub fn ask(what: &str, place: &str, key: &str) -> mpsc::Receiver<Answer> {
     let (tell, told) = mpsc::channel();
     let mut desk = DESK.lock().unwrap();
     desk.last += 1;

@@ -36,6 +36,8 @@ object Folders {
                         file = app.contentResolver.openFileDescriptor(uri, "r")?.detachFd() ?: -1
                         ""
                     }
+                    // `Installed` answers.
+                    "install" -> { Updates.install(app, place, id.toInt()); continue }
                     else -> { app.contentResolver.releasePersistableUriPermission(Uri.parse(place), READ); "" }
                 }
             // The folder is gone, or on a card that isn't there. Each app that has files says so in its own way.
@@ -89,7 +91,7 @@ object Folders {
     /** Waits for something to do. */
     @JvmStatic private external fun next(): String
     /** `file` is an open one, and without `words` it didn't work. */
-    @JvmStatic private external fun answer(id: Int, file: Int, words: String?)
+    @JvmStatic external fun answer(id: Int, file: Int, words: String?)
     /** Someone chose this folder. Without one, it can't be opened. */
     @JvmStatic private external fun chose(place: String?, name: String?)
 }

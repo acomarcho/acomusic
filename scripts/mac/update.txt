@@ -1,0 +1,7 @@
+# Gets a new version, which then runs this script too. The new one finds nothing newer and quits. Needs ACOMUSIC_RELEASES.
+page settings
+wait 2
+update
+until ready
+update
+wait 20

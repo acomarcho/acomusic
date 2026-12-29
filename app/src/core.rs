@@ -164,6 +164,8 @@ pub struct Library {
     pub tune: Tune,
     /// Friends on Discord see what plays.
     pub discord: bool,
+    /// The app looks for new versions of itself.
+    pub updates: bool,
     /// Lyrics are also written in Latin letters.
     pub roman: bool,
     pub volume: Volume,
@@ -415,6 +417,7 @@ pub enum Change {
     /// The core moves values that are out of reach to the nearest one.
     Tune(Tune),
     Discord(bool),
+    Updates(bool),
     /// Whether lyrics are also written in Latin letters.
     Roman(bool),
     Volume(Volume),
@@ -479,6 +482,7 @@ impl Change {
             }
             Change::Tune(t) => json!({ "op": "set_tune", "tune": json!({ "semitones": t.semitones, "percent": t.percent }) }),
             Change::Discord(on) => json!({ "op": "set_discord", "on": *on }),
+            Change::Updates(on) => json!({ "op": "set_updates", "on": *on }),
             Change::Roman(on) => json!({ "op": "set_roman", "on": *on }),
             Change::Volume(v) => json!({ "op": "set_volume", "volume": json!({ "level": v.level, "muted": v.muted }) }),
             Change::CreateAlbum(title) => json!({ "op": "create_album", "title": title.as_str() }),
@@ -534,6 +538,7 @@ pub fn apply(change: &Change) -> Result<(Library, bool), Trouble> {
             volume: { let v = state.get("volume")?; Volume { level: v.get("level")?.as_i64()?, muted: yes(v, "muted") } },
             tune: { let t = state.get("tune")?; Tune { semitones: t.get("semitones")?.as_i64()?, percent: t.get("percent")?.as_i64()? } },
             discord: yes(state, "discord"),
+            updates: yes(state, "updates"),
             roman: yes(state, "roman"),
         };
         Some((library, start))
@@ -650,6 +655,31 @@ pub fn readings() -> Result<Readings, Trouble> {
         let _ = std::fs::remove_file(&file);
         "a saved file was damaged".into()
     })
+}
+
+/// A version of the app that is newer than the one that runs.
+#[derive(Clone, Default, PartialEq, Debug)]
+pub struct Update {
+    pub version: String,
+    /// Of the download that fits. Empty when there is none.
+    pub sha256: String,
+    /// Nobody was told about it yet.
+    pub news: bool,
+}
+
+/// Looks for one at `from`, the page of all releases. `kind` is how the name of the download that fits ends.
+pub fn newer(from: &str, have: &str, kind: &str) -> Result<Option<Update>, Trouble> {
+    offline()?;
+    call_online(json!({ "op": "newer", "from": from, "have": have, "kind": kind }), |n| {
+        if n.is_null() { return Some(None) }
+        Some(Some(Update { version: n.get("version")?.as_str()?.into(), sha256: text(n, "sha256"), news: yes(n, "news") }))
+    })
+}
+
+/// Gets the next piece of its download. The core checks the file once it is whole.
+pub fn get_update(from: &str, update: &Update, kind: &str) -> Result<Piece, Trouble> {
+    offline()?;
+    call_online(json!({ "op": "get_update", "from": from, "version": update.version.as_str(), "kind": kind, "sha256": update.sha256.as_str() }), read_piece)
 }
 
 #[cfg(test)]

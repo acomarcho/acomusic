@@ -105,7 +105,7 @@ fn notice(f: &Frame, words: &str, playing: bool, open: bool) -> El {
     place
         .child(row().key("notice-words").min_h(HIT).px(M).center_y().radius(RADIUS).fill(f.t.raised).border(1.0, f.t.line)
             // A press sends it away. Above the sheet too, so that neither closes the sheet nor picks what it covers.
-            .modal_exempt(true).on_press(|s: &mut App| s.notice = None)
+            .modal_exempt(true).on_press(|s: &mut App| s.press_notice())
             .py(S).child(text(words.to_owned()).font(SMALL).color(f.t.text).wrap().shrink().min_w(0.0)))
 }
 
@@ -119,11 +119,12 @@ fn nav(s: &App, f: &Frame) -> El {
         tab("nav-library", "Library", &icons::LIBRARY, Page::Library, matches!(s.page, Page::Library | Page::Album(_) | Page::Folder(_) | Page::Offline | Page::Export) || from(Page::Library)),
         tab("nav-history", "History", &icons::HISTORY, Page::History, s.page == Page::History),
     ];
-    let settings = settings::any(s).then(|| tab("nav-settings", "Settings", &icons::SETTINGS, Page::Settings, s.page == Page::Settings));
+    let settings = tab("nav-settings", "Settings", &icons::SETTINGS, Page::Settings, s.page == Page::Settings);
+    let settings = if s.updates.newer.is_some() { settings.child(dot(f.t)) } else { settings };
     if f.wide {
-        col().key("nav").w(HIT + M * 2.0).h_full().pt(L).pb(M).items_center().gap(S).children(tabs).child(el().grow(1.0)).children(settings)
+        col().key("nav").w(HIT + M * 2.0).h_full().pt(L).pb(M).items_center().gap(S).children(tabs).child(el().grow(1.0)).child(settings)
     } else {
-        row().key("nav").w_full().h(HIT + S * 2.0).px(XL).center_y().justify_between().children(tabs).children(settings)
+        row().key("nav").w_full().h(HIT + S * 2.0).px(XL).center_y().justify_between().children(tabs).child(settings)
     }
 }
 
