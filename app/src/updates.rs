@@ -107,8 +107,8 @@ fn settle(installed: io::Result<()>) -> Step {
 }
 
 impl Updates {
-    /// One comes, or is being put in place.
-    fn busy(&self) -> bool { self.newer.as_ref().is_some_and(|x| matches!(x.step, Step::Coming(_) | Step::Placing)) }
+    /// One comes, or is in place and waits for the next start. Until then there is no use in another.
+    fn busy(&self) -> bool { self.newer.as_ref().is_some_and(|x| matches!(x.step, Step::Coming(_) | Step::Placing | Step::Ready)) }
 }
 
 impl App {
@@ -125,7 +125,7 @@ impl App {
     pub fn found_update(&mut self, found: Option<Update>) {
         self.updates.looked = Some(Instant::now());
         // One on its way or in place stays, also when its release was taken back since.
-        if self.updates.busy() || self.updates.newer.as_ref().is_some_and(|x| x.step == Step::Ready) { return }
+        if self.updates.busy() { return }
         let Some(update) = found else { return self.updates.newer = None };
         if self.updates.newer.as_ref().is_some_and(|x| x.update.version == update.version) { return }
         if update.news { self.say_and_lead(format!("Version {} is available", update.version), Page::Settings) }

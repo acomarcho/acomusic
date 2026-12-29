@@ -76,6 +76,9 @@ SectionEnd
 Section "Uninstall"
   !insertmacro WaitUntilClosed
   Delete "$INSTDIR\acomusic.exe"
+  ; What an update left, which the next start would have removed.
+  Delete "$INSTDIR\acomusic.old.exe"
+  Delete "$INSTDIR\acomusic.new.exe"
   Delete "$INSTDIR\uninstall.exe"
   RMDir "$INSTDIR"
   Delete "$SMPROGRAMS\acomusic.lnk"
