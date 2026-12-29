@@ -106,10 +106,16 @@ fn settle(installed: io::Result<()>) -> Step {
     }
 }
 
+impl Updates {
+    /// One comes, or is being put in place.
+    fn busy(&self) -> bool { self.newer.as_ref().is_some_and(|x| matches!(x.step, Step::Coming(_) | Step::Placing)) }
+}
+
 impl App {
     /// Unless there was a look not long ago, or nobody wants that.
     fn look_for_update(&self) {
-        if !self.library.updates || self.updates.looked.is_some_and(|at| at.elapsed() < AGAIN) { return }
+        // A look removes the downloads of other versions than the newest, also one that is still coming.
+        if !self.library.updates || self.updates.busy() || self.updates.looked.is_some_and(|at| at.elapsed() < AGAIN) { return }
         let (how, handle) = (self.system.updates(), self.handle.clone());
         std::thread::spawn(move || {
             if let Ok(found) = (source().newer)(how.kind().unwrap_or("")) { handle.update(move |s, _| s.found_update(found)) }
@@ -118,9 +124,10 @@ impl App {
 
     pub fn found_update(&mut self, found: Option<Update>) {
         self.updates.looked = Some(Instant::now());
+        // One on its way or in place stays, also when its release was taken back since.
+        if self.updates.busy() || self.updates.newer.as_ref().is_some_and(|x| x.step == Step::Ready) { return }
         let Some(update) = found else { return self.updates.newer = None };
-        // The same one as before may be on its way, or in place.
-        if self.updates.newer.as_ref().is_some_and(|x| x.update.version == update.version || matches!(x.step, Step::Coming(_) | Step::Placing | Step::Ready)) { return }
+        if self.updates.newer.as_ref().is_some_and(|x| x.update.version == update.version) { return }
         if update.news { self.say_and_lead(format!("Version {} is available", update.version), Page::Settings) }
         let step = if update.sha256.is_empty() { Step::Page } else { Step::Found };
         self.updates.newer = Some(Newer { update, step });

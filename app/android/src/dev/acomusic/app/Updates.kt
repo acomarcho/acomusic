@@ -6,10 +6,33 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import java.io.File
 
 /** Hands a new version of the app to Android. It checks that the key is the same one, may ask someone, and ends the app. */
 object Updates {
+    /** Longer than Android takes to end the app once someone said yes. */
+    private const val YES = 10_000L
+    private var question: Intent? = null
+    private var asked = 0
+
+    /** Android asks someone. In the background its question would never show, so it is kept until they are back. */
+    fun ask(question: Intent, job: Int) {
+        asked = job
+        this.question = question
+        Screen.now?.let(::back)
+    }
+
+    /** The app is on screen. A question that was open is gone by now, and Android doesn't say when nobody answered it. */
+    fun back(screen: Screen) {
+        val job = asked
+        val open = question
+        question = null
+        if (open != null) screen.startActivity(open)
+        else if (job != 0) Handler(Looper.getMainLooper()).postDelayed({ Folders.answer(job, -1, "") }, YES)
+    }
+
     /** The answer comes to `Installed`, unless it worked: then nobody is left to hear it. */
     fun install(app: Context, path: String, job: Int) {
         val installer = app.packageManager.packageInstaller
@@ -38,8 +61,7 @@ class Installed : BroadcastReceiver() {
         when (val status = news.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {
                 @Suppress("DEPRECATION") val ask: Intent? = news.getParcelableExtra(Intent.EXTRA_INTENT)
-                val screen = Screen.now
-                if (ask != null && screen != null) screen.startActivity(ask) else Folders.answer(job, -1, "")
+                if (ask != null) Updates.ask(ask, job) else Folders.answer(job, -1, "")
             }
             PackageInstaller.STATUS_SUCCESS -> {}
             // Without words, someone said no.

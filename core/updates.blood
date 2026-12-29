@@ -71,10 +71,17 @@ pub fn get_update(dir: str, from: str, version: str, kind: str, sha256: str) -> 
             std.sys.Fs.remove(file)?
         }
         let have = std.sys.Fs.size(part)?
-        let got = web("$from/download/v$version/$name", "bytes=$have-${have + UPDATE_PIECE - 1}")?
-        let bytes = whole_size(got) ?? fail .Network
-        if got.body.is_empty() || have + got.body.len() > bytes { fail .Network }
-        have += std.sys.Fs.write_at(part, have, got.body)?
+        let bytes = match try web("$from/download/v$version/$name", "bytes=$have-${have + UPDATE_PIECE - 1}") {
+            .Ok(got) => {
+                let bytes = whole_size(got) ?? fail .Network
+                if got.body.is_empty() || have + got.body.len() > bytes { fail .Network }
+                have += std.sys.Fs.write_at(part, have, got.body)?
+                bytes
+            }
+            // Nothing comes after the last piece. The app ended before the file got its name.
+            .Err(.Gone) if have > 0 => have
+            .Err(e) => fail e
+        }
         if have < bytes { return Piece { file, have, bytes } }
         if !is_file(half, sha256) {
             std.sys.Fs.truncate(part, 0)?

@@ -1,11 +1,14 @@
 ; The Windows installer. Installs for one user, so it asks for no administrator. scripts/build-windows.sh runs it:
 ;   makensis -DVERSION=1.2.3 -DEXE=/path/acomusic.exe -DOUT=/path/setup.exe packaging/windows.nsi
-; `setup.exe /S` installs without a window. Albums and songs stay when acomusic is uninstalled.
+; `setup.exe /S` installs without a window. With /UPDATE too, which the running app uses, the program is put next to the old
+; one as acomusic.new.exe, and the app gives it its name. Albums and songs stay when acomusic is uninstalled.
 Unicode true
 SetCompressor /SOLID lzma
 ManifestDPIAware true
 RequestExecutionLevel user
 !include MUI2.nsh
+!include FileFunc.nsh
+!include LogicLib.nsh
 !define KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\acomusic"
 
 Name "acomusic"
@@ -44,9 +47,17 @@ VIAddVersionKey "LegalCopyright" "MIT license"
 !macroend
 
 Section
-  !insertmacro WaitUntilClosed
   SetOutPath "$INSTDIR"
-  File "/oname=acomusic.exe" "${EXE}"
+  ${GetParameters} $1
+  ClearErrors
+  ${GetOptions} $1 "/UPDATE" $2
+  ${If} ${Errors}
+    !insertmacro WaitUntilClosed
+    StrCpy $1 "acomusic.exe"
+  ${Else}
+    StrCpy $1 "acomusic.new.exe"
+  ${EndIf}
+  File "/oname=$1" "${EXE}"
   WriteUninstaller "$INSTDIR\uninstall.exe"
   CreateShortcut "$SMPROGRAMS\acomusic.lnk" "$INSTDIR\acomusic.exe"
   WriteRegStr HKCU "${KEY}" "DisplayName" "acomusic"

@@ -19,6 +19,10 @@ layer Download: http.Client needs { http.Client, http.ClientStubCtrl, std.sys.Fs
         if !req.url.contains("/releases/download/v0.5.0/acomusic-0.5.0-mac.dmg") { return http.Client.open(req)? }
         let ends = (req.headers.get("range") ?? "bytes=0-0").split("=")[1].split("-")
         let from = std.num.parse_u64(ends[0]) ?? 0
+        if from >= APP_BYTES {
+            http.ClientStubCtrl.add_route(http.StubRoute.ok(.Get, .Exact { path: "/past-the-end" }, 416, http.ClientHeaders.new(), []))
+            return http.Client.open(http.ClientRequest.get("https://a.test/past-the-end"))?
+        }
         let to = std.num.min((std.num.parse_u64(ends[1]) ?? 0) + 1, APP_BYTES)
         let path = "/piece/${http.ClientStubCtrl.requests().len()}"
         let body = bytes_of(if exists("bad") { from + 1 } else { from }, if exists("bad") { to + 1 } else { to })
@@ -98,6 +102,22 @@ test "a download that isn't the promised one is thrown away" {
         std.sys.Fs.remove("bad")?
         for _ in 0..2 { let _ = next(sha256)? }
         assert next(sha256)?.have == APP_BYTES
+    }
+}
+
+test "a download that has all its pieces but not its name yet is checked and gets it" {
+    provide { std.sys.MemFs, http.Client.Stub(.empty()), Download } {
+        std.sys.Fs.make_dir_all("d/update")?
+        let sha256 = sha(bytes_of(0, APP_BYTES))
+        let half = "d/update/acomusic-0.5.0-mac.dmg.part"
+        std.sys.Fs.write(half, bytes_of(0, APP_BYTES))?
+        assert next(sha256)? == Piece { file: "d/update/acomusic-0.5.0-mac.dmg", have: APP_BYTES, bytes: APP_BYTES }
+        assert !exists(half)
+        // Other bytes: the next try starts over.
+        std.sys.Fs.remove("d/update/acomusic-0.5.0-mac.dmg")?
+        std.sys.Fs.write(half, bytes_of(1, APP_BYTES + 1))?
+        assert (try next(sha256)).err() == .Some(.Gone)
+        assert next(sha256)?.have == UPDATE_PIECE
     }
 }
 

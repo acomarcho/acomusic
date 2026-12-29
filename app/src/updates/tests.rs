@@ -37,10 +37,15 @@ fn another_look_never_disturbs_one_on_its_way() {
             s.found_update(update(version, true));
             assert_eq!(*step(&s), at);
         }
+        // Its release was taken back.
+        s.found_update(None);
+        assert_eq!(*step(&s), at);
     }
     s.updates.newer.as_mut().unwrap().step = Step::Failed("can't reach GitHub".into());
     s.found_update(update("9.1.0", false));
     assert_eq!(*step(&s), Step::Found);
+    s.found_update(None);
+    assert!(s.updates.newer.is_none());
     // Nothing fits this system.
     s.found_update(Some(Update { version: "9.2.0".into(), ..Update::default() }));
     assert_eq!(*step(&s), Step::Page);

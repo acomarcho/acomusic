@@ -1186,7 +1186,7 @@ The app says when there is a new version, and installs it with one press on ever
 | Linux | The new program is renamed over the old one. The icon and menu entry stay | `scripts/test_update.py` |
 | Mac | The new app is copied out of the image next to the old one, and both change places in one step | Real app, 0.4.1 to a made-up 9.9.9 |
 | Windows, one file | The running exe is renamed, the new one gets its name. The next start removes the old one | Real app |
-| Windows, installed | The running exe is renamed, then the installer runs with `/S` | Real app |
+| Windows, installed | The installer runs with `/S /UPDATE` and puts the new exe next to the running one. Then as with one file | Real app |
 | Android | `PackageInstaller`. Android checks the key, may ask first, and closes the app | Emulator, Android 15 |
 
 Where the app can't be changed, as in a package manager's folder or on the disk image, a press opens the page of the release instead. The same when installing fails: the old version stays.
@@ -1202,9 +1202,13 @@ Where the app can't be changed, as in a package manager's folder or on the disk 
 - After the rename Linux no longer knows the running program by its old name, so Rune's `relaunch` would not start the new one. The app remembers its place at the start.
 - Windows doesn't warn about a new exe that the app got by itself. The warning is for files from a browser.
 - Blood's client takes only https and public addresses, so a server on this computer can't stand in for GitHub. The core's tests have made-up answers, and `cargo test --lib -- --ignored github` asks the real one.
-- When a new version is installed on Windows but doesn't start, the old one comes back, but Windows' list of apps shows the new number until the next update.
+- When a new version for Windows doesn't start, the old one stays, but Windows' list of apps shows the new number until the next update.
+- Android doesn't open a question while the app is in the background, and doesn't say so either. It is kept until someone is back.
+- Home and then the app's icon closes Android's question without an answer to anyone. So 10 seconds after someone is back without one, the row offers the update again.
+- The installer for Windows used to write over the program's own place. A power cut or a quit in those seconds could leave none. Now all that is slow happens next to it, and only two renames are left.
 
 ## Not tried
+- A power cut between those two renames. The program is then there as `acomusic.old.exe`.
 - A Mac app in `/Applications` that macOS asks to approve first ("App Management"). If it says no, the press opens the page.
 - Windows with Smart App Control on, which blocks unsigned programs.
 - From 2027 Android wants developers to register, also for apps from outside a store. Without that, updates and new installs will need extra steps.
