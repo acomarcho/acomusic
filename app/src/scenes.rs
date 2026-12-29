@@ -433,15 +433,12 @@ pub const ALL: &[(&str, fn(&mut App))] = &[
         s.side = Side::Queue;
     }),
     // The panel of the icon in the menu bar or the taskbar, taken with `WINDOW=tray`.
-    #[cfg(tray)]
     ("tray-empty", |s| crate::tray::toggle(s)),
-    #[cfg(tray)]
     ("tray", |s| {
         playing(s);
         s.seek(83.0);
         crate::tray::toggle(s);
     }),
-    #[cfg(tray)]
     ("tray-long", |s| {
         s.change(Change::Play { songs: vec![Song {
             title: "A title that goes on for far longer than the small panel has room for".into(), artist: "Someone with a long name & someone else with one".into(),
@@ -449,14 +446,12 @@ pub const ALL: &[(&str, fn(&mut App))] = &[
         }], at: 0 });
         crate::tray::toggle(s);
     }),
-    #[cfg(tray)]
     ("tray-failed", |s| {
         playing(s);
         s.playback.fail();
         s.say(DOWN.into());
         crate::tray::toggle(s);
     }),
-    #[cfg(tray)]
     ("tray-long-message", |s| {
         playing(s);
         s.say("YouTube is turning this network away, try again later".into());

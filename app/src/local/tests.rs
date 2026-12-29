@@ -1,5 +1,5 @@
 use super::*;
-use crate::{App, Page, core::Change, discord::tests::{both, playing, until}, library::Inside, platform::{Habits, News, Platform, Player}, sound::Reader, tests::{Alone, app_on}, tuned::Run};
+use crate::{App, Page, core::Change, library::Inside, platform::{Friends, Habits, News, Platform, Player, discord::tests::{both, playing, until}}, sound::Reader, tests::{Alone, app_on}, tuned::Run};
 use std::{sync::Mutex, time::{Duration, Instant}};
 
 /// A system whose folders are made up: files under other names than their keys, as on Android, and a list that changes.

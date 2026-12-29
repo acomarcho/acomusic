@@ -1,7 +1,7 @@
 //! The app on made-up systems, so what differs on a phone or on Windows is tested on any computer, without a sound.
 
 use super::{tests::{arrives, stocked_on}, *};
-use crate::{discord::tests::{both, until}, platform::{Habits, News, Platform, Player}, remote::Ask};
+use crate::{platform::{Friends, Habits, News, Platform, Player, discord::tests::{both, until}}, remote::Ask};
 use rune::PlayerState;
 use std::sync::{Arc, Mutex};
 
@@ -9,13 +9,14 @@ use std::sync::{Arc, Mutex};
 struct Seen { at: f64, plays: bool, told: Vec<(String, bool, f64)>, loaded: bool, next: bool, repeat: Repeat, pace: f64, loops: bool, volume: f32 }
 
 /// A system with these habits. Its player only does what it is told, and its time stands still.
-struct MadeUp { habits: Habits, seen: Arc<Mutex<Seen>>, volume: bool }
+struct MadeUp { habits: Habits, seen: Arc<Mutex<Seen>>, volume: bool, friends: Option<&'static dyn Friends> }
 
 impl Platform for MadeUp {
     fn player(&self, _: &Arc<sound::Reader>, _: News) -> Option<Box<dyn Player>> { Some(Box::new(Fake(self.seen.clone()))) }
     fn habits(&self) -> Habits { self.habits }
     fn has_volume(&self) -> bool { self.volume }
     fn speak(&self, _: Arc<tuned::Run>) {}
+    fn friends(&self) -> Option<&'static dyn Friends> { self.friends }
     fn show_playing(&self, now: &Playing) {
         let mut seen = self.seen.lock().unwrap();
         (seen.loaded, seen.next, seen.repeat, seen.pace, seen.loops) = (now.loaded, now.next, now.repeat, now.pace(), now.loops);
@@ -37,9 +38,11 @@ impl Player for Fake {
 }
 
 /// An app on such a system, with a song that is all here and on.
-fn on(habits: Habits) -> (App, tests::Alone, Arc<Mutex<Seen>>) {
+fn on(habits: Habits) -> (App, tests::Alone, Arc<Mutex<Seen>>) { with(habits, None) }
+
+fn with(habits: Habits, friends: Option<&'static dyn Friends>) -> (App, tests::Alone, Arc<Mutex<Seen>>) {
     let seen = Arc::new(Mutex::new(Seen::default()));
-    let (mut s, one) = stocked_on(System(Box::leak(Box::new(MadeUp { habits, seen: seen.clone(), volume: true }))));
+    let (mut s, one) = stocked_on(System(Box::leak(Box::new(MadeUp { habits, seen: seen.clone(), volume: true, friends }))));
     arrives(&mut s);
     s.toggle();
     (s, one, seen)
@@ -153,16 +156,15 @@ fn waiting_after_a_song_that_was_refused_counts_as_on_too() {
 
 #[test]
 fn friends_on_discord_see_what_plays_while_that_is_switched_on() {
-    let (mut s, _one, _) = on(Habits::default());
     let (there, discord) = both();
-    s.discord = discord;
+    let (mut s, _one, _) = with(Habits::default(), Some(Box::leak(Box::new(discord))));
     let title = s.song().unwrap().title.clone();
     s.follow_sound();
     std::thread::sleep(std::time::Duration::from_millis(1500));
     assert_eq!(there.seen().calls, 0);
     let shows = |what: &str| until(&there, 6, what, |seen| seen.profile.as_ref().is_some_and(|p| p.contains(&title)));
     let nothing = |what: &str| until(&there, 2, what, |seen| seen.profile.is_none());
-    s.set_discord(true);
+    s.set(Change::Discord(true));
     shows("switched on");
     s.toggle();
     s.follow_sound();
@@ -170,7 +172,7 @@ fn friends_on_discord_see_what_plays_while_that_is_switched_on() {
     s.toggle();
     s.follow_sound();
     shows("on again");
-    s.set_discord(false);
+    s.set(Change::Discord(false));
     assert_eq!(nothing("switched off").clears.len(), 2);
 }
 
@@ -305,7 +307,7 @@ fn the_volume_multiplies_with_every_fade_and_stays_for_the_next_song() {
 fn a_phone_keeps_its_own_volume() {
     let (mut s, _one, seen) = on(Habits::default());
     s.change(Change::Volume(core::Volume { level: 10, muted: true }));
-    let system = |has| System(Box::leak(Box::new(MadeUp { habits: Habits::default(), seen: seen.clone(), volume: has })));
+    let system = |has| System(Box::leak(Box::new(MadeUp { habits: Habits::default(), seen: seen.clone(), volume: has, friends: None })));
     for (has, volume) in [(true, 0.0), (false, 1.0)] {
         // Started again with the same data.
         let mut s = App::new(s.handle.clone(), system(has));
@@ -313,5 +315,19 @@ fn a_phone_keeps_its_own_volume() {
         s.change(Change::Play { songs: vec![song], at: 0 });
         arrives(&mut s);
         assert_eq!(seen.lock().unwrap().volume, volume);
+    }
+}
+
+/// A phone has no Discord to talk to, so there is nothing to set and no way to an empty page.
+#[test]
+fn settings_are_there_where_the_system_has_something_to_set() {
+    let (_there, discord) = both();
+    for (friends, tab) in [(None, false), (Some(&*Box::leak(Box::new(discord)) as &dyn Friends), true)] {
+        let (s, _one, _) = with(Habits::default(), friends);
+        let mut rt = rune::Runtime::new(s, view::root, (390.0, 780.0), rune::Env::new(true, 2.0));
+        for _ in 0..5 { rt.frame(1.0 / 60.0); }
+        let names = rt.accessibility_json().to_string();
+        assert!(names.contains("Library"));
+        assert_eq!(names.contains("Settings"), tab);
     }
 }

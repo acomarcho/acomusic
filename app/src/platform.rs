@@ -4,6 +4,7 @@
 //! one more pair of lines under "Which one this is". Tests hand the app a made-up one (see `player_tests.rs`).
 
 use crate::{App, core::{Repeat, Song}, local::{Disk, Paths}, sound::Reader, tuned::{self, Run}};
+use bar::{Bar, NoBar};
 use rune::{AppHandle, MediaSource, PlayerState};
 use std::{ops::Deref, sync::Arc, time::Duration};
 
@@ -36,6 +37,10 @@ mod playlist;
 mod cover;
 #[cfg(any(target_os = "macos", windows))]
 mod panel;
+// Phones have no Discord that listens.
+#[cfg(not(target_os = "android"))]
+pub mod discord;
+pub mod bar;
 
 /// Called when something happened to the sound, from any thread.
 pub type News = Arc<dyn Fn() + Send + Sync>;
@@ -43,6 +48,9 @@ pub type News = Arc<dyn Fn() + Send + Sync>;
 pub type Answer = Result<Vec<u8>, String>;
 
 pub trait Platform: Sync {
+    /// Another one is running already, and shows its window now.
+    fn runs_already(&self) -> bool { false }
+
     /// Called once before the first window: media keys, icons, and what else has to be ready early.
     fn attach(&self, app: rune::App<App>, _handle: &AppHandle<App>) -> rune::App<App> { app.media_keys() }
 
@@ -74,12 +82,23 @@ pub trait Platform: Sync {
     /// The same for how many songs are still to come for offline.
     fn show_saving(&self, _left: usize) {}
 
+    /// Where friends can see what plays, if there is such a place. Settings has a switch for it then.
+    fn friends(&self) -> Option<&'static dyn Friends> { None }
+
+    /// The bar the app has its icon in.
+    fn bar(&self) -> &'static dyn Bar { &NoBar }
+
     /// How to get at the folders of music on this device.
     fn disk(&self) -> &'static dyn Disk { &Paths }
 
     /// Lets `ask` talk to a server, with the certificates to trust. With none, the core looks them up itself. `None` when
     /// they weren't enough.
     fn ask_server(&self, ask: &dyn Fn(&[u8]) -> Option<Answer>) -> Option<Answer> { ask(&[]) }
+}
+
+pub trait Friends: Sync {
+    /// They see this from now on, or nothing.
+    fn show(&self, now: Option<&Playing>);
 }
 
 /// Anything that plays a song: the system's player, or ours.

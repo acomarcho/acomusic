@@ -1,19 +1,19 @@
 //! A stand-in for Discord in scripted runs, inside of the app's own process but behind a real socket or pipe.
 
-use crate::{App, discord::standin::Standin};
+use crate::{App, core::Change, platform::discord::{Wire, Wires, standin::Standin}};
 use std::{path::PathBuf, sync::Mutex, time::{SystemTime, UNIX_EPOCH}};
 
 static HERE: Mutex<Option<Standin>> = Mutex::new(None);
 
 /// Where it listens, and the only place where a scripted run looks for Discord.
 pub fn place() -> PathBuf {
-    if cfg!(windows) { format!(r"\\.\pipe\acomusic-{}", std::process::id()).into() } else { PathBuf::from(std::env::var_os("RUNE_DIRS_ROOT").unwrap_or_default()).join("discord") }
+    Wires.own_place(&PathBuf::from(std::env::var_os("RUNE_DIRS_ROOT").unwrap_or_default()), &format!("acomusic-{}", std::process::id()))
 }
 
 pub fn act(s: &mut App, what: &str, note: &dyn Fn(&str)) {
     let mut here = HERE.lock().unwrap();
     match what {
-        "on" | "off" => s.set_discord(what == "on"),
+        "on" | "off" => s.set(Change::Discord(what == "on")),
         "start" => *here = Some(Standin::start(place(), false)),
         "quit" => *here = None,
         "log" => {
