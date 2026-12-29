@@ -87,10 +87,15 @@ fn same_song(row: std.json.Value, song: acomusic.Song) -> bool {
 /// Whether a third of the known lines are among the others. Of 28 songs the right ones shared half or more, however they
 /// broke their lines, and wrong ones none.
 fn same_words(lines: Vec<Line>, known: Vec<Line>) -> bool {
-    let all = std.text.join([bare(l.text) for l in lines], "")
-    let telling = [bare(l.text) for l in known if l.text != "♪" && !bare(l.text).is_empty()]
-    telling.filter({ w => all.contains(w) }).len() * 3 >= telling.len()
+    let telling = telling([l.text.clone() for l in known])
+    shared(std.text.join([bare(l.text) for l in lines], ""), telling) * 3 >= telling.len()
 }
+
+/// The lines that say something about which song it is.
+fn telling(lines: Vec<str>) -> Vec<str> { [bare(l) for l in lines if l != "♪" && !bare(l).is_empty()] }
+
+/// How many of the lines are in there.
+fn shared(all: str, telling: Vec<str>) -> u64 { telling.filter({ w => all.contains(w) }).len() }
 
 /// What a title may be called elsewhere. "アイドル - Idol" goes by either. What is in brackets can be the title in another
 /// language or anything else, so by itself it doesn't make two songs the same.

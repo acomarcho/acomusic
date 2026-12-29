@@ -80,6 +80,8 @@ pub enum Request {
     /// One step of getting such a song. It is there when `have` reaches `bytes`.
     Save { song: Song }
     Lyrics { song: Song }
+    /// How a Japanese song is sung, in Latin letters. `words` are the lines of its lyrics.
+    Sung { song: Song, words: Vec<str> }
     /// Answers with the path of the file that says how Japanese is read, and with `get` gets it first if need be.
     Readings { get: bool = true }
     /// Answers with an [[Update]], or null when `have` is the newest. See `updates.blood`.
@@ -170,6 +172,7 @@ fn handle(dir: str, move req: Request) -> str needs { std.sys.Fs, std.sys.Clock,
         .Fetch { id, soon } => return std.json.encode(got(try fetch(dir, id, soon))?)
         .Save { song } => return std.json.encode(got(try save_song(dir, song))?)
         .Lyrics { song } => return std.json.encode(online(try lyrics(dir, song))?)
+        .Sung { song, words } => return std.json.encode(online(try sung(dir, song, words))?)
         .Readings { get } => return std.json.encode(got(try readings(dir, get))?)
         .Newer { from, have, kind } => return std.json.encode(updated(try newer(dir, from, have, kind))?)
         .GetUpdate { from, version, kind, sha256 } => return std.json.encode(updated(try get_update(dir, from, version, kind, sha256))?)
@@ -234,7 +237,7 @@ fn stored<T>(move r: Result<T, StoreError>) -> T fails { ApiError } {
 /// Changes the state and says whether the current song should start from the top.
 fn apply(mut s: State, move req: Request) -> bool fails { ApiError } {
     match move req {
-        .Load | .Played | .Missing | .Export { .. } | .History { .. } | .Search { .. } | .Open { .. } | .Rest { .. } | .More { .. } | .Fetch { .. } | .AskAgain | .Save { .. } | .Lyrics { .. } | .Readings { .. } | .Newer { .. } | .GetUpdate { .. } => false
+        .Load | .Played | .Missing | .Export { .. } | .History { .. } | .Search { .. } | .Open { .. } | .Rest { .. } | .More { .. } | .Fetch { .. } | .AskAgain | .Save { .. } | .Lyrics { .. } | .Sung { .. } | .Readings { .. } | .Newer { .. } | .GetUpdate { .. } => false
         .Play { songs, at } => s.queue.play(move songs, at, .None)
         .PlayList { list, at, mix } => {
             let (songs, rest) = match list {

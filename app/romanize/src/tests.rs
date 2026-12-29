@@ -4,7 +4,7 @@ use super::*;
 
 fn dictionary() -> Readings { Readings::new(include_bytes!("../data/japanese-1.bin")).expect("the dictionary opens") }
 
-fn all(lines: &[&str], readings: Option<&Readings>) -> Vec<String> { Scripts::of(lines.iter().copied()).romanize(lines.iter().copied(), readings) }
+fn all(lines: &[&str], readings: Option<&Readings>) -> Vec<String> { Scripts::of(lines.iter().copied()).romanize(lines.iter().copied(), readings, None) }
 
 /// Checks each line in a song of all of them.
 fn check(pairs: &[(&str, &str)], readings: Option<&Readings>) {
@@ -19,7 +19,7 @@ fn japanese_reads_kanji_by_the_sentence() {
         ("日本人の一日", "nipponjin no ichinichi"),
         ("雨が降る日", "ame ga furu hi"),
         ("365日", "365 nichi"),
-        ("明日へ行こう", "ashita e ikō"),
+        ("明日へ行こう", "ashita/asu e ikō"),
         ("君を見ていた", "kimi o mite ita"),
     ], Some(&dictionary()));
 }
@@ -127,4 +127,40 @@ fn nothing_to_do_for_latin_letters_and_scripts_we_do_not_know() {
         assert!(!Scripts::of([line].into_iter()).any(), "{line}");
         assert_eq!(all(&[line], None), [""]);
     }
+}
+
+/// Checks lines beside what someone typed by ear.
+fn hear(typed: &str, pairs: &[(&str, &str)]) {
+    let lines = || pairs.iter().map(|p| p.0);
+    let got = Scripts::of(lines()).romanize(lines(), Some(&dictionary()), Some(Sung::new(typed)));
+    for (got, (line, want)) in got.iter().zip(pairs) { assert_eq!(got, want, "{line}") }
+}
+
+#[test]
+fn kanji_are_read_the_way_someone_heard_them() {
+    // Cut into other lines, and spelled another way.
+    hear("sono kuse asu wo kiratte\nmou doushiyou mo nai\nasu yo asu yo mou konaide yo tte\nkono sora wo miageta\nashita no yoru ni\ndokomademo akanai tobira", &[
+        ("明日を嫌って もう如何しようもない", "asu o kiratte mō dō shiyō mo nai"),
+        ("「明日よ 明日よ もう来ないでよ！」って", "“asu yo asu yo mō konaide yo!” tte"),
+        ("この宇宙を見上げた", "kono sora o miageta"),
+        ("明日の夜に", "ashita no yoru ni"),
+        ("3 明日の夜に", "3 ashita no yoru ni"),
+        ("2 明日よ もう来ないで", "2 asu yo mō konaide"),
+        ("どこまでも開かない扉", "doko made mo akanai tobira"),
+    ]);
+}
+
+#[test]
+fn what_nobody_heard_is_read_by_the_dictionary() {
+    let ours = [("明日へ行こう", "ashita/asu e ikō"), ("君を見ていた", "kimi o mite ita")];
+    hear("", &ours);
+    hear("♪ 123", &ours);
+    hear("kaze ga fuku machi de\nutatte ita no wa dare", &ours);
+    // The end of the line before is no reading of 嗚呼, and numbers stay numbers.
+    hear("aruiteku kedo\nnankai demo utau\nhyakko dekita yo", &[("嗚呼 何回でも歌う", "ā nankai demo utau"), ("100個できたよ", "100 ko dekita yo")]);
+}
+
+#[test]
+fn ikaga_and_do() {
+    check(&[("如何しようもない", "dō shiyō mo nai"), ("如何ですか", "ikaga desu ka")], Some(&dictionary()));
 }

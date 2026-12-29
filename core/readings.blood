@@ -40,8 +40,10 @@ fn whole_file(url: str, sha256: str) -> Vec<u8> needs { http.Client } fails { So
 
 /// A song that is kept brings the readings along when it is Japanese, so its lyrics can be written in Latin letters
 /// without a network too. Nothing is lost when they don't come: they are asked for again when they are needed.
-fn bring_readings(dir: str, lyrics: acomusic.yt.Lyrics) needs { std.sys.Fs, http.Client } {
-    if lyrics.lines.any({ l => has_kana(l.text) }) { let _ = try readings(dir) }
+fn bring_readings(dir: str, song: Song, lyrics: acomusic.yt.Lyrics) needs { std.sys.Fs, http.Client } {
+    if !lyrics.lines.any({ l => has_kana(l.text) }) { return }
+    let _ = try readings(dir)
+    let _ = try sung(dir, song, [l.text.clone() for l in lyrics.lines])
 }
 
 /// The letters only Japanese has. In UTF-8 they are E3 81 80 to E3 83 BF, but E3 83 BB is the dot between names, "・".

@@ -607,6 +607,13 @@ def lyrics_in_latin_letters_with_and_without_a_network():
     shows("sarang")
     shot("latin-korean")
     assert library()["roman"]
+    # 明日 is "ashita" in most songs. VocaDB knows that it is "asu" here.
+    fresh("Scripts", at=4, roman=True)
+    page = open_player()
+    tap(find("Lyrics", page) or "Lyrics")
+    shows("asu yo")
+    assert not any("ashita/asu" in n for n in names())
+    shot("latin-heard")
     sh(f"run-as {APP} rm -f {DATA}/japanese-1.bin")
     fresh("Scripts", kept=["Lemon"], roman=True)
     until("the song on the phone", lambda: ".lyrics" in folder(), 40)

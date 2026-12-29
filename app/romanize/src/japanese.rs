@@ -31,6 +31,23 @@ const VERB: u8 = 5;
 const NOUN: u16 = 1285;
 const NUMBER: u16 = 1295;
 
+/// A piece of a word in katakana, as it is said. `kanji`: it was written in those, so how it is said is only likely.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Part { pub said: String, pub kanji: bool }
+
+/// How a word of the dictionary is said, with its kana apart from its kanji: 来ない is "ko" and "nai".
+fn parts(written: &str, said: &str) -> Vec<Part> {
+    let part = |said: &[char], kanji| Part { said: said.iter().collect(), kanji };
+    let (written, said): (Vec<char>, Vec<char>) = (written.chars().map(katakana).collect(), said.chars().collect());
+    let kanji = |c: char| crate::sort(c) == crate::Sort::Han;
+    if !written.iter().any(|c| kanji(*c)) { return vec![part(&said, false)] }
+    let first = written.iter().zip(&said).take_while(|(w, s)| w == s && !kanji(**w)).count();
+    let last = written.iter().rev().zip(said[first..].iter().rev()).take_while(|(w, s)| w == s && !kanji(**w)).count();
+    let (first, last) = (part(&said[..first], false), part(&said[said.len() - last..], false));
+    let middle = part(&said[first.said.chars().count()..said.len() - last.said.chars().count()], true);
+    [first, middle, last].into_iter().filter(|p| !p.said.is_empty()).collect()
+}
+
 struct Node { cost: i64, kind: u16, word: Option<usize>, start: usize, before: usize }
 
 impl Readings {
@@ -124,10 +141,10 @@ impl Readings {
 
     fn after(&self, before: u16, kind: u16) -> i64 { i64::from(self.follow[before as usize * self.kinds + kind as usize]) }
 
-    /// How a stretch of kana and kanji is sung, word by word. After a number 日 is "nichi" and not "hi".
-    pub fn read(&self, run: &str, after_number: bool) -> Vec<String> {
+    /// How a stretch of kana and kanji is said, word by word. After a number 日 is "nichi" and not "hi".
+    pub fn read(&self, run: &str, after_number: bool) -> Vec<Vec<Part>> {
         let words = self.cut(run, if after_number { NUMBER } else { 0 });
-        let mut out: Vec<String> = Vec::new();
+        let mut out: Vec<Vec<Part>> = Vec::new();
         let (mut last, mut joins) = (0, false);
         for (i, (start, word)) in words.iter().enumerate() {
             let written = &run[*start..words.get(i + 1).map_or(run.len(), |w| w.0)];
@@ -135,7 +152,7 @@ impl Readings {
             let said = word.map(|w| self.said_at[w] as usize).map(|at| &self.said[at + 1..at + 1 + self.said[at] as usize]).unwrap_or_default();
             let said: String = if said.is_empty() { written.chars().map(katakana).collect() } else { said.iter().filter_map(|b| char::from_u32(0x30a0 + u32::from(*b))).collect() };
             let verb = matches!(last, VERB | ENDING | AFTER | TE);
-            let before = out.last().map_or("", String::as_str);
+            let before = out.last().and_then(|w| w.last()).map_or("", |p| &*p.said);
             let ending = verb && match stands {
                 // 飲ん|だ and 泳い|だ are one word, 夢|だ and 見た|なら are two.
                 ENDING if ["ナ", "デ"].contains(&&*said) || ["ダ", "デス", "デショ", "ナラ", "ラシ"].iter().any(|x| said.starts_with(x)) => last == VERB && (before.ends_with('ン') || before.ends_with('イ') && said == "ダ"),
@@ -146,22 +163,23 @@ impl Readings {
                     || last == TE && ["く", "き", "っ", "こ"].contains(&written),
                 _ => false,
             } || stands == AFTER || joins || before.ends_with('ッ');
+            // 行こ|う is "ikō".
+            let parts = parts(written, if ending && stands == ENDING && said == "ウ" { "ー" } else { &said });
             match out.last_mut() {
-                // 行こ|う is "ikō".
-                Some(before) if ending => before.push_str(if stands == ENDING && said == "ウ" { "ー" } else { &said }),
-                _ => out.push(said),
+                Some(before) if ending => before.extend(parts),
+                _ => out.push(parts),
             }
             joins = stands == BEFORE;
             last = stands;
         }
-        out.iter().map(|w| latin(w)).collect()
+        out
     }
 }
 
 fn katakana(c: char) -> char { if matches!(c, 'ぁ'..='ゖ') { char::from_u32(c as u32 + 0x60).unwrap_or(c) } else { c } }
 
 /// One word of katakana. Anything else stays as it is, such as a kanji nobody knows how to read.
-fn latin(word: &str) -> String {
+pub fn latin(word: &str) -> String {
     let all: Vec<char> = word.chars().collect();
     let mut out = String::new();
     let (mut i, mut double) = (0, false);
@@ -199,7 +217,7 @@ fn lengthen(out: &mut String) {
     }
 }
 
-fn single(c: char) -> Option<&'static str> {
+pub fn single(c: char) -> Option<&'static str> {
     Some(match c {
         'ア' | 'ァ' => "a", 'イ' | 'ィ' | 'ヰ' => "i", 'ウ' | 'ゥ' => "u", 'エ' | 'ェ' | 'ヱ' => "e", 'オ' | 'ォ' | 'ヲ' => "o",
         'カ' | 'ヵ' => "ka", 'キ' => "ki", 'ク' => "ku", 'ケ' | 'ヶ' => "ke", 'コ' => "ko",
@@ -219,7 +237,7 @@ fn single(c: char) -> Option<&'static str> {
 }
 
 /// A kana with a small one after it.
-fn pair(c: char, small: char) -> Option<&'static str> {
+pub fn pair(c: char, small: char) -> Option<&'static str> {
     let at = "ャュョァィゥェォ".chars().position(|s| s == small)?;
     let row: [&str; 8] = match c {
         'キ' => ["kya", "kyu", "kyo", "", "", "", "kye", ""], 'ギ' => ["gya", "gyu", "gyo", "", "", "", "gye", ""],

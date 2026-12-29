@@ -1,0 +1,38 @@
+/// How the kanji of a song are sung, from VocaDB, a free collection that fans write. A dictionary can't know: 明日 is
+/// "ashita" in one song and "asu" in the next. For many songs someone typed there what they hear, in Latin letters.
+///
+/// Only the reading is taken from it, see app/romanize/src/sung.rs. The words and their times stay those of the lyrics.
+namespace acomusic.yt
+
+const VOCADB_API: str = "https://vocadb.net/api"
+
+/// The whole song in Latin letters, or "" when nobody typed it. `words` are its lines as the app shows them. Others have
+/// sung it too, or another song by that name, so what counts is that the words are the same.
+pub fn sung(song: acomusic.Song, words: Vec<str>) -> str needs { http.Client } fails { Error } {
+    let url = "$VOCADB_API/songs?fields=Lyrics&maxResults=10&sort=RatingScore&advancedFilters%5B0%5D%5BfilterType%5D=Lyrics&advancedFilters%5B0%5D%5Bparam%5D=ja&query="
+    std.url.encode_component(mut url, names(song.title, song.artist).to_ask())
+    let r = send(http.ClientRequest.get(url), "")?
+    if !r.is_ok() { fail .Network { why: "VocaDB status ${r.status}" } }
+    let reply = parse(r)?
+    let .Some(rows) = reply.get_view("items") else { return "" }
+    let telling = telling(words)
+    let (top, most): (str, u64) = ("", 0)
+    for i in 0..rows.len() {
+        let .Some(row) = rows.at_view(i) else { break }
+        let typed = version_of(row, "Romanized")
+        if typed.is_empty() { continue }
+        let same = shared(bare(version_of(row, "Original")), telling)
+        if same > most && same * 3 >= telling.len() { top = move typed; most = same }
+    }
+    top
+}
+
+/// The lyrics of a song there in one of the ways it has them.
+fn version_of(row: std.json.Value, kind: str) -> str {
+    let .Some(all) = row.get_view("lyrics") else { return "" }
+    for i in 0..all.len() {
+        let .Some(one) = all.at_view(i) else { break }
+        if text(one, "translationType") == .Some(kind.clone()) { return text(one, "value") ?? "" }
+    }
+    ""
+}

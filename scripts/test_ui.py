@@ -77,7 +77,7 @@ def words(id, line="line"):
     """Lyrics no other song has, with a line every 10 seconds from the 5th on."""
     return {"synced": True, "source": "a test", "lines": [{"ms": 5000 + 10_000 * i, "text": f"{id} {line} {i}"} for i in range(40)]}
 
-def run(scene, *steps, size="1080x760", searches=(), pages={}, library=None, slow={}, down=(), here=(), live=False, window=None, line="line", readings=False, again=False):
+def run(scene, *steps, size="1080x760", searches=(), pages={}, library=None, slow={}, down=(), here=(), live=False, window=None, line="line", readings=False, sung=None, again=False):
     """A step is a key to tap, ("double-tap", key), ("type", text), ("key", name), ("scroll", points) in
     the results, ("drag", key, points) from its middle to the right,
     ("flick", key, other) pressing on one and letting go on the other without a move between, ("focus", key), ("file", path) to answer the system's file window with (None cancels), ("wait", seconds), or a dict: an event as
@@ -123,6 +123,7 @@ def run(scene, *steps, size="1080x760", searches=(), pages={}, library=None, slo
             shutil.copy(f"{ROOT}/app/fixtures/stairs.m4a", f"{d}/data/dev.acomusic.app/songs/{id}.m4a")
             json.dump(words(id, line), open(f"{d}/data/dev.acomusic.app/songs/{id}.lyrics", "w"))
         if readings: shutil.copy(f"{ROOT}/app/romanize/data/{READINGS}", f"{d}/data/dev.acomusic.app/")
+        if sung: open(f"{d}/data/dev.acomusic.app/songs/{SONGS[0]['id']}.sung", "w").write(sung)
         for name, reply in [*enumerate(searches, 1), *pages.items()]:
             json.dump(reply, open(f"{d}/searches/{name}.json", "w"))
         if library: json.dump(library, open(f"{d}/data/dev.acomusic.app/library.json", "w"))
@@ -139,7 +140,7 @@ def run(scene, *steps, size="1080x760", searches=(), pages={}, library=None, slo
         # Once more, but only once: an app that freezes each time still fails.
         if real and not again and late > 5:
             print(f"    the app stood still, {late:.0f} s late. Once more: {scene} {steps}")
-            return run(scene, *steps, size=size, searches=searches, pages=pages, library=library, slow=slow, down=down, here=here, live=live, window=window, line=line, readings=readings, again=True)
+            return run(scene, *steps, size=size, searches=searches, pages=pages, library=library, slow=slow, down=down, here=here, live=live, window=window, line=line, readings=readings, sung=sung, again=True)
         return Run(f"{d}/data", open(f"{d}/tree.json").read())
 
 
@@ -1078,6 +1079,11 @@ def japanese_waits_for_its_readings():
     # A kept song, with nothing from the network at all.
     r = sing_in_latin(*on, line="今日は", here=ALBUM, down=ALBUM, readings=True)
     assert "kyō wa 0" in r.words and not r.box("roman-why") and not r.asked_lyrics, r.asked_lyrics
+    # Nobody can tell from the word which of the two it is. When someone heard the song, theirs counts, and they are named.
+    r = sing_in_latin(*on, line="明日よ もう来ないでよ", readings=True)
+    assert "ashita/asu yo mō konaide yo 0" in r.words and "VocaDB" not in r.words
+    r = sing_in_latin(*on, line="明日よ もう来ないでよ", readings=True, sung=f"{SONGS[0]['id']} asu yo mou konaide yo")
+    assert " asu yo mō konaide yo 0" in r.words and "ashita" not in r.words and "Readings from VocaDB" in r.words
     # While they are on their way it says so.
     assert run("roman-busy", ("wait", 1), live=True).box("roman-why")
     # However many wait for them, the lyrics of the next song come.

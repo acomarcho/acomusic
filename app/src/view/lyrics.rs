@@ -26,8 +26,10 @@ pub fn lyrics(s: &App, f: &Frame) -> El {
         }.key(format!("line-{i}"));
         if lines.synced { line.on_press(move |s: &mut App| s.seek(at)) } else { line }
     }));
-    let list = if lines.source.is_empty() { list } else {
-        list.child(text(format!("Lyrics from {}", lines.source)).key("credit").font(SMALL).color(f.t.dim).wrap().w_full().pt(S))
+    let readings = (s.library.roman && s.roman.heard(song)).then(|| "Readings from VocaDB".to_owned());
+    let credits: Vec<String> = (!lines.source.is_empty()).then(|| format!("Lyrics from {}", lines.source)).into_iter().chain(readings).collect();
+    let list = if credits.is_empty() { list } else {
+        list.child(text(credits.join(". ")).key("credit").font(SMALL).color(f.t.dim).wrap().w_full().pt(S))
     };
     let page = col().w_full().grow(1.0).min_h(0.0);
     if roman::scripts(lines).any() { page.child(switch(s, f, song)).child(list) } else { page.child(list) }
