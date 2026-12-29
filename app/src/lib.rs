@@ -4,8 +4,6 @@ mod ab;
 mod alarm;
 mod core;
 mod covers;
-#[cfg(not(target_os = "android"))]
-mod discord;
 #[cfg(feature = "drive")]
 mod drive;
 mod found;
@@ -24,7 +22,6 @@ mod scenes;
 mod seam;
 mod sound;
 mod track;
-#[cfg(tray)]
 mod tray;
 mod tune;
 mod tuned;
@@ -58,7 +55,7 @@ pub enum Page {
     /// Pick the albums to export.
     Export,
     History,
-    /// Phones have nothing to set yet, so there is no way to it.
+    /// Where there is nothing to set, there is no way to it.
     Settings,
 }
 
@@ -179,9 +176,6 @@ pub struct App {
     tick: (u64, Option<usize>),
     /// The history search last run, so typing filters as you go.
     history_seen: String,
-    #[cfg(not(target_os = "android"))]
-    discord: discord::Discord,
-    #[cfg(tray)]
     pub tray: tray::Tray,
 }
 
@@ -248,10 +242,7 @@ impl App {
             search_id: 0,
             tick: (0, None),
             history_seen: String::new(),
-            #[cfg(not(target_os = "android"))]
-            discord: discord::Discord::new(),
-            #[cfg(tray)]
-            tray: tray::Tray::default(),
+            tray: tray::Tray::new(system.bar()),
         };
         app.change(Change::Load);
         app.volume.now = app.library.volume;
@@ -594,8 +585,7 @@ impl App {
     fn tell_system(&mut self) {
         let cover = self.cover_link();
         let Some(song) = self.song() else {
-            #[cfg(not(target_os = "android"))]
-            self.discord.show(None);
+            self.tell_friends(None);
             return;
         };
         let p = &self.playback;
@@ -604,14 +594,16 @@ impl App {
             at: p.time(), length: p.duration(), speed: p.speed(), next: self.has_next(), repeat: self.library.repeat, loops: p.looped().is_some(),
         };
         self.system.show_playing(&now);
-        #[cfg(not(target_os = "android"))]
-        self.discord.show(Some(&now).filter(|_| self.library.discord));
+        self.tell_friends(Some(&now).filter(|_| self.library.discord));
     }
 
-    /// Lets friends on Discord see what plays, or no longer.
-    #[cfg(not(target_os = "android"))]
-    pub fn set_discord(&mut self, on: bool) {
-        self.change(Change::Discord(on));
+    fn tell_friends(&self, now: Option<&Playing>) {
+        if let Some(friends) = self.system.friends() { friends.show(now) }
+    }
+
+    /// Changes a setting, and with it what shows outside of the window.
+    pub fn set(&mut self, change: Change) {
+        self.change(change);
         self.tell_system();
     }
 
@@ -796,9 +788,8 @@ impl App {
 }
 
 pub fn start() {
-    // Started again while the window is closed, the app that is running opens it. A Mac takes care of this by itself.
-    #[cfg(windows)]
-    if !rune::is_headless() && !rune::single_instance(if cfg!(feature = "drive") { "dev.acomusic.app.drive" } else { "dev.acomusic.app" }) { return }
+    let system = System::default();
+    if system.runs_already() { return }
     let spec = AppSpec {
         poll: Some(poll),
         on_key: Some(on_key),
@@ -809,8 +800,8 @@ pub fn start() {
     };
     let app = rune::App::new(spec).titlebar(Titlebar::new(ui::TITLEBAR));
     let handle = app.handle();
-    let system = System::default();
     let app = system.attach(app, &handle);
+    tray::start(&handle);
     #[cfg(feature = "drive")]
     let app = drive::attach(app, handle.clone());
     app.on_quit(|s: &mut App, _| s.save_volume()).init(move || App::new(handle, system)).run();

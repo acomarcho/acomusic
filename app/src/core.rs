@@ -163,7 +163,6 @@ pub struct Library {
     pub searches: Vec<String>,
     pub tune: Tune,
     /// Friends on Discord see what plays.
-    #[cfg_attr(target_os = "android", allow(dead_code))]
     pub discord: bool,
     /// Lyrics are also written in Latin letters.
     pub roman: bool,
@@ -415,7 +414,6 @@ pub enum Change {
     Repeat(Repeat),
     /// The core moves values that are out of reach to the nearest one.
     Tune(Tune),
-    #[cfg_attr(target_os = "android", allow(dead_code))]
     Discord(bool),
     /// Whether lyrics are also written in Latin letters.
     Roman(bool),

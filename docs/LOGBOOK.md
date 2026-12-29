@@ -1152,3 +1152,21 @@ Rune at `26f9694c0` on all four systems, without the workarounds it no longer ne
 ## Lessons
 - Rune's session switches Windows' controls off while it is "stopped", and the play key with them. So a song that failed counts as paused, and the key tries it again.
 - A second `MediaSession` for the same window would switch the first one off when it goes, so `listen` opens only one.
+
+# Tray icon, Discord and settings without questions about the system (2026-12-28)
+
+## Goal
+Shared code never asks which system it runs on. It says what it wants, and what the platform hands it decides how. Nothing looks or works differently.
+
+## Decisions
+- **The bar.** `tray.rs` says what the icon does and draws the panel. `platform/bar.rs` has `Bar`: put the icon there, make the panel's window, the screens, the pointer, the edge. The Mac and Windows have one of their own. Everyone else gets `NoBar`, which puts no icon anywhere and still lets test builds take pictures. That replaces `cfg(tray)` in `build.rs`.
+- **Icon, menu and clicks go to `Bar::put` as plain values.** Phones have no tray in their Rune, so only the files of the Mac and Windows may name it.
+- **Discord.** The app tells `Platform::friends` what plays. Android has none. `Discord` gets a `Wire` to talk over: sockets, or Windows' named pipes. The stand-in for tests listens on the same one.
+- **Settings are a list.** Each entry says whether the system has what it is about. Without entries there is no tab.
+- **A second start** is `Platform::runs_already`, which only Windows needs.
+- **Still there:** `main.rs` keeps the line that stops Windows from opening a console, which has to be in that file. `Sound::path` is only built for the Mac. `drive/` and some tests differ by system too.
+
+## Lessons
+- Two worktrees with one `CARGO_TARGET_DIR` can mix up their build scripts: the older one was built with the other's, without an error. Give each its own.
+- `nonactivating_panel` is one of Rune's options for the Mac, but it also tells Windows which windows a second start may bring back. In the first try it was only in the Mac's file. Then a second start on Windows closed the panel and left the app without any window (rune#13328). Only running the real thing twice showed that.
+- On a locked Windows computer no menu opens and pictures of the screen show the lock screen.

@@ -1,13 +1,24 @@
 //! Shows the song on Discord, for friends to see. Only when someone switched that on.
 //!
-//! Discord listens on a socket, or on a named pipe on Windows, on the same computer. A message is two numbers, what
+//! Discord listens on the same computer, and `Wires` is how this system reaches it. A message is two numbers, what
 //! kind it is and how long, and then JSON: https://docs.discord.com/developers/topics/rpc. One thread does all of the
 //! talking, and the app only leaves the latest state for it. When nothing should show, it tells Discord so and hangs up.
 //! An app that quits only hangs up.
 
-use crate::{core::Song, platform::Playing};
+use super::{Friends, Playing};
+use crate::core::Song;
 use rune_json::{Value, json};
-use std::{io::{self, Read, Write}, path::PathBuf, sync::{Arc, Condvar, Mutex}, time::{Duration, Instant, SystemTime, UNIX_EPOCH}};
+use std::{io::{self, Write}, path::{Path, PathBuf}, sync::{Arc, Condvar, LazyLock, Mutex}, time::{Duration, Instant, SystemTime, UNIX_EPOCH}};
+
+// Which way it goes on this system.
+#[cfg(windows)]
+mod pipes;
+#[cfg(windows)]
+pub use pipes::Pipes as Wires;
+#[cfg(unix)]
+mod sockets;
+#[cfg(unix)]
+pub use sockets::Sockets as Wires;
 
 #[cfg(any(test, feature = "drive"))]
 pub mod standin;
@@ -33,6 +44,35 @@ const PATIENCE: Duration = Duration::from_secs(5);
 const SOON: Duration = Duration::from_millis(50);
 /// Times that differ by less than this many milliseconds are the same.
 const CLOSE: i64 = 1000;
+
+/// How to reach Discord on one kind of system.
+pub trait Wire: Sync {
+    /// Where it may listen. Several Discords can run at once, and each takes the next number.
+    #[cfg_attr(any(feature = "dev", feature = "drive"), allow(dead_code))]
+    fn places(&self) -> Vec<PathBuf>;
+    fn call(&self, place: &Path) -> io::Result<Box<dyn Pipe>>;
+
+    /// A place of our own for a stand-in, in `folder` where places are files.
+    #[cfg(any(test, feature = "drive"))]
+    fn own_place(&self, folder: &Path, name: &str) -> PathBuf;
+    #[cfg(any(test, feature = "drive"))]
+    fn listen(&self, place: &Path) -> io::Result<Box<dyn Door>>;
+}
+
+/// A connection.
+pub trait Pipe: Write + Send {
+    /// Adds what has arrived to `got`, and never waits.
+    fn take(&mut self, got: &mut Vec<u8>) -> io::Result<()>;
+}
+
+/// Where calls to a stand-in come in, one at a time.
+#[cfg(any(test, feature = "drive"))]
+pub trait Door: Send {
+    fn answer(&self) -> Option<Box<dyn Pipe>>;
+}
+
+/// The one the app talks to. Tests have their own.
+pub static DISCORD: LazyLock<Discord> = LazyLock::new(|| Discord::at(&Wires, places));
 
 /// What friends see.
 #[derive(Clone)]
@@ -96,18 +136,18 @@ struct Want { activity: Option<Activity>, since: Instant }
 pub struct Discord(Arc<(Mutex<Want>, Condvar)>);
 
 impl Discord {
-    pub fn new() -> Discord { Discord::at(places) }
-
     /// `places` tells where Discord may listen.
-    fn at(places: impl Fn() -> Vec<PathBuf> + Send + 'static) -> Discord {
+    fn at(wire: &'static dyn Wire, places: impl Fn() -> Vec<PathBuf> + Send + 'static) -> Discord {
         let shared = Arc::new((Mutex::new(Want { activity: None, since: Instant::now() }), Condvar::new()));
         let own = shared.clone();
-        std::thread::spawn(move || run(&own, Talk { places: Box::new(places), line: None, shown: None, told: None, sent: vec![], tried: None }));
+        std::thread::spawn(move || run(&own, Talk { wire, places: Box::new(places), line: None, shown: None, told: None, sent: vec![], tried: None }));
         Discord(shared)
     }
+}
 
-    /// Shows this from now on, or nothing. Never waits for Discord.
-    pub fn show(&self, now: Option<&Playing>) {
+impl Friends for Discord {
+    /// Never waits for Discord.
+    fn show(&self, now: Option<&Playing>) {
         let activity = now.and_then(Activity::of);
         let mut want = self.0.0.lock().unwrap();
         let same = match (&want.activity, &activity) { (Some(a), Some(b)) => a.is_like(b), (a, b) => a.is_none() && b.is_none() };
@@ -135,6 +175,7 @@ fn run((want, changed): &(Mutex<Want>, Condvar), mut talk: Talk) {
 fn left(then: Option<Instant>, time: Duration) -> Duration { then.map_or(Duration::ZERO, |then| time.saturating_sub(then.elapsed())) }
 
 struct Talk {
+    wire: &'static dyn Wire,
     places: Box<dyn Fn() -> Vec<PathBuf> + Send>,
     line: Option<Line>,
     /// What Discord was told on this line.
@@ -158,7 +199,7 @@ impl Talk {
             let early = left(self.tried, AGAIN);
             if !early.is_zero() { return early }
             self.tried = Some(Instant::now());
-            self.line = (self.places)().iter().find_map(|place| Line::open(place).ok());
+            self.line = (self.places)().iter().find_map(|place| Line::open(self.wire.call(place).ok()?).ok());
             return if self.line.is_some() { SOON } else { AGAIN };
         };
         if !line.ready {
@@ -217,18 +258,18 @@ fn message(got: &mut Vec<u8>) -> io::Result<Option<(u32, Vec<u8>)>> {
     Ok(Some((kind, body)))
 }
 
-struct Line { pipe: Pipe, got: Vec<u8>, /** Discord said hello. */ ready: bool, /** It took the song away. */ cleared: bool }
+struct Line { pipe: Box<dyn Pipe>, got: Vec<u8>, /** Discord said hello. */ ready: bool, /** It took the song away. */ cleared: bool }
 
 impl Line {
-    fn open(place: &PathBuf) -> io::Result<Line> {
-        let mut line = Line { pipe: Pipe::open(place)?, got: vec![], ready: false, cleared: false };
+    fn open(pipe: Box<dyn Pipe>) -> io::Result<Line> {
+        let mut line = Line { pipe, got: vec![], ready: false, cleared: false };
         line.say(HELLO, &json!({ "v": 1, "client_id": APP_ID }))?;
         Ok(line)
     }
 
     /// In one piece, as Discord wants it.
     fn say(&mut self, kind: u32, body: &Value) -> io::Result<()> {
-        self.pipe.0.write_all(&frame(kind, rune_json::to_string(body).map_err(io::Error::other)?.as_bytes()))
+        self.pipe.write_all(&frame(kind, rune_json::to_string(body).map_err(io::Error::other)?.as_bytes()))
     }
 
     /// Without an activity, Discord shows nothing.
@@ -243,7 +284,7 @@ impl Line {
         self.pipe.take(&mut self.got)?;
         while let Some((kind, body)) = message(&mut self.got)? {
             match kind {
-                PING => self.pipe.0.write_all(&frame(PONG, &body))?,
+                PING => self.pipe.write_all(&frame(PONG, &body))?,
                 BYE => return Err(io::ErrorKind::ConnectionAborted.into()),
                 FRAME => {
                     let text = String::from_utf8_lossy(&body);
@@ -267,81 +308,4 @@ fn places() -> Vec<PathBuf> { vec![crate::drive::friends::place()] }
 #[cfg(all(feature = "dev", not(feature = "drive")))]
 fn places() -> Vec<PathBuf> { std::env::var_os("ACOMUSIC_DISCORD").map(PathBuf::from).into_iter().collect() }
 #[cfg(not(any(feature = "dev", feature = "drive")))]
-fn places() -> Vec<PathBuf> { usual_places(|name| std::env::var_os(name)) }
-
-/// Several Discords can run at once, and each takes the next number.
-#[cfg_attr(any(feature = "dev", feature = "drive"), allow(dead_code))]
-#[cfg(windows)]
-fn usual_places(_: impl Fn(&str) -> Option<std::ffi::OsString>) -> Vec<PathBuf> {
-    (0..10).map(|n| format!(r"\\.\pipe\discord-ipc-{n}").into()).collect()
-}
-
-/// Several Discords can run at once, and each takes the next number.
-#[cfg_attr(any(feature = "dev", feature = "drive"), allow(dead_code))]
-#[cfg(unix)]
-fn usual_places(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> Vec<PathBuf> {
-    let mut folders: Vec<PathBuf> = ["XDG_RUNTIME_DIR", "TMPDIR", "TMP", "TEMP"].into_iter().filter_map(&var).map(PathBuf::from).collect();
-    folders.push("/tmp".into());
-    // Flatpak and Snap give each app a folder of its own in there.
-    if let Some(own) = var("XDG_RUNTIME_DIR").map(PathBuf::from) {
-        let inside = |folder: PathBuf| std::fs::read_dir(folder).into_iter().flatten().flatten().map(|x| x.path());
-        folders.extend(inside(own.join("app")));
-        folders.extend(inside(own.join(".flatpak")).map(|app| app.join("xdg-run")));
-        folders.extend(inside(own).filter(|x| x.file_name().is_some_and(|name| name.to_string_lossy().starts_with("snap."))));
-    }
-    folders.iter().flat_map(|folder| (0..10).map(move |n| folder.join(format!("discord-ipc-{n}")))).collect()
-}
-
-/// The connection. Reading never waits.
-#[cfg(unix)]
-struct Pipe(std::os::unix::net::UnixStream);
-#[cfg(windows)]
-struct Pipe(std::fs::File);
-
-#[cfg(unix)]
-impl Pipe {
-    fn open(place: &PathBuf) -> io::Result<Pipe> {
-        let stream = std::os::unix::net::UnixStream::connect(place)?;
-        stream.set_nonblocking(true)?;
-        Ok(Pipe(stream))
-    }
-
-    /// Adds what has arrived to `got`.
-    fn take(&mut self, got: &mut Vec<u8>) -> io::Result<()> {
-        let mut some = [0; 4096];
-        loop {
-            match self.0.read(&mut some) {
-                Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
-                Ok(n) => got.extend(&some[..n]),
-                Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Ok(()),
-                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
-                Err(e) => return Err(e),
-            }
-        }
-    }
-}
-
-#[cfg(windows)]
-impl Pipe {
-    fn open(place: &PathBuf) -> io::Result<Pipe> {
-        use std::os::windows::fs::OpenOptionsExt;
-        // Whoever made the pipe may learn who we are, but not act in our name.
-        const IDENTIFICATION: u32 = 1 << 16;
-        std::fs::File::options().read(true).write(true).security_qos_flags(IDENTIFICATION).open(place).map(Pipe)
-    }
-
-    /// Adds what has arrived to `got`.
-    fn take(&mut self, got: &mut Vec<u8>) -> io::Result<()> {
-        use std::{ffi::c_void, os::windows::io::AsRawHandle, ptr::null_mut};
-        #[link(name = "kernel32")]
-        unsafe extern "system" {
-            fn PeekNamedPipe(pipe: *mut c_void, out: *mut u8, cap: u32, read: *mut u32, there: *mut u32, left: *mut u32) -> i32;
-        }
-        let mut there = 0;
-        // SAFETY: a documented getter on a live handle, which only writes that number.
-        if unsafe { PeekNamedPipe(self.0.as_raw_handle(), null_mut(), 0, null_mut(), &mut there, null_mut()) } == 0 { return Err(io::Error::last_os_error()) }
-        let old = got.len();
-        got.resize(old + there as usize, 0);
-        self.0.read_exact(&mut got[old..])
-    }
-}
+fn places() -> Vec<PathBuf> { Wires.places() }

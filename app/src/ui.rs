@@ -183,7 +183,6 @@ pub fn tick(t: Theme, on: bool) -> El {
 }
 
 /// Shows whether something is on. What it is in takes the press.
-#[cfg_attr(target_os = "android", allow(dead_code))]
 pub fn switch(t: Theme, on: bool) -> El {
     let knob = el().key("knob").size(M, M).radius(M / 2.0).fill(t.bg);
     let track = row().size(M * 2.0 + S / 2.0, M + S / 2.0).padding(S / 4.0).radius(M).fill(if on { t.text } else { t.faint });

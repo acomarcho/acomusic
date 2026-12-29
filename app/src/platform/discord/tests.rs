@@ -2,10 +2,10 @@ use super::{standin::{Seen, Standin}, *};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 /// A place no other test uses. Short, as a socket's path must be.
-fn place() -> PathBuf {
+pub fn place() -> PathBuf {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     let name = format!("acomusic-{}-{}", std::process::id(), NEXT.fetch_add(1, Relaxed));
-    if cfg!(windows) { format!(r"\\.\pipe\{name}").into() } else { std::env::temp_dir().join(name) }
+    Wires.own_place(&std::env::temp_dir(), &name)
 }
 
 /// Discord, and an app that knows where it is.
@@ -14,7 +14,7 @@ pub fn both() -> (Standin, Discord) {
     (Standin::start(place.clone(), false), at(place))
 }
 
-fn at(place: PathBuf) -> Discord { Discord::at(move || vec![place.clone()]) }
+fn at(place: PathBuf) -> Discord { Discord::at(&Wires, move || vec![place.clone()]) }
 
 fn song(title: &str) -> Song {
     Song {
@@ -249,19 +249,4 @@ fn nothing_is_said_while_nothing_plays() {
     app.show(None);
     std::thread::sleep(Duration::from_secs(2));
     assert_eq!(discord.seen().calls, 0);
-}
-
-#[cfg(unix)]
-#[test]
-fn discord_is_found_where_each_kind_of_it_listens() {
-    let own = place();
-    for app in ["app/com.discordapp.Discord", ".flatpak/dev.vencord.Vesktop/xdg-run", "snap.discord", "other"] { std::fs::create_dir_all(own.join(app)).unwrap() }
-    let all = usual_places(|name| match name { "XDG_RUNTIME_DIR" => Some(own.clone().into()), "TMPDIR" => Some("/var/tmp".into()), _ => None });
-    std::fs::remove_dir_all(&own).unwrap();
-    assert_eq!(all[..2], [own.join("discord-ipc-0"), own.join("discord-ipc-1")]);
-    for file in ["app/com.discordapp.Discord/discord-ipc-0", ".flatpak/dev.vencord.Vesktop/xdg-run/discord-ipc-9", "snap.discord/discord-ipc-0"] {
-        assert!(all.contains(&own.join(file)), "{file}");
-    }
-    for file in ["/var/tmp/discord-ipc-0", "/tmp/discord-ipc-0"] { assert!(all.contains(&file.into()), "{file}") }
-    assert!(!all.contains(&own.join("other/discord-ipc-0")));
 }

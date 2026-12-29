@@ -1,25 +1,25 @@
 //! The icon in the menu bar or the taskbar, and the small panel a click on it opens. With it the music can go on without
-//! the window. Only on a Mac and on Windows. Test builds for Linux have it too, to take pictures of the panel.
+//! the window. The system's `Bar` puts both where they belong, on those that have one.
 
-use crate::{App, core::Change, icons, ui::*, view};
-use rune::{AppHandle, Cx, El, Key, KeyEvent, SharedWindowSpec, TrayEvent, TrayIcon, TrayItem, TraySpec, Tx, WindowHandle, WindowOptions, col, el, row, text};
+use crate::{App, core::Change, icons, platform::bar::{Bar, Icon, Menu, Screen}, ui::*, view};
+use rune::{AppHandle, Cx, El, Key, KeyEvent, SharedWindowSpec, Tx, WindowHandle, WindowOptions, col, el, row, text};
 use std::time::{Duration, Instant};
 
 const WIDTH: f32 = 320.0;
 const ART: f32 = 56.0;
 /// Between the icon and the panel, and between the panel and the edge of the screen.
 const GAP: f64 = 8.0;
-/// Corners as round as those of the system's own panels. Windows cuts them itself, where it has round ones.
-const ROUND: f32 = if cfg!(windows) { 0.0 } else { 12.0 };
 /// A press on the icon first takes the focus from the panel, which closes it, and must not open it again.
 const SAME_PRESS: Duration = Duration::from_millis(500);
 
 /// How long a panel stays that never got the focus, and so has none to lose.
 const STAY: Duration = Duration::from_secs(8);
 
-#[derive(Default)]
+const MENU: Menu = &[("Open acomusic", |s, _| full(s)), ("Quit acomusic", |_, tx| tx.quit())];
+
 pub struct Tray {
-    icon: Option<rune::Tray>,
+    bar: &'static dyn Bar,
+    icon: Option<Box<dyn Icon>>,
     panel: Option<WindowHandle>,
     closed: Option<Instant>,
     /// The panel had the focus. Losing it closes the panel, but Windows may also open one without.
@@ -33,6 +33,10 @@ pub struct Tray {
 }
 
 impl Tray {
+    pub fn new(bar: &'static dyn Bar) -> Tray {
+        Tray { bar, icon: None, panel: None, closed: None, focused: false, hovered: false, alone: None, second: 0 }
+    }
+
     /// How long the panel may still stay when nobody uses it. Nothing when only the focus decides, or the pointer is over it.
     fn left(&self) -> Option<Duration> {
         if self.focused || self.hovered { return None }
@@ -41,24 +45,8 @@ impl Tray {
 }
 
 /// Puts the icon there once the app runs.
-#[cfg_attr(target_os = "linux", allow(dead_code))]
 pub fn start(app: &AppHandle<App>) {
-    if !rune::is_headless() { app.update(|s, _| s.tray.icon = icon(s.handle.clone())) }
-}
-
-/// Has to run on the UI thread.
-#[cfg_attr(target_os = "linux", allow(dead_code))]
-fn icon(handle: AppHandle<App>) -> Option<rune::Tray> {
-    let icon = [18, 20, 24, 28, 32, 36, 40, 48].into_iter().fold(TrayIcon::rgba(16, 16, glyph(16)), |i, px| i.with_rgba(px, px, glyph(px)));
-    let spec = TraySpec::new("dev.acomusic.app", "acomusic", icon.point_size(18.0, 18.0).template(true)).tooltip("acomusic")
-        .menu(vec![TrayItem::action("open", "Open acomusic"), TrayItem::Separator, TrayItem::action("quit", "Quit acomusic")]);
-    // When there is no icon, the Dock or a second start still brings the window back.
-    rune::Tray::new(spec, move |e| match e {
-        TrayEvent::Activate { .. } => handle.update(|s, _| toggle(s)),
-        TrayEvent::Menu(id) => handle.update(move |s, tx| if id == "quit" { tx.quit() } else { full(s) }),
-        TrayEvent::MenuOpened => handle.update(|s, _| close(s)),
-        _ => {}
-    }).ok()
+    if !rune::is_headless() { app.update(|s, _| s.tray.icon = s.tray.bar.put(&s.handle, glyph, toggle, close, MENU)) }
 }
 
 /// What a press on the icon does.
@@ -66,42 +54,19 @@ pub fn toggle(s: &mut App) {
     if s.tray.panel.is_some() { return close(s) }
     if s.tray.closed.is_some_and(|at| at.elapsed() < SAME_PRESS) { return }
     let size = (WIDTH, height(s));
-    let mut options = WindowOptions::default().borderless(true).transparent(!cfg!(windows)).resizable(false).always_on_top(true).min_size((0.0, 0.0))
-        .macos(|m| m.nonactivating_panel(true).shadow(true).corner_radius(ROUND))
-        .windows(|w| w.tool_window(true).undecorated_shadow(true));
-    let mut at = None;
-    if let Some(spot) = Spot::find(s.tray.icon.as_ref().and_then(|t| t.rect()), pointer(), &screens()) {
-        let (x, y) = spot.place((size.0 as f64, size.1 as f64));
-        if cfg!(target_os = "macos") { at = Some((x, y)) } else { options = options.position((x.round() as i32, y.round() as i32)) }
-    }
-    let mut spec = SharedWindowSpec::new("tray", "acomusic", size, root).options(options)
+    // Rune has the last one among the Mac's options and heeds it everywhere. Without it, a second start on Windows closes
+    // the panel and shows no window (rune#13328).
+    let options = WindowOptions::default().borderless(true).transparent(true).resizable(false).always_on_top(true).min_size((0.0, 0.0))
+        .macos(|m| m.nonactivating_panel(true));
+    let bar = s.tray.bar;
+    let at = Spot::find(s.tray.icon.as_ref().and_then(|t| t.rect()), bar.pointer(), &bar.screens()).map(|spot| spot.place((size.0 as f64, size.1 as f64)));
+    let panel = SharedWindowSpec::new("tray", "acomusic", size, root)
         .poll(poll).on_key(on_key)
         .on_focus(|s, on, _| if std::mem::replace(&mut s.tray.focused, on) && !on { close(s) })
         .on_close(|s, _| forget(s));
-    #[cfg(windows)] { spec = spec.on_created(|window| round(&window)) }
-    if let Some(at) = at { spec = spec.logical_position(at) }
-    if let Some(icon) = &s.tray.icon { icon.set_highlighted(true) }
+    if let Some(icon) = &s.tray.icon { icon.highlight(true) }
     s.tray.alone = Some(Instant::now());
-    s.tray.panel = Some(s.handle.open_shared_window(spec));
-}
-
-/// Gives the panel the corners, and with them the edge and the shadow, of Windows 11's own ones. Older ones have straight corners.
-#[cfg(windows)]
-fn round(window: &WindowHandle) {
-    use rune::raw_window_handle::RawWindowHandle::Win32;
-    #[link(name = "dwmapi")]
-    unsafe extern "system" { fn DwmSetWindowAttribute(window: isize, which: u32, value: *const u32, size: u32) -> i32; }
-    // SAFETY: a documented call on a live window. 33 is the kind of corners, and 2 are round ones.
-    if let Ok(Win32(w)) = window.with_raw_handle(|h| h.as_raw()) { unsafe { DwmSetWindowAttribute(w.hwnd.get(), 33, &2, 4) }; }
-}
-
-/// Windows 11 puts new icons out of sight. So the first time the window closes and the music goes on, the panel opens by
-/// itself where the icon is, and never again. A Mac needs no such help, as the app stays in the Dock.
-#[cfg(windows)]
-pub fn first_close(s: &mut App) {
-    if rune::quitting() || !s.is_on() { return }
-    let Some(shown) = rune::dirs::AppDirs::new("dev.acomusic.app").map(|d| d.data().join("icon-shown")) else { return };
-    if !shown.exists() && std::fs::write(shown, "").is_ok() { toggle(s) }
+    s.tray.panel = Some(s.handle.open_shared_window(bar.window(panel, options, at)));
 }
 
 /// The panel's window while it is open, for scripted runs.
@@ -121,7 +86,7 @@ fn forget(s: &mut App) {
     if s.tray.panel.take().is_none() { return }
     (s.tray.closed, s.tray.focused, s.tray.hovered) = (Some(Instant::now()), false, false);
     s.drag = None;
-    if let Some(icon) = &s.tray.icon { icon.set_highlighted(false) }
+    if let Some(icon) = &s.tray.icon { icon.highlight(false) }
 }
 
 /// Brings the window back, the way it was left.
@@ -156,7 +121,8 @@ fn height(s: &App) -> f32 {
 
 fn root(s: &App, cx: &mut Cx<App>) -> El {
     let t = theme(cx);
-    let panel = col().w_full().h_full().radius(ROUND).fill(t.bg).border(if cfg!(windows) { 0.0 } else { 1.0 }, t.line).px(M).pt(M).hover_group()
+    let edge = s.tray.bar.edge();
+    let panel = col().w_full().h_full().radius(edge.round).fill(t.bg).border(edge.line, t.line).px(M).pt(M).hover_group()
         .on_hover_change(|s: &mut App, over, _| (s.tray.hovered, s.tray.alone) = (over, Some(Instant::now())));
     let open = button(t, "tray-open", "Open acomusic", &icons::OPEN, false).mr(-EDGE).on_press(full);
     // The button has room of its own around its icon.
@@ -186,40 +152,6 @@ fn root(s: &App, cx: &mut Cx<App>) -> El {
             .child(keys))
 }
 
-/// Where the pointer is, in points from the top left of the first screen.
-#[cfg(target_os = "macos")]
-fn pointer() -> Option<(f64, f64)> {
-    use rune_objc::{AnyObject, CGPoint, CGRect, NSUInteger, class, msg_send};
-    // SAFETY: documented getters on the main thread. There is always a first screen.
-    unsafe {
-        let at: CGPoint = msg_send![class!(NSEvent), mouseLocation];
-        let screens: *const AnyObject = msg_send![class!(NSScreen), screens];
-        let first: *const AnyObject = msg_send![screens, objectAtIndex: 0 as NSUInteger];
-        let frame: CGRect = msg_send![first, frame];
-        Some((at.x, frame.size.height - at.y))
-    }
-}
-#[cfg(not(target_os = "macos"))]
-fn pointer() -> Option<(f64, f64)> { None }
-
-/// A screen and the part of it no bar covers, in the unit windows are placed in: points on a Mac, pixels elsewhere.
-struct Screen {
-    all: [f64; 4],
-    room: [f64; 4],
-    /// Units in a point.
-    scale: f64,
-    /// The system tells where the icon is in pixels. How many of this screen's are in a unit.
-    pixels: f64,
-}
-
-fn screens() -> Vec<Screen> {
-    rune::displays().iter().map(|d| {
-        let (scale, pixels) = if cfg!(target_os = "macos") { (1.0, d.scale) } else { (d.scale, 1.0) };
-        let ((x, y), (w, h)) = d.work_area();
-        Screen { all: d.native_bounds(), room: [x.into(), y.into(), w.into(), h.into()].map(|n: f64| n / pixels), scale, pixels }
-    }).collect()
-}
-
 fn within([x, y, w, h]: [f64; 4], (px, py): (f64, f64)) -> bool { (x..x + w).contains(&px) && (y..y + h).contains(&py) }
 
 /// Where the icon is, the room on its screen, and the units in a point.
@@ -238,13 +170,8 @@ impl Spot {
             let bar = [x, y, w, s.room[1] - y];
             within(bar, at).then_some(Spot { icon: [at.0, y, 0.0, bar[3]], room: s.room, scale: s.scale })
         }));
-        pressed.or(told).or_else(|| screens.first().map(Spot::corner))
-    }
-
-    /// Without a place for the icon: the corner where the system has its icons.
-    fn corner(s: &Screen) -> Spot {
-        let [x, y, w, h] = s.all;
-        Spot { icon: [x + w, if cfg!(target_os = "macos") { y } else { y + h }, 0.0, 0.0], room: s.room, scale: s.scale }
+        // Without a place for the icon: the corner where the system has its icons.
+        pressed.or(told).or_else(|| screens.first().map(|s| Spot { icon: [s.corner.0, s.corner.1, 0.0, 0.0], room: s.room, scale: s.scale }))
     }
 
     /// The panel's top left corner: centred on the icon, on the side with room for it, and beside the bar the icon is in.
@@ -361,8 +288,8 @@ mod tests {
     fn the_panel_opens_on_the_screen_that_was_pressed() {
         // A Mac with a second, coarser screen on its left. Its bar is 30 points high, the first one's 33.
         let screens = [
-            Screen { all: [0.0, 0.0, 1512.0, 982.0], room: [0.0, 33.0, 1512.0, 949.0], scale: 1.0, pixels: 2.0 },
-            Screen { all: [-1920.0, -98.0, 1920.0, 1080.0], room: [-1920.0, -68.0, 1920.0, 1050.0], scale: 1.0, pixels: 1.0 },
+            Screen { all: [0.0, 0.0, 1512.0, 982.0], room: [0.0, 33.0, 1512.0, 949.0], corner: (1512.0, 0.0), scale: 1.0, pixels: 2.0 },
+            Screen { all: [-1920.0, -98.0, 1920.0, 1080.0], room: [-1920.0, -68.0, 1920.0, 1050.0], corner: (0.0, -98.0), scale: 1.0, pixels: 1.0 },
         ];
         let at = |pointer| Spot::find(Some([2000, 11, 68, 44]), pointer, &screens).unwrap().place(PANEL);
         assert_eq!(at(None), (857.0, 41.0));
@@ -371,13 +298,13 @@ mod tests {
         assert_eq!(at(Some((-500.0, -80.0))), (-660.0, -60.0), "on the other screen");
         // The system doesn't say, or says something odd: never off the screen.
         for lost in [None, Some([90000, 90000, 10, 10])] {
-            let (x, y) = Spot::find(lost, None, &screens).unwrap().place(PANEL);
-            assert_eq!((x, y), (1184.0, if cfg!(target_os = "macos") { 41.0 } else { 798.0 }));
+            assert_eq!(Spot::find(lost, None, &screens).unwrap().place(PANEL), (1184.0, 41.0));
         }
         assert!(Spot::find(None, None, &[]).is_none(), "no screen at all");
         // Windows, with the taskbar at the bottom of a screen at one and a half times the size.
-        let screens = [Screen { all: [0.0, 0.0, 1920.0, 1200.0], room: [0.0, 0.0, 1920.0, 1128.0], scale: 1.5, pixels: 1.0 }];
+        let screens = [Screen { all: [0.0, 0.0, 1920.0, 1200.0], room: [0.0, 0.0, 1920.0, 1128.0], corner: (1920.0, 1200.0), scale: 1.5, pixels: 1.0 }];
         assert_eq!(Spot::find(Some([1503, 1128, 48, 72]), None, &screens).unwrap().place(PANEL), (1287.0, 852.0));
+        assert_eq!(Spot::find(None, None, &screens).unwrap().place(PANEL), (1428.0, 852.0), "it doesn't say");
     }
 
     #[test]

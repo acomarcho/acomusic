@@ -4,7 +4,7 @@
 #[path = "mpris.rs"]
 mod mpris;
 
-use super::{Habits, Platform, Playing};
+use super::{Friends, Habits, Platform, Playing, discord::DISCORD};
 use crate::App;
 use rune::AppHandle;
 
@@ -19,6 +19,8 @@ impl Platform for Linux {
     }
 
     fn show_playing(&self, now: &Playing) { mpris::show(now) }
+
+    fn friends(&self) -> Option<&'static dyn Friends> { Some(&*DISCORD) }
 
     fn habits(&self) -> Habits { Habits { reads_youtube: false, ..Habits::default() } }
 }

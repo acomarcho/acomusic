@@ -119,8 +119,7 @@ fn nav(s: &App, f: &Frame) -> El {
         tab("nav-library", "Library", &icons::LIBRARY, Page::Library, matches!(s.page, Page::Library | Page::Album(_) | Page::Folder(_) | Page::Offline | Page::Export) || from(Page::Library)),
         tab("nav-history", "History", &icons::HISTORY, Page::History, s.page == Page::History),
     ];
-    // A phone has nothing to set yet.
-    let settings = (!cfg!(target_os = "android")).then(|| tab("nav-settings", "Settings", &icons::SETTINGS, Page::Settings, s.page == Page::Settings));
+    let settings = settings::any(s).then(|| tab("nav-settings", "Settings", &icons::SETTINGS, Page::Settings, s.page == Page::Settings));
     if f.wide {
         col().key("nav").w(HIT + M * 2.0).h_full().pt(L).pb(M).items_center().gap(S).children(tabs).child(el().grow(1.0)).children(settings)
     } else {
