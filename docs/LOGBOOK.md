@@ -1194,7 +1194,7 @@ Where the app can't be changed, as in a package manager's folder or on the disk 
 ## Decisions
 - **Rune's own updater stays out.** It replaces the whole folder the app is in, which would be `~/.local` or Downloads here, needs other files in each release, and has no Android.
 - **A new program must start before it gets the place of the old one**, with `--version`. That catches one that needs a newer system.
-- **No signature of our own.** Https and the checksum say that the file is what GitHub has, which is what someone gets who downloads by hand. A key in GitHub's secrets would fall with the account it should protect against. One that is kept off GitHub would help, at the price of a step by hand in each release. On Android the app's key does this already.
+- **No signature of our own.** Https and the checksum say that the file is what GitHub has, which is what someone gets who downloads by hand. A key in GitHub's secrets would fall with the account it should protect against. One that is kept off GitHub would help, at the price of a step by hand in each release. Android checks the app's key, but that one is in GitHub's secrets too.
 - **Nothing is downloaded without a press.** Some have slow or paid networks.
 
 ## Lessons
